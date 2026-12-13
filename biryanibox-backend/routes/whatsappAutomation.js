@@ -1263,6 +1263,13 @@ router.put('/ai/assistant', ...admin, async (req, res, next) => {
 router.post('/ai/assistant/activate', ...admin, async (req, res, next) => {
   try {
     await aiAgent.setActive(true);
+    // The reply path reads one workspace switch (`ai_enabled`) before it asks the
+    // assistant anything. That switch had no screen of its own, so a trained and
+    // activated assistant could still be silenced by a flag nobody could see or
+    // set; Activate now writes both, which leaves exactly one control that means
+    // "the assistant answers".
+    await ensureSettings();
+    await prisma.whatsAppSettings.update({ where: { id: 'settings' }, data: { ai_enabled: true } });
     await sendAssistantState(res, 'Assistant is answering');
   } catch (err) {
     if (assistantFailure(res, err)) return;
@@ -1273,6 +1280,10 @@ router.post('/ai/assistant/activate', ...admin, async (req, res, next) => {
 router.post('/ai/assistant/deactivate', ...admin, async (req, res, next) => {
   try {
     await aiAgent.setActive(false);
+    // Paused means paused: the same flag the reply path reads is cleared, so no
+    // customer is answered by material the owner has switched off.
+    await ensureSettings();
+    await prisma.whatsAppSettings.update({ where: { id: 'settings' }, data: { ai_enabled: false } });
     await sendAssistantState(res, 'Assistant paused');
   } catch (err) {
     if (assistantFailure(res, err)) return;

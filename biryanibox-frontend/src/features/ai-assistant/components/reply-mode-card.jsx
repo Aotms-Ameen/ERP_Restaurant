@@ -119,7 +119,7 @@ export function ReplyModeCard({ assistant, hasMaterial, onChanged, onError, onNo
         <div style={{ marginTop: 12 }}>
           <Field
             label="Allowed numbers"
-            help="One per line, country code included. Spaces, dashes and a leading plus are stripped before the number is compared."
+            help="One per line. Spaces, dashes and a leading plus are stripped before the number is compared; a ten-digit number is completed with 91. Type it the way WhatsApp shows it — 919876543210."
           >
             <textarea
               className={TEXTAREA}

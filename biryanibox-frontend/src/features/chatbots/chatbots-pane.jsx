@@ -12,9 +12,11 @@ import { useEffect, useState } from 'react';
 import { Bot, FileText, Plus, RefreshCw, RotateCcw, Save, Trash2 } from 'lucide-react';
 
 import {
-  Pane, Field, SELECT, TEXTAREA, Empty, Loading, Flash, Busy, useLoader, useAction,
+  Pane, Field, SELECT, TEXTAREA, Toggle, Empty, Loading, Flash, Busy, useLoader, useAction,
 } from '../../components/whatsapp/ui';
-import { fetchFlow, fetchLibrary, fetchSettings, saveFlow, saveGreeting, uploadMedia, removeMedia, readError } from './api';
+import {
+  fetchFlow, fetchLibrary, fetchSettings, saveFlow, saveGreeting, saveAnswering, uploadMedia, removeMedia, readError,
+} from './api';
 import {
   emptyCard, normalizeFlow, cardLabel, withoutCard, reorderCards,
 } from './model';
@@ -35,6 +37,9 @@ const load = () => Promise.all([
   state,
   library,
   greeting: typeof settings?.greeting === 'string' ? settings.greeting : '',
+  // The master switch the reply path reads before this menu or the keyword
+  // rules are consulted at all.
+  answering: Boolean(settings?.auto_reply),
 }));
 
 export function ChatbotsPane() {
@@ -48,6 +53,7 @@ export function ChatbotsPane() {
   const [selectedId, setSelectedId] = useState(null);
   const [greeting, setGreeting] = useState('');
   const [savedGreeting, setSavedGreeting] = useState('');
+  const [answering, setAnswering] = useState(false);
 
   // The draft is seeded once per read. Every later edit lives in `draft`, so a
   // silent reload never overwrites what is being typed.
@@ -61,6 +67,7 @@ export function ChatbotsPane() {
     setLibrary(Array.isArray(data.library) ? data.library : []);
     setGreeting(data.greeting || '');
     setSavedGreeting(data.greeting || '');
+    setAnswering(Boolean(data.answering));
     setSelectedId((current) => (next.cards.some((card) => card.id === current) ? current : next.cards[0]?.id || null));
   }, [data]);
 
@@ -113,6 +120,32 @@ export function ChatbotsPane() {
     }
 
     setGreeting(savedGreeting);
+  };
+
+  /**
+   * The switch that decides whether anything answers at all.
+   *
+   * Written the moment it is flipped — unlike the menu, there is no draft of
+   * "off" — and put back if the write fails, so the screen never claims to be
+   * answering when the server never heard about it.
+   */
+  const changeAnswering = async (next) => {
+    const before = answering;
+    setAnswering(next);
+
+    const savedSettings = await run(
+      () => saveAnswering(next),
+      next
+        ? 'Answering on — a new message is replied to automatically.'
+        : 'Answering off — every message now waits for your team.',
+    );
+
+    if (!savedSettings) {
+      setAnswering(before);
+      return;
+    }
+
+    setAnswering(Boolean(savedSettings.auto_reply));
   };
 
   const addCard = () => {
@@ -233,6 +266,22 @@ export function ChatbotsPane() {
                   ? 'No menu has been saved yet. Your keyword bots are shown here as a starting draft and keep answering until the first save.'
                   : `Saved. ${draft.cards.length} card${draft.cards.length === 1 ? '' : 's'} and ${draft.rules.length} rule${draft.rules.length === 1 ? '' : 's'} answer new messages.`}
             </p>
+
+            <div style={{ borderTop: '1px solid var(--gl-line)', marginTop: 12, paddingTop: 12 }}>
+              <Toggle
+                checked={answering}
+                onChange={changeAnswering}
+                label="Answer with this menu"
+                help={answering
+                  ? 'On. A new message is answered by this menu or by a keyword rule; the assistant answers whatever those two do not.'
+                  : 'Off. The menu is saved but silent — a new message lands in the Inbox unread. The AI assistant, if it is switched on, still answers on its own.'}
+              />
+              {!answering && (
+                <p style={{ margin: '8px 0 0', fontSize: 12, fontWeight: 700, color: 'var(--gl-warning)' }}>
+                  Saved, but not replying: this switch is off.
+                </p>
+              )}
+            </div>
 
             <div style={{ borderTop: '1px solid var(--gl-line)', marginTop: 12, paddingTop: 12 }}>
               <Field

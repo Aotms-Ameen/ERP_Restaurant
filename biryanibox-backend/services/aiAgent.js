@@ -98,6 +98,19 @@ const words = (input) => {
 };
 
 /**
+ * The store's own country for a bare ten-digit mobile.
+ *
+ * Meta sends every number in full international form (`919876543210`), while an
+ * owner copying their own number from a phone writes it the way it is printed
+ * locally (`9876543210`). Compared digit for digit those never match, so test
+ * mode would answer nobody — the list is saved complete, and a list saved
+ * before this rule still matches because the comparison applies it as well.
+ * The same rule the storefront booking uses (routes/leads.js); anything in
+ * another country is the owner's to write in full.
+ */
+const withCountry = (digits) => (/^\d{10}$/.test(digits) ? `91${digits}` : digits);
+
+/**
  * Whole form's worth of numbers, digits only, without repeats.
  *
  * `+91 98765-43210` and `919876543210` are the same number and must compare as
@@ -108,7 +121,7 @@ const numbers = (input) => {
   const seen = new Set();
 
   for (const entry of list) {
-    const digits = String(entry || '').replace(/\D/g, '');
+    const digits = withCountry(String(entry || '').replace(/\D/g, ''));
     if (digits) seen.add(digits);
   }
 
@@ -122,7 +135,10 @@ const answers = (mode, allowed, contactId) => {
   const digits = String(contactId || '').replace(/\D/g, '');
   if (!digits) return false;
 
-  return (Array.isArray(allowed) ? allowed : []).some((entry) => String(entry).replace(/\D/g, '') === digits);
+  return (Array.isArray(allowed) ? allowed : []).some((entry) => {
+    const value = String(entry || '').replace(/\D/g, '');
+    return value.length > 0 && (value === digits || withCountry(value) === digits);
+  });
 };
 
 /**

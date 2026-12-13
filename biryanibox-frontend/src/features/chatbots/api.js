@@ -48,6 +48,17 @@ export function saveGreeting(greeting) {
   return body(whatsappAutomationAPI.updateSettings({ greeting }));
 }
 
+/**
+ * The master switch the reply path reads before either half answers.
+ *
+ * Saved with the workspace settings, like the greeting: it is a fact about the
+ * number, not about one card, and the screen that shows it is the one where an
+ * owner has just built something and needs to know nothing is replying.
+ */
+export function saveAnswering(answering) {
+  return body(whatsappAutomationAPI.updateSettings({ auto_reply: Boolean(answering) }));
+}
+
 /** The sentence an error carries, or the fallback when it carries none. */
 export function readError(caught, fallback = 'That did not work.') {
   return caught?.message || fallback;

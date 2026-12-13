@@ -22,6 +22,7 @@ import { CardsPanel } from './components/cards-panel';
 import { CardEditor } from './components/card-editor';
 import { RulesPanel } from './components/rules-panel';
 import { CardPreview } from './components/card-preview';
+import { BotChat } from './components/bot-chat';
 
 const load = () => Promise.all([
   fetchFlow(),
@@ -343,6 +344,9 @@ export function ChatbotsPane() {
               </div>
 
               <div className="gl-stack" style={{ gap: 16, position: 'sticky', top: 16 }}>
+                {/* The conversation first: a card can be looked at, the bot has
+                    to be talked to before anyone trusts it. */}
+                <BotChat flow={draft} greeting={greeting} />
                 <CardPreview card={selected} greeting={greeting} />
                 <LibraryPanel
                   library={library}

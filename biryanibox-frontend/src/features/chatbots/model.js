@@ -127,6 +127,42 @@ export const triggersFromText = (value) => String(value)
   .map((word) => word.trim())
   .filter(Boolean);
 
+// ── Answers, as the server decides them ─────────────────────────────────────
+//
+// The conversation tester has to answer the way `services/botFlow.js` does, or
+// it would promise behaviour the customer will not get. These three are that
+// file's matching, copied: whole words, first match wins, disabled rules and
+// deleted cards are simply not answers.
+
+const NOT_WORD = /[^\p{L}\p{N}]+/gu;
+
+/** A message or a trigger, reduced to the words that can match. */
+export const wordsOf = (text) => String(text || '').normalize('NFKC').toLowerCase().replace(NOT_WORD, ' ').trim();
+
+/** Does this message contain one of these triggers, as whole words? */
+export const matchesTrigger = (message, triggers) => {
+  const words = wordsOf(message);
+  if (!words) return false;
+
+  const padded = ` ${words} `;
+  return triggers.some((trigger) => {
+    const needle = wordsOf(trigger);
+    return needle.length > 0 && padded.includes(` ${needle} `);
+  });
+};
+
+/** The first stored rule that answers this message, and the card it sends. */
+export const ruleReply = (flow, message) => {
+  for (const rule of flow.rules) {
+    if (!rule.enabled || !matchesTrigger(message, rule.triggers)) continue;
+
+    const card = flow.cards.find((row) => row.id === rule.replyCardId);
+    if (card) return { rule, card };
+  }
+
+  return null;
+};
+
 /** Cards that can be chosen as a target, keyed for the pickers. */
 export const namedCards = (flow) => flow.cards.map((card) => ({ id: card.id, label: cardLabel(card) }));
 

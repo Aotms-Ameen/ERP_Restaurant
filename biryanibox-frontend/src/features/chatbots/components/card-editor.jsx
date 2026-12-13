@@ -133,18 +133,18 @@ export function CardEditor({ card, flow, onChange, onDelete, library, onUpload, 
 
       <div className="gl-stack" style={{ gap: 10 }}>
         <div className="gl-row" style={{ justifyContent: 'space-between', gap: 8 }}>
-          <span className="gl-label">Options ({buttons.length})</span>
+          <span className="gl-label">Buttons ({buttons.length})</span>
           <button
             type="button"
             className="gl-btn gl-btn-secondary gl-btn-sm"
             onClick={() => set({ buttons: [...card.buttons, newButton()] })}
           >
-            <Plus size={14} /> Add option
+            <Plus size={14} /> Add button
           </button>
         </div>
 
         {card.buttons.length === 0 && (
-          <p className="gl-help">No options — the card is sent as one text message and the customer answers in words.</p>
+          <p className="gl-help">No buttons — the card is sent as one text message and the customer answers in words.</p>
         )}
 
         {card.buttons.map((button, index) => (
@@ -157,7 +157,7 @@ export function CardEditor({ card, flow, onChange, onDelete, library, onUpload, 
           >
             <div className="gl-row" style={{ gap: 8, alignItems: 'flex-end', flexWrap: 'wrap' }}>
               <div style={{ flex: '1 1 180px', minWidth: 0 }}>
-                <Field label={`Option ${index + 1} label`} help={button.label.length > BUTTON_TITLE ? `Meta shows the first ${BUTTON_TITLE} characters.` : null}>
+                <Field label={`Button ${index + 1} label`} help={button.label.length > BUTTON_TITLE ? `Meta shows the first ${BUTTON_TITLE} characters.` : null}>
                   <input
                     className={INPUT}
                     value={button.label}
@@ -183,7 +183,7 @@ export function CardEditor({ card, flow, onChange, onDelete, library, onUpload, 
                 type="button"
                 className="gl-btn gl-btn-ghost gl-btn-sm"
                 onClick={() => set({ buttons: card.buttons.filter((row) => row.id !== button.id) })}
-                aria-label={`Remove option ${index + 1}`}
+                aria-label={`Remove button ${index + 1}`}
               >
                 <Trash2 size={13} style={{ color: 'var(--gl-error)' }} />
               </button>
@@ -207,8 +207,8 @@ export function CardEditor({ card, flow, onChange, onDelete, library, onUpload, 
           <Toggle
             checked={Boolean(card.bulletChoices)}
             onChange={(next) => set({ bulletChoices: next })}
-            label="Write the options into the message"
-            help={`WhatsApp hides more than ${MAX_BUTTONS} options behind a list. On, they are printed as bullets the customer can read at once.`}
+            label="Write the buttons into the message"
+            help={`WhatsApp hides more than ${MAX_BUTTONS} buttons behind a list. On, they are printed as bullets the customer can read at once.`}
           />
           {usesList(card) && (
             <Field label="Opener label" help="The button that opens the list, up to 20 characters.">

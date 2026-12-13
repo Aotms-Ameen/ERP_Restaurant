@@ -78,12 +78,14 @@ export const OrderProvider = ({ children }) => {
       // Customers only see their own orders — use the dedicated history endpoint
       if (!userId) return;
       ordersAPI.history(userId).then(res => {
-        setOrders((res.data || []).map(normalizeOrder));
+        setOrders((Array.isArray(res.data) ? res.data : []).map(normalizeOrder));
       }).catch(() => {});
     } else {
-      // Staff see all orders for the dashboard
+      // Staff see all orders for the dashboard. Every panel filters this list
+      // while it renders, so an answer that is not a list becomes an empty one
+      // rather than a crash that would unmount the whole dashboard.
       ordersAPI.getAll().then(res => {
-        setOrders(res.data.map(normalizeOrder));
+        setOrders((Array.isArray(res.data) ? res.data : []).map(normalizeOrder));
       }).catch(() => {});
     }
   }, []);

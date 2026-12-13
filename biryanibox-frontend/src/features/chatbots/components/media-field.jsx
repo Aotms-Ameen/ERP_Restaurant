@@ -31,7 +31,10 @@ export function MediaField({
   const values = pictures ? images : files;
   const full = values.length >= max;
 
-  const usable = (library || []).filter((asset) => (
+  // The library arrives from the network and is filtered while this renders, so
+  // anything that is not a list is treated as an empty one — a shape that drifted
+  // must not take the whole card editor down with it.
+  const usable = (Array.isArray(library) ? library : []).filter((asset) => (
     pictures
       ? asset.kind === 'image'
       : asset.kind === 'video' || (asset.kind === 'document' && /pdf$/i.test(asset.mime || ''))

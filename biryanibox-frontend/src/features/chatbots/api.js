@@ -19,7 +19,11 @@ export function saveFlow(flow) {
 
 /** Pictures, PDFs and videos a card may attach, newest first. */
 export function fetchLibrary() {
-  return body(whatsappAutomationAPI.bots.media.list());
+  // The screen renders this list directly, so the envelope is closed here: a
+  // wrapper object or a missing answer becomes an empty library instead of the
+  // one value the editor cannot render.
+  return body(whatsappAutomationAPI.bots.media.list())
+    .then((value) => (Array.isArray(value) ? value : []));
 }
 
 export function uploadMedia(file) {

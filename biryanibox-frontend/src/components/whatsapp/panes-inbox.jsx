@@ -1,7 +1,7 @@
 // Automation → Inbox, AI Assistant, Analytics.
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ArrowLeft, Bot, CheckCheck, Inbox, MessageSquare, Send, Sparkles, User, BarChart3, RefreshCw, Search,
+  ArrowLeft, Bot, Check, CheckCheck, Inbox, MessageSquare, Send, Sparkles, User, BarChart3, RefreshCw, Search,
 } from 'lucide-react';
 import { whatsappAutomationAPI } from '../../services/api';
 import {
@@ -13,8 +13,8 @@ import {
 
 const FILTERS = [
   { value: '', label: 'All' },
-  { value: 'open', label: 'Open' },
-  { value: 'closed', label: 'Closed' },
+  { value: 'unread', label: 'Unread' },
+  { value: 'read', label: 'Read' },
 ];
 
 /** One bubble. Failed sends keep their reason instead of a delivery tick. */
@@ -41,8 +41,18 @@ const Bubble = ({ message }) => {
           {outbound && (
             message.status === 'failed'
               ? <span style={{ fontSize: 9.5, fontWeight: 800, color: 'var(--gl-error)' }}>not delivered</span>
-              : <span className="gl-row" style={{ gap: 3, flexWrap: 'nowrap', fontSize: 9.5, color: 'var(--gl-ink-faint)', textTransform: 'capitalize' }}>
-                  <CheckCheck size={11} /> {message.status}
+              : <span
+                  className="gl-row"
+                  title={`The customer's phone reports: ${message.status}`}
+                  style={{
+                    gap: 3,
+                    flexWrap: 'nowrap',
+                    fontSize: 9.5,
+                    textTransform: 'capitalize',
+                    color: message.status === 'read' ? 'var(--gl-info)' : 'var(--gl-ink-faint)',
+                  }}
+                >
+                  {message.status === 'sent' ? <Check size={12} /> : <CheckCheck size={12} />} {message.status}
                 </span>
           )}
         </div>
@@ -126,28 +136,62 @@ export const InboxPane = ({ connected }) => {
   // threads the operator had deliberately reopened on another device.
   const [filter, setFilter] = useState('');
   const [search, setSearch] = useState('');
-  const { data, loading, error, reload } = useLoader(() => whatsappAutomationAPI.inbox.list(filter), [filter]);
+  // One fetch for the whole list; the chips now ask about read state, which the
+  // API does not filter on, and a page is at most 200 rows anyway.
+  const { data, loading, error, reload } = useLoader(() => whatsappAutomationAPI.inbox.list(''), []);
   const [activeId, setActiveId] = useState(null);
   const [thread, setThread] = useState(null);
   const [threadLoading, setThreadLoading] = useState(false);
   const [text, setText] = useState('');
+  const [typingSent, setTypingSent] = useState(false);
   const { busy, flash, setFlash, run } = useAction();
   const scroller = useRef(null);
+  const area = useRef(null);
+  /** When we last told Meta an operator was typing; it drops the bubble on its own. */
+  const announced = useRef(0);
 
   const rows = useMemo(() => data || [], [data]);
 
-  // The list is one page of at most 200 rows, so searching it here answers
-  // before a round trip would; the server has no search parameter to call.
+  // The list is one page of at most 200 rows, so searching and filtering it
+  // here answers before a round trip would.
   const visible = useMemo(() => {
     const term = search.trim().toLowerCase();
-    if (!term) return rows;
 
-    return rows.filter((row) => (
-      String(row.contact?.name || '').toLowerCase().includes(term)
-      || String(row.contact?.phone || '').includes(term)
-      || String(row.last_message?.body || '').toLowerCase().includes(term)
-    ));
-  }, [rows, search]);
+    return rows.filter((row) => {
+      const count = Number(row.unread) || 0;
+      if (filter === 'unread' && count === 0) return false;
+      if (filter === 'read' && count > 0) return false;
+      if (!term) return true;
+
+      return String(row.contact?.name || '').toLowerCase().includes(term)
+        || String(row.contact?.phone || '').includes(term)
+        || String(row.last_message?.body || '').toLowerCase().includes(term);
+    });
+  }, [rows, search, filter]);
+
+  /**
+   * "typing…" in the customer's chat, throttled to one announcement every 20
+   * seconds because Meta keeps the bubble up for about 25. The read receipt
+   * that precedes it is posted by the API when the thread opens.
+   */
+  const announceTyping = () => {
+    if (!activeId) return;
+
+    const now = Date.now();
+    if (now - announced.current < 20000) return;
+    announced.current = now;
+
+    whatsappAutomationAPI.inbox.typing(activeId)
+      .then(() => setTypingSent(true))
+      .catch(() => {});
+  };
+
+  // The "customer sees typing…" line is an acknowledgement, not a state.
+  useEffect(() => {
+    if (!typingSent) return undefined;
+    const timer = setTimeout(() => setTypingSent(false), 4000);
+    return () => clearTimeout(timer);
+  }, [typingSent]);
 
   const unread = useMemo(
     () => rows.reduce((sum, row) => sum + (Number(row.unread) || 0), 0),
@@ -158,10 +202,14 @@ export const InboxPane = ({ connected }) => {
     setActiveId(id);
     setThread(null);
     setThreadLoading(true);
+    // A new thread has not been announced as typing yet.
+    announced.current = 0;
+    setTypingSent(false);
     try {
       const answer = await whatsappAutomationAPI.inbox.get(id);
       setThread(answer.data);
-      // Opening a thread is reading it.
+      // Opening a thread is reading it: the badge clears here and the receipt
+      // that turns the customer's ticks blue is posted by the same call.
       if (answer.data?.unread) {
         whatsappAutomationAPI.inbox.markRead(id).catch(() => {});
         reload(true);
@@ -180,6 +228,15 @@ export const InboxPane = ({ connected }) => {
     const node = scroller.current;
     if (node) node.scrollTop = node.scrollHeight;
   }, [thread]);
+
+  // The field grows with the draft instead of hiding the second line behind a
+  // scrollbar; 132px is where it stops growing and starts scrolling.
+  useEffect(() => {
+    const node = area.current;
+    if (!node) return;
+    node.style.height = 'auto';
+    node.style.height = `${Math.min(node.scrollHeight, 132)}px`;
+  }, [text, activeId]);
 
   const send = async () => {
     const body = text.trim();
@@ -251,7 +308,7 @@ export const InboxPane = ({ connected }) => {
                 key={option.value}
                 type="button"
                 className={`gl-chip gl-chip--interactive ${filter === option.value ? 'is-active' : ''}`}
-                onClick={() => { setFilter(option.value); closeThread(); }}
+                onClick={() => setFilter(option.value)}
                 aria-pressed={filter === option.value}
                 style={{ height: 26, fontSize: 11.5 }}
               >
@@ -374,24 +431,47 @@ export const InboxPane = ({ connected }) => {
                   WhatsApp is not connected — replies are saved but will not be delivered.
                 </p>
               )}
-              <div className="gl-row" style={{ gap: 8, flexWrap: 'nowrap', alignItems: 'flex-end' }}>
+              {/* One bar: the field and the send button share a single rounded
+                  frame, so a draft reads like the message it becomes. */}
+              <div className="wa-composer">
                 <textarea
-                  className={TEXTAREA}
-                  rows={2}
-                  style={{ flex: 1, minWidth: 0 }}
+                  ref={area}
+                  className="wa-composer__input"
+                  rows={1}
                   value={text}
-                  onChange={(e) => setText(e.target.value)}
+                  onChange={(e) => {
+                    setText(e.target.value);
+                    if (e.target.value.trim()) announceTyping();
+                  }}
                   onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } }}
-                  placeholder="Type a reply — Enter sends, Shift+Enter adds a line"
+                  placeholder="Type a reply…"
+                  aria-label="Reply to this conversation"
                 />
-                <div className="gl-stack" style={{ gap: 6, flexShrink: 0 }}>
-                  <button type="button" className="gl-btn gl-btn-primary gl-btn-sm" onClick={send} disabled={busy || !text.trim()}>
-                    <Busy busy={busy} /> <Send size={13} /> Send
-                  </button>
-                  <button type="button" className="gl-btn gl-btn-ghost gl-btn-sm" onClick={askAssistant} disabled={busy}>
-                    <Sparkles size={13} /> Suggest
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  className="wa-composer__send"
+                  onClick={send}
+                  disabled={busy || !text.trim()}
+                  aria-label="Send reply"
+                  title="Send reply"
+                >
+                  {busy ? <Busy busy /> : <Send size={15} />}
+                </button>
+              </div>
+
+              <div className="wa-composer__foot">
+                <button
+                  type="button"
+                  className="gl-btn gl-btn-ghost gl-btn-sm"
+                  onClick={askAssistant}
+                  disabled={busy}
+                  style={{ height: 24, padding: '0 8px', fontSize: 11 }}
+                >
+                  <Sparkles size={12} /> Suggest
+                </button>
+                <span style={{ fontSize: 9.5, color: typingSent ? 'var(--gl-success)' : 'var(--gl-ink-faint)' }}>
+                  {typingSent ? 'Customer sees typing…' : 'Enter sends · Shift+Enter adds a line'}
+                </span>
               </div>
             </div>
           </>

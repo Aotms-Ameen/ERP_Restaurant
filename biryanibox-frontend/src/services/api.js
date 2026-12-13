@@ -540,6 +540,9 @@ export const whatsappAutomationAPI = {
   // Templates
   templates: {
     list:   () => request(`${WA}/templates`),
+    // Pulls the business account's library from Meta. Templates are authored in
+    // Meta's panel, so this is how a connected number gets a usable list.
+    sync:   () => waPost('/templates/sync'),
     create: (body) => waPost('/templates', body),
     update: (id, body) => waPut(`/templates/${id}`, body),
     remove: (id) => waDel(`/templates/${id}`),
@@ -577,6 +580,8 @@ export const whatsappAutomationAPI = {
     reply:    (id, text) => waPost(`/inbox/${id}/reply`, { text }),
     aiReply:  (id) => waPost(`/inbox/${id}/ai-reply`),
     markRead: (id) => waPost(`/inbox/${id}/read`),
+    // "typing…" in the customer's chat; throttled by the caller.
+    typing:   (id) => waPost(`/inbox/${id}/typing`),
     update:   (id, body) => waPatch(`/inbox/${id}`, body),
   },
 

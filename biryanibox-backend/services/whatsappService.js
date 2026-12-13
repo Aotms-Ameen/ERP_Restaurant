@@ -869,6 +869,68 @@ const sendTemplate = async (account, to, template, variables = []) => {
   return payload?.messages?.[0]?.id || null;
 };
 
+/**
+ * The customer's messages were read by a person, not by a poller: Meta only
+ * turns the sender's ticks blue once the number posts this receipt, and it
+ * refuses to show a typing bubble at all until one has been sent.
+ */
+const markReadOnMeta = async (account, messageId) => {
+  requireConnected(account);
+  const id = String(messageId || '').trim();
+  if (!id) return false;
+
+  await graphRequest(`${account.phone_number_id}/messages`, {
+    method: 'POST',
+    token: accessTokenOf(account),
+    version: graphVersionOf(account),
+    body: { messaging_product: 'whatsapp', status: 'read', message_id: id },
+  });
+
+  return true;
+};
+
+/**
+ * "typing…" in the customer's chat. Meta drops it on its own after about 25
+ * seconds, so the caller re-announces while a draft is still being written,
+ * and it only appears once a read receipt has been posted for the thread.
+ */
+const sendTyping = async (account, to) => {
+  requireConnected(account);
+
+  await graphRequest(`${account.phone_number_id}/messages`, {
+    method: 'POST',
+    token: accessTokenOf(account),
+    version: graphVersionOf(account),
+    body: {
+      messaging_product: 'whatsapp',
+      recipient_type: 'individual',
+      to: normalizePhone(to),
+      typing_indicator: { type: 'text' },
+    },
+  });
+
+  return true;
+};
+
+/**
+ * The business account's own template library. Meta is the authority on which
+ * names exist — a template that is not in this list is refused at send time —
+ * so the local table is a cache refreshed from here.
+ */
+const listTemplates = async (account, { limit = 200 } = {}) => {
+  requireConnected(account);
+  const waba = String(account.business_account_id || '').trim();
+  if (!waba) throw new WhatsappError('Save the WhatsApp Business Account ID before syncing templates', 'WABA_MISSING');
+
+  const payload = await graphRequest(`${waba}/message_templates`, {
+    token: accessTokenOf(account),
+    version: graphVersionOf(account),
+    query: { fields: 'id,name,language,status,category,components', limit },
+  });
+
+  return Array.isArray(payload?.data) ? payload.data : [];
+};
+
 /** Pushes the stored profile to the number customers see. */
 const pushProfile = async (account, profile) => {
   requireConnected(account);
@@ -1086,6 +1148,9 @@ module.exports = {
   // sending
   sendText,
   sendTemplate,
+  markReadOnMeta,
+  sendTyping,
+  listTemplates,
   pushProfile,
   // assistant
   aiConfigured,

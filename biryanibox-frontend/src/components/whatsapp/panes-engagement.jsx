@@ -1,9 +1,9 @@
 // Automation → Templates, Campaigns, Chat Bots.
 // Each pane is a list plus an inline editor panel: no modal, so the form stays
 // usable on a phone and never fights the dashboard's z-index.
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Bot, Megaphone, Plus, Send, Trash2, Pencil, X, MessageSquare, Users,
+  Bot, Megaphone, Plus, Send, Trash2, Pencil, X, MessageSquare, Users, RefreshCw,
 } from 'lucide-react';
 import { whatsappAutomationAPI } from '../../services/api';
 import {
@@ -17,12 +17,34 @@ const emptyTemplate = { name: '', category: 'MARKETING', language: 'en', header:
 
 const countPlaceholders = (body) => (String(body).match(/\{\{\s*\d+\s*\}\}/g) || []).length;
 
-export const TemplatesPane = () => {
+export const TemplatesPane = ({ connected }) => {
   const { data, loading, error, reload } = useLoader(() => whatsappAutomationAPI.templates.list());
   const { busy, flash, setFlash, run } = useAction();
   const [draft, setDraft] = useState(null);
 
   const rows = data || [];
+
+  /**
+   * Templates are authored in Meta's own panel, so an empty library on a
+   * connected number means "not pulled yet", not "none exist". The button
+   * below pulls on demand; the effect after it pulls once on open.
+   */
+  const sync = async () => {
+    const answer = await run(async () => {
+      const response = await whatsappAutomationAPI.templates.sync();
+      await reload(true);
+      return response;
+    });
+    if (answer?.message) setFlash({ tone: 'ok', text: answer.message });
+  };
+
+  const pulled = useRef(false);
+  useEffect(() => {
+    if (!connected || pulled.current || loading || error || rows.length > 0) return;
+    pulled.current = true;
+    sync();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [connected, loading, error, rows.length]);
 
   const startNew = () => setDraft({ ...emptyTemplate });
   const startEdit = (row) => setDraft({
@@ -73,8 +95,21 @@ export const TemplatesPane = () => {
     <Pane
       eyebrow="Message library"
       title="Templates"
-      description="Reusable WhatsApp messages. Meta reviews a template before it can be sent to customers — this list tracks the status you set."
-      actions={<button type="button" className="gl-btn gl-btn-primary" onClick={startNew}><Plus size={15} /> New template</button>}
+      description="Reusable WhatsApp messages. Meta reviews a template before it can be sent to customers, so the library here is pulled from your WhatsApp account."
+      actions={
+        <div className="gl-row" style={{ gap: 8 }}>
+          <button
+            type="button"
+            className="gl-btn gl-btn-secondary"
+            onClick={sync}
+            disabled={busy || !connected}
+            title={connected ? 'Pull the templates saved in your WhatsApp account' : 'Connect the WhatsApp number first'}
+          >
+            {busy ? <Busy busy /> : <RefreshCw size={15} />} Sync from Meta
+          </button>
+          <button type="button" className="gl-btn gl-btn-primary" onClick={startNew}><Plus size={15} /> New template</button>
+        </div>
+      }
     >
       <Flash flash={flash} onDismiss={() => setFlash(null)} />
 
@@ -143,9 +178,20 @@ export const TemplatesPane = () => {
       ) : rows.length === 0 && !draft ? (
         <Empty
           icon={MessageSquare}
-          title="No templates yet"
-          body="Save your first template, then attach it to a campaign."
-          action={<button type="button" className="gl-btn gl-btn-primary gl-btn-sm" onClick={startNew}><Plus size={14} /> New template</button>}
+          title={connected ? 'No templates yet' : 'Connect WhatsApp to load templates'}
+          body={connected
+            ? 'Templates are written in Meta’s own panel. Press Sync from Meta and they appear here, without retyping them.'
+            : 'Save your first template, then attach it to a campaign.'}
+          action={
+            <div className="gl-row" style={{ gap: 8, justifyContent: 'center' }}>
+              {connected && (
+                <button type="button" className="gl-btn gl-btn-primary gl-btn-sm" onClick={sync} disabled={busy}>
+                  {busy ? <Busy busy /> : <RefreshCw size={14} />} Sync from Meta
+                </button>
+              )}
+              <button type="button" className="gl-btn gl-btn-secondary gl-btn-sm" onClick={startNew}><Plus size={14} /> New template</button>
+            </div>
+          }
         />
       ) : (
         <div className="gl-table-wrap">

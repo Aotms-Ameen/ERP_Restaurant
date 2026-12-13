@@ -866,6 +866,70 @@ html.admin-light-body ::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
   background: var(--gl-line);
 }
 
+/* The reply bar: the field and the send button share one rounded frame, the
+   way the composer reads inside WhatsApp itself, so a draft already looks
+   like the message it is about to become. */
+.wa-composer {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+  padding: 6px;
+  border: 1px solid var(--gl-line);
+  border-radius: 16px;
+  background: var(--gl-surface);
+  transition: border-color var(--gl-fast) ease, box-shadow var(--gl-fast) ease;
+}
+
+/* Only the bar holding the caret lights up, so the field never looks selected
+   when nobody is typing in it. */
+.wa-composer:focus-within {
+  border-color: var(--gl-accent-line);
+  box-shadow: 0 0 0 3px var(--gl-accent-soft);
+}
+
+.wa-composer__input {
+  flex: 1;
+  min-width: 0;
+  max-height: 132px;
+  padding: 7px 8px;
+  border: 0;
+  background: none;
+  resize: none;
+  outline: none;
+  font-family: inherit;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--gl-ink-strong);
+}
+
+.wa-composer__input::placeholder { color: var(--gl-ink-faint); }
+
+.wa-composer__send {
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--gl-accent);
+  color: #fff;
+  cursor: pointer;
+  transition: background-color var(--gl-fast) ease, opacity var(--gl-fast) ease;
+}
+
+.wa-composer__send:hover:not(:disabled) { background: var(--gl-accent-hover); }
+.wa-composer__send:disabled { opacity: 0.4; cursor: not-allowed; }
+
+.wa-composer__foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 6px;
+  padding: 0 2px;
+}
+
 /* One pane at a time on a phone, the way the customer's own app reads. */
 @media (max-width: 900px) {
   .wa-inbox {

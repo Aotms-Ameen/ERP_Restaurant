@@ -923,6 +923,73 @@ const templateData = (body) => {
   return data;
 };
 
+/** Meta's component list, flattened onto the columns this table stores. */
+const templateFromMeta = (item) => {
+  const parts = Array.isArray(item.components) ? item.components : [];
+  const find = (type) => parts.find((part) => String(part.type || '').toUpperCase() === type) || {};
+
+  const header = find('HEADER');
+  const body = find('BODY');
+  const footer = find('FOOTER');
+
+  const variables = [];
+  for (const text of [body.text, header.text]) {
+    for (const match of String(text || '').matchAll(/\{\{\s*(\d+)\s*\}\}/g)) variables.push(match[1]);
+  }
+
+  return {
+    name: String(item.name || '').trim(),
+    category: String(item.category || 'MARKETING').toUpperCase(),
+    language: String(item.language || 'en').trim() || 'en',
+    // A media header carries no text of its own; its format is the useful part.
+    header: header.format && String(header.format).toUpperCase() !== 'TEXT'
+      ? `[${String(header.format).toUpperCase()}]`
+      : String(header.text || '').slice(0, 300),
+    body: String(body.text || ''),
+    footer: String(footer.text || '').slice(0, 300),
+    variables: [...new Set(variables)],
+    status: String(item.status || 'pending').toLowerCase(),
+  };
+};
+
+/**
+ * Imports the business account's templates into the local cache. This is why a
+ * freshly connected number showed an empty library: every template is created
+ * in Meta's panel first, and nothing here could see it until it was pulled.
+ */
+router.post('/templates/sync', ...admin, async (req, res, next) => {
+  try {
+    const account = await wa.getAccount();
+    if (!wa.canSend(account)) {
+      return res.status(400).json({ success: false, message: 'Connect the WhatsApp number before syncing templates', code: 'NOT_CONNECTED' });
+    }
+
+    const remote = await wa.listTemplates(account);
+    let imported = 0;
+
+    for (const item of remote) {
+      const data = templateFromMeta(item);
+      if (!data.name || !data.body) continue;
+
+      await prisma.whatsAppTemplate.upsert({
+        where: { name_language: { name: data.name, language: data.language } },
+        update: data,
+        create: data,
+      });
+      imported += 1;
+    }
+
+    const rows = await prisma.whatsAppTemplate.findMany({ orderBy: { created_at: 'desc' } });
+    res.json({
+      success: true,
+      data: withIds(rows),
+      message: imported
+        ? `${imported} template${imported === 1 ? '' : 's'} imported from Meta`
+        : 'Meta returned no templates for this account',
+    });
+  } catch (err) { next(err); }
+});
+
 router.post('/templates', ...admin, async (req, res, next) => {
   try {
     const data = templateData(req.body);
@@ -1239,11 +1306,62 @@ router.get('/inbox/:id', ...admin, async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
-/** Clears the unread badge; called when the thread opens. */
+/**
+ * Opening a thread is reading it. The badge is ours; the blue ticks the
+ * customer sees are Meta's, and they only move when this route posts the
+ * receipt — so both happen here, and a refusal never blocks the badge.
+ */
 router.post('/inbox/:id/read', ...admin, async (req, res, next) => {
   try {
-    await prisma.whatsAppConversation.updateMany({ where: { id: req.params.id }, data: { unread: 0 } });
-    res.json({ success: true });
+    const conversation = await prisma.whatsAppConversation.findUnique({
+      where: { id: req.params.id },
+      include: { messages: { where: { direction: 'in' }, orderBy: { created_at: 'desc' }, take: 1 } },
+    });
+    if (!conversation) return res.status(404).json({ success: false, message: 'Conversation not found' });
+
+    await prisma.whatsAppConversation.updateMany({ where: { id: conversation.id }, data: { unread: 0 } });
+
+    let receipt = false;
+    const newest = conversation.messages[0];
+    if (newest?.meta_id) {
+      try {
+        const account = await wa.getAccount();
+        if (wa.canSend(account)) receipt = await wa.markReadOnMeta(account, newest.meta_id);
+      } catch (err) {
+        console.error('[WhatsApp] Read receipt failed:', err.message);
+      }
+    }
+
+    res.json({ success: true, data: { receipt } });
+  } catch (err) { next(err); }
+});
+
+/**
+ * The bubble the customer sees while an operator writes. Meta needs a read
+ * receipt first and drops the bubble after about 25 seconds, so the client
+ * re-announces on its own while the draft is still being written.
+ */
+router.post('/inbox/:id/typing', ...admin, async (req, res, next) => {
+  try {
+    const conversation = await prisma.whatsAppConversation.findUnique({
+      where: { id: req.params.id },
+      include: { contact: true },
+    });
+    if (!conversation) return res.status(404).json({ success: false, message: 'Conversation not found' });
+
+    const account = await wa.getAccount();
+    if (!wa.canSend(account)) {
+      return res.status(400).json({ success: false, message: 'Connect the WhatsApp number first', code: 'NOT_CONNECTED' });
+    }
+
+    // A closed window cannot carry a bubble either; Meta would answer 470.
+    const last = conversation.last_message_at ? new Date(conversation.last_message_at).getTime() : 0;
+    if (!last || Date.now() - last > 24 * 60 * 60 * 1000) {
+      return res.json({ success: true, data: { typing: false, reason: 'WINDOW_CLOSED' } });
+    }
+
+    await wa.sendTyping(account, conversation.contact.phone);
+    res.json({ success: true, data: { typing: true } });
   } catch (err) { next(err); }
 });
 

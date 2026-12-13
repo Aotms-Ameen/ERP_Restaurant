@@ -1012,6 +1012,13 @@ export default function WhatsAppAutomation({ initialSub, onSubChange }) {
   const account = overview?.account;
   const connected = Boolean(account?.phone_number_id && account?.has_access_token);
 
+  // The campaign editor builds its picker from the same template list the
+  // Templates pane fills, so a sync made there has to be visible here too.
+  const refreshContext = context.reload;
+  useEffect(() => {
+    if (sub === 'campaigns') refreshContext(true);
+  }, [sub, refreshContext]);
+
   const pane = (() => {
     switch (sub) {
       case 'inbox':
@@ -1019,7 +1026,7 @@ export default function WhatsAppAutomation({ initialSub, onSubChange }) {
       case 'campaigns':
         return <CampaignsPane templates={templates} connected={connected} />;
       case 'templates':
-        return <TemplatesPane />;
+        return <TemplatesPane connected={connected} />;
       case 'chatbots':
         return <ChatBotsPane />;
       case 'assistant':

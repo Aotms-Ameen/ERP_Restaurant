@@ -7,7 +7,7 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   LayoutDashboard, Inbox as InboxIcon, Megaphone, FileText, Bot, Sparkles, BarChart3,
   MessageCircle, Users, Store, Phone, ShieldCheck, Copy, Check, RefreshCw, ArrowRight, Plug, Eye, EyeOff,
-  AlertCircle, CheckCircle2, MinusCircle, RotateCw, Loader2, Send,
+  AlertCircle, CheckCircle2, MinusCircle, RotateCw, Loader2, Send, Power,
 } from 'lucide-react';
 import { whatsappAutomationAPI } from '../../services/api';
 import {
@@ -312,6 +312,8 @@ const WhatsAppPane = ({ account, webhookUrl: configuredUrl, reload, go }) => {
   const [editing, setEditing] = useState(false);
   const [showWebhook, setShowWebhook] = useState(false);
   const [waiting, setWaiting] = useState(false);
+  // Disconnect wipes secrets the browser cannot see, so it asks once first.
+  const [confirming, setConfirming] = useState(false);
 
   const stage = account?.stage || 'details';
   const formOpen = editing || stage === 'details' || stage === 'error';
@@ -453,9 +455,22 @@ const WhatsAppPane = ({ account, webhookUrl: configuredUrl, reload, go }) => {
     if (result) { setShowWebhook(true); reload(); }
   };
 
+  /**
+   * Erases the connection: both tokens, the app secret, the number ids and the
+   * handshake. The strip above the cards is the confirmation, so this runs from
+   * its button and nowhere else. Local state is dropped with it, otherwise the
+   * form would keep echoing values the server no longer holds.
+   */
   const disconnect = async () => {
-    const result = await run(() => whatsappAutomationAPI.disconnect(), 'WhatsApp disconnected');
-    if (result) reload();
+    const result = await run(() => whatsappAutomationAPI.disconnect(), 'Disconnected — every credential was erased');
+    if (!result) return;
+    setConfirming(false);
+    setChecks([]);
+    setVerdict('');
+    setEditing(false);
+    setShowWebhook(false);
+    setWaiting(false);
+    reload();
   };
 
   const copy = async (text, key) => {
@@ -508,6 +523,34 @@ const WhatsAppPane = ({ account, webhookUrl: configuredUrl, reload, go }) => {
           <button type="button" className="gl-btn gl-btn-secondary gl-btn-sm" onClick={check} disabled={busy}>
             <RotateCw size={12} /> Check again
           </button>
+        </div>
+      )}
+
+      {confirming && (
+        <div
+          className="gl-panel"
+          role="alertdialog"
+          style={{ borderColor: 'var(--gl-error)', background: 'var(--gl-error-soft)' }}
+        >
+          <div className="gl-panel-head">
+            <div>
+              <span className="gl-eyebrow">Disconnect</span>
+              <h4 className="gl-h3" style={{ fontSize: 15 }}>Erase this connection?</h4>
+            </div>
+          </div>
+          <p className="gl-muted" style={{ fontSize: 12.5, lineHeight: 1.7 }}>
+            This deletes the access token, verify token, app secret, phone number ID, WhatsApp account ID and
+            the handshake proof, and unsubscribes the app at Meta. The inbox and its messages are kept. You
+            will paste the credentials again to connect.
+          </p>
+          <div className="gl-row" style={{ gap: 8, flexWrap: 'wrap', marginTop: 10 }}>
+            <button type="button" className="gl-btn gl-btn-danger" onClick={disconnect} disabled={busy}>
+              <Busy busy={busy} /> Disconnect everything
+            </button>
+            <button type="button" className="gl-btn gl-btn-ghost" onClick={() => setConfirming(false)} disabled={busy}>
+              Cancel
+            </button>
+          </div>
         </div>
       )}
 
@@ -654,6 +697,11 @@ const WhatsAppPane = ({ account, webhookUrl: configuredUrl, reload, go }) => {
               <button type="button" className="gl-btn gl-btn-ghost" onClick={() => setEditing(true)} disabled={busy}>
                 Edit details
               </button>
+              {(account?.phone_number_id || account?.has_access_token) && (
+                <button type="button" className="gl-btn gl-btn-ghost" onClick={() => setConfirming(true)} disabled={busy}>
+                  <Power size={13} /> Disconnect
+                </button>
+              )}
             </div>
             <div className="gl-row" style={{ gap: 8, flexWrap: 'wrap' }}>
               <button type="button" className="gl-btn gl-btn-ghost" onClick={testWebhook} disabled={busy}>
@@ -719,7 +767,9 @@ const WhatsAppPane = ({ account, webhookUrl: configuredUrl, reload, go }) => {
           </div>
 
           <div className="gl-row" style={{ gap: 8, flexWrap: 'wrap', justifyContent: 'space-between', marginTop: 12 }}>
-            <button type="button" className="gl-btn gl-btn-ghost" onClick={disconnect} disabled={busy}>Disconnect</button>
+            <button type="button" className="gl-btn gl-btn-ghost" onClick={() => setConfirming(true)} disabled={busy}>
+              <Power size={13} /> Disconnect
+            </button>
             <div className="gl-row" style={{ gap: 8, flexWrap: 'wrap' }}>
               <button type="button" className="gl-btn gl-btn-ghost" onClick={() => { setWaiting(false); setShowWebhook(true); }}>
                 <Copy size={13} /> Webhook setup

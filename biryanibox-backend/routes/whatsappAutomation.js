@@ -660,29 +660,15 @@ router.post('/account/verify', ...admin, async (req, res, next) => {
 router.post('/account/disconnect', ...admin, async (req, res, next) => {
   try {
     const account = await wa.getAccount();
-    const updated = await prisma.whatsAppAccount.update({
-      where: { id: account.id },
-      data: {
-        access_token: null,
-        access_token_cipher: null,
-        verify_token: null,
-        verify_token_cipher: null,
-        // The app secret belongs to the Meta app rather than this number, so it
-        // stays: reconnecting must not need it typed in again.
-        status: 'disconnected',
-        last_error: null,
-        failure_reason: null,
-        // The handshake is proof of a connection that no longer exists.
-        webhook_verified_at: null,
-        last_event_at: null,
-        event_count: 0,
-        token_expires_at: null,
-        display_phone_number: null,
-        verified_name: null,
-        quality_rating: null,
-      },
+    const { account: updated, unsubscribed, unsubscribeNote } = await wa.resetAccount(account);
+
+    res.json({
+      success: true,
+      message: unsubscribed
+        ? 'Disconnected. The app was unsubscribed at Meta and every credential was erased.'
+        : 'Disconnected and every credential was erased. Meta did not confirm the unsubscribe, so remove the app in Meta if the old number still delivers.',
+      data: { account: accountView(updated), unsubscribed, unsubscribe_note: unsubscribeNote },
     });
-    res.json({ success: true, data: accountView(updated) });
   } catch (err) { next(err); }
 });
 

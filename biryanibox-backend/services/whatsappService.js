@@ -682,6 +682,78 @@ const status = async (account, { force = false } = {}) => {
   return recheck(account);
 };
 
+/**
+ * Erases the connection so the wizard starts from an empty form.
+ *
+ * Unsubscribing at Meta runs first, because it is the only step that needs the
+ * token we are about to delete — and it is best effort: a token Meta has already
+ * revoked must not stand between the operator and the Disconnect they asked for.
+ * Everything else the row knows about the number goes with it (Meta facts, all
+ * three secrets, the handshake proof, the delivery counters), so a fresh Connect
+ * cannot inherit a value from the old number. Deliberately not touched: the
+ * inbox, its conversations and messages — those are the restaurant's history,
+ * not part of the connection.
+ */
+const resetAccount = async (account) => {
+  const version = graphVersionOf(account);
+  const businessAccountId = account?.waba_id;
+
+  let token = '';
+  try {
+    token = accessTokenOf(account);
+  } catch {
+    // An unreadable secret is still a secret that has to be erased.
+    token = '';
+  }
+
+  let unsubscribed = false;
+  let unsubscribeNote = null;
+
+  if (token && businessAccountId) {
+    try {
+      await graphRequest(`${businessAccountId}/subscribed_apps`, { method: 'DELETE', token, version });
+      unsubscribed = true;
+    } catch (error) {
+      unsubscribeNote = String(error?.message || 'Meta did not confirm the unsubscribe.').slice(0, 300);
+    }
+  } else {
+    unsubscribeNote = 'There was no token or account id left to unsubscribe with.';
+  }
+
+  const row = await prisma.whatsAppAccount.update({
+    where: { id: account.id },
+    data: {
+      // secrets
+      access_token: null,
+      access_token_cipher: null,
+      verify_token: null,
+      verify_token_cipher: null,
+      app_secret_cipher: null,
+      // the Meta facts that describe this number
+      phone_number_id: null,
+      waba_id: null,
+      meta_app_id: null,
+      business_name: '',
+      graph_version: GRAPH_VERSION,
+      display_phone_number: null,
+      verified_name: null,
+      quality_rating: null,
+      // liveness, proof and counters
+      status: 'disconnected',
+      last_error: null,
+      failure_reason: null,
+      verified_at: null,
+      last_check_at: null,
+      webhook_verified_at: null,
+      last_event_at: null,
+      event_count: 0,
+      token_expires_at: null,
+    },
+  });
+
+  return { account: row, unsubscribed, unsubscribeNote };
+};
+
 /** Issues a new verify token and clears the handshake it proved. */
 const rotateVerifyToken = async (account) => {
   const verifyToken = generateVerifyToken();
@@ -1002,6 +1074,7 @@ module.exports = {
   connectAccount,
   rotateVerifyToken,
   subscribeAccount,
+  resetAccount,
   // liveness
   status,
   stageOf,

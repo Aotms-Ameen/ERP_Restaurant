@@ -1,7 +1,7 @@
 // Automation → Inbox, AI Assistant, Analytics.
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ArrowLeft, Bot, CheckCheck, Inbox, MessageSquare, Send, Sparkles, User, BarChart3, RefreshCw,
+  ArrowLeft, Bot, CheckCheck, Inbox, MessageSquare, Send, Sparkles, User, BarChart3, RefreshCw, Search,
 } from 'lucide-react';
 import { whatsappAutomationAPI } from '../../services/api';
 import {
@@ -23,39 +23,109 @@ const Bubble = ({ message }) => {
   return (
     <div style={{ display: 'flex', justifyContent: outbound ? 'flex-end' : 'flex-start', marginBottom: 8 }}>
       <div
+        className="wa-bubble"
         style={{
-          maxWidth: '82%', padding: '8px 12px', borderRadius: 14,
-          background: outbound ? 'var(--gl-accent-soft)' : '#fff',
+          background: outbound ? 'var(--gl-accent-soft)' : 'var(--gl-surface)',
           border: `1px solid ${outbound ? 'var(--gl-accent-line)' : 'var(--gl-line)'}`,
-          fontSize: 13, lineHeight: 1.5, color: 'var(--gl-ink-strong)', whiteSpace: 'pre-wrap', wordBreak: 'break-word',
+          boxShadow: 'var(--gl-shadow-1)',
         }}
       >
         {message.message_type === 'ai' && (
-          <div style={{ fontSize: 10, fontWeight: 800, letterSpacing: '0.08em', textTransform: 'uppercase', color: 'var(--gl-accent-hover)', marginBottom: 4 }}>
+          <div style={{ fontSize: 9.5, fontWeight: 800, letterSpacing: '0.08em', textTransform: 'uppercase', color: 'var(--gl-accent-hover)', marginBottom: 4 }}>
             <Sparkles size={10} style={{ display: 'inline', marginRight: 3 }} /> Assistant
           </div>
         )}
         {message.body}
-        <div className="gl-row" style={{ gap: 6, justifyContent: 'flex-end', marginTop: 4 }}>
-          <span style={{ fontSize: 10, color: 'var(--gl-ink-faint)' }}>{when(message.created_at)}</span>
+        <div className="gl-row" style={{ gap: 6, justifyContent: 'flex-end', flexWrap: 'nowrap', marginTop: 4 }}>
+          <span style={{ fontSize: 9.5, color: 'var(--gl-ink-faint)' }}>{when(message.created_at)}</span>
           {outbound && (
             message.status === 'failed'
-              ? <span style={{ fontSize: 10, fontWeight: 700, color: 'var(--gl-error)' }}>not delivered</span>
-              : <span className="gl-row" style={{ gap: 3, fontSize: 10, color: 'var(--gl-ink-faint)' }}>
+              ? <span style={{ fontSize: 9.5, fontWeight: 800, color: 'var(--gl-error)' }}>not delivered</span>
+              : <span className="gl-row" style={{ gap: 3, flexWrap: 'nowrap', fontSize: 9.5, color: 'var(--gl-ink-faint)', textTransform: 'capitalize' }}>
                   <CheckCheck size={11} /> {message.status}
                 </span>
           )}
         </div>
         {message.error && (
-          <p style={{ fontSize: 10.5, color: '#b91c1c', marginTop: 4 }}>{message.error}</p>
+          <p style={{ fontSize: 10.5, color: 'var(--gl-error)', marginTop: 4 }}>{message.error}</p>
         )}
       </div>
     </div>
   );
 };
 
+/** Two letters for the avatar; empty when the contact has no name yet. */
+const initials = (value) => String(value || '')
+  .trim()
+  .split(/\s+/)
+  .filter(Boolean)
+  .slice(0, 2)
+  .map((word) => word[0])
+  .join('')
+  .toUpperCase();
+
+const dayKey = (value) => {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? '' : date.toISOString().slice(0, 10);
+};
+
+/** Today / Yesterday / the date, so a thread that spans days stays readable. */
+const dayLabel = (value) => {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '';
+  if (dayKey(value) === dayKey(new Date())) return 'Today';
+  if (dayKey(value) === dayKey(new Date(Date.now() - 86400000))) return 'Yesterday';
+  return date.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
+};
+
+/**
+ * One row of the contact column: who wrote, what they last said, their number,
+ * and how many of their messages nobody has read. Everything the operator
+ * scans before opening a thread, and nothing that needs the thread to be
+ * loaded first.
+ */
+const ConversationRow = ({ row, active, onOpen }) => {
+  const letters = initials(row.contact?.name);
+
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      aria-current={active ? 'true' : undefined}
+      className={`wa-conv ${active ? 'is-active' : ''}`}
+    >
+      <span className="gl-row" style={{ gap: 10, flexWrap: 'nowrap', alignItems: 'flex-start' }}>
+        <span className={`wa-avatar ${row.unread > 0 ? 'wa-avatar--accent' : ''}`}>
+          {letters || <User size={14} />}
+        </span>
+        <span style={{ minWidth: 0, flex: 1 }}>
+          <span className="gl-row" style={{ gap: 8, justifyContent: 'space-between', flexWrap: 'nowrap' }}>
+            <span style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--gl-ink-strong)', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              {row.contact?.name || prettyPhone(row.contact?.phone)}
+            </span>
+            <span style={{ fontSize: 9.5, color: 'var(--gl-ink-faint)', flexShrink: 0 }}>{timeAgo(row.last_message_at)}</span>
+          </span>
+          <span style={{ display: 'block', fontSize: 11.5, color: 'var(--gl-ink-muted)', marginTop: 2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            {row.last_message?.direction === 'out' ? 'You: ' : ''}{row.last_message?.body || 'No messages yet'}
+          </span>
+          <span className="gl-row" style={{ gap: 6, marginTop: 4, flexWrap: 'nowrap' }}>
+            <span className="gl-mono" style={{ fontSize: 10 }}>{prettyPhone(row.contact?.phone)}</span>
+            {row.status === 'closed' && (
+              <span style={{ fontSize: 9, fontWeight: 800, letterSpacing: '0.06em', textTransform: 'uppercase', color: 'var(--gl-ink-faint)' }}>closed</span>
+            )}
+            {row.unread > 0 && <span className="wa-unread" style={{ marginLeft: 'auto' }}>{row.unread}</span>}
+          </span>
+        </span>
+      </span>
+    </button>
+  );
+};
+
 export const InboxPane = ({ connected }) => {
-  const [filter, setFilter] = useState('open');
+  // The inbox opens on everything: filtering to "open" first hid closed
+  // threads the operator had deliberately reopened on another device.
+  const [filter, setFilter] = useState('');
+  const [search, setSearch] = useState('');
   const { data, loading, error, reload } = useLoader(() => whatsappAutomationAPI.inbox.list(filter), [filter]);
   const [activeId, setActiveId] = useState(null);
   const [thread, setThread] = useState(null);
@@ -64,10 +134,29 @@ export const InboxPane = ({ connected }) => {
   const { busy, flash, setFlash, run } = useAction();
   const scroller = useRef(null);
 
-  const rows = data || [];
+  const rows = useMemo(() => data || [], [data]);
+
+  // The list is one page of at most 200 rows, so searching it here answers
+  // before a round trip would; the server has no search parameter to call.
+  const visible = useMemo(() => {
+    const term = search.trim().toLowerCase();
+    if (!term) return rows;
+
+    return rows.filter((row) => (
+      String(row.contact?.name || '').toLowerCase().includes(term)
+      || String(row.contact?.phone || '').includes(term)
+      || String(row.last_message?.body || '').toLowerCase().includes(term)
+    ));
+  }, [rows, search]);
+
+  const unread = useMemo(
+    () => rows.reduce((sum, row) => sum + (Number(row.unread) || 0), 0),
+    [rows],
+  );
 
   const openThread = useCallback(async (id) => {
     setActiveId(id);
+    setThread(null);
     setThreadLoading(true);
     try {
       const answer = await whatsappAutomationAPI.inbox.get(id);
@@ -84,8 +173,12 @@ export const InboxPane = ({ connected }) => {
     }
   }, [reload, setFlash]);
 
+  const closeThread = () => { setActiveId(null); setThread(null); };
+
+  // A thread opens at its newest message, the way a chat app does.
   useEffect(() => {
-    if (scroller.current) scroller.current.scrollTop = scroller.current.scrollHeight;
+    const node = scroller.current;
+    if (node) node.scrollTop = node.scrollHeight;
   }, [thread]);
 
   const send = async () => {
@@ -116,155 +209,199 @@ export const InboxPane = ({ connected }) => {
   };
 
   return (
-    <Pane
-      eyebrow="Conversations"
-      title="Inbox"
-      description="Every WhatsApp conversation with this restaurant. Replies are sent through your connected number; a send Meta refuses is kept with its reason."
-      actions={<button type="button" className="gl-btn gl-btn-secondary gl-btn-sm" onClick={() => reload()}><RefreshCw size={13} /> Refresh</button>}
-    >
-      <Flash flash={flash} onDismiss={() => setFlash(null)} />
+    <div className={`wa-inbox gl-panel ${activeId ? 'is-open' : ''}`}>
+      {/* Contacts — who is waiting, what they said, how long ago. */}
+      <section className="wa-inbox__pane wa-inbox__pane--list" aria-label="Conversations">
+        <div className="wa-inbox__top">
+          <div className="gl-row" style={{ justifyContent: 'space-between', gap: 8, flexWrap: 'nowrap' }}>
+            <div className="gl-row" style={{ gap: 6, minWidth: 0, flexWrap: 'nowrap' }}>
+              <span style={{ fontSize: 13, fontWeight: 800, color: 'var(--gl-ink-strong)' }}>Inbox</span>
+              <span className="gl-badge gl-badge--neutral">{rows.length}</span>
+              {unread > 0 && <span className="gl-badge gl-badge--accent">{unread} unread</span>}
+            </div>
+            <button
+              type="button"
+              className="gl-btn gl-btn-ghost gl-btn-sm"
+              onClick={() => reload()}
+              aria-label="Refresh conversations"
+              style={{ padding: '0 6px' }}
+            >
+              <RefreshCw size={13} />
+            </button>
+          </div>
 
-      <div className="gl-row" style={{ gap: 6, flexWrap: 'wrap' }}>
-        {FILTERS.map((option) => (
-          <button
-            key={option.value}
-            type="button"
-            className={`gl-chip ${filter === option.value ? 'gl-chip--interactive is-active' : 'gl-chip--interactive'}`}
-            onClick={() => { setFilter(option.value); setActiveId(null); setThread(null); }}
-            aria-pressed={filter === option.value}
-          >
-            {option.label}
-          </button>
-        ))}
-      </div>
+          <div style={{ position: 'relative', marginTop: 9 }}>
+            <Search
+              size={13}
+              style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', color: 'var(--gl-ink-faint)' }}
+            />
+            <input
+              className={INPUT}
+              style={{ paddingLeft: 30, height: 34, fontSize: 12.5 }}
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search a name or number"
+              aria-label="Search conversations"
+            />
+          </div>
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 320px) minmax(0, 1fr)', gap: 12, alignItems: 'start' }} className="wa-inbox-grid">
-        {/* Conversation list */}
-        <div className="gl-panel" style={{ padding: 0, overflow: 'hidden', display: activeId ? 'none' : 'block' }}>
-          {loading && !rows.length ? <div style={{ padding: 12 }}><Loading /></div>
-            : error ? <div style={{ padding: 12 }}><Empty icon={Inbox} title="Could not load the inbox" body={error} /></div>
-            : rows.length === 0 ? (
-              <div style={{ padding: 12 }}>
-                <Empty icon={Inbox} title="No conversations" body="Inbound messages appear here as soon as Meta delivers them to the webhook." />
-              </div>
-            ) : (
-              <div style={{ maxHeight: 560, overflowY: 'auto' }}>
-                {rows.map((row) => (
-                  <button
-                    key={row._id}
-                    type="button"
-                    onClick={() => openThread(row._id)}
-                    style={{
-                      display: 'block', width: '100%', textAlign: 'left', padding: '10px 12px',
-                      borderBottom: '1px solid var(--gl-line)',
-                      background: activeId === row._id ? 'var(--gl-accent-soft)' : 'transparent',
-                      cursor: 'pointer',
-                    }}
-                  >
-                    <div className="gl-row" style={{ justifyContent: 'space-between', gap: 8 }}>
-                      <span style={{ fontWeight: 700, fontSize: 13, color: 'var(--gl-ink-strong)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                        {row.contact?.name || prettyPhone(row.contact?.phone)}
-                      </span>
-                      <span className="gl-muted" style={{ fontSize: 10.5, flexShrink: 0 }}>{timeAgo(row.last_message_at)}</span>
-                    </div>
-                    <div className="gl-row" style={{ justifyContent: 'space-between', gap: 8, marginTop: 3 }}>
-                      <span className="gl-muted" style={{ fontSize: 11.5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                        {row.last_message?.direction === 'out' ? 'You: ' : ''}{row.last_message?.body || 'No messages yet'}
-                      </span>
-                      {row.unread > 0 && (
-                        <span style={{ background: 'var(--gl-accent)', color: '#fff', fontSize: 9, fontWeight: 800, borderRadius: 999, padding: '1px 6px', flexShrink: 0 }}>
-                          {row.unread}
-                        </span>
-                      )}
-                    </div>
-                  </button>
-                ))}
-              </div>
-            )}
+          <div className="gl-row" style={{ gap: 5, marginTop: 9, flexWrap: 'nowrap' }}>
+            {FILTERS.map((option) => (
+              <button
+                key={option.value}
+                type="button"
+                className={`gl-chip gl-chip--interactive ${filter === option.value ? 'is-active' : ''}`}
+                onClick={() => { setFilter(option.value); closeThread(); }}
+                aria-pressed={filter === option.value}
+                style={{ height: 26, fontSize: 11.5 }}
+              >
+                {option.label}
+              </button>
+            ))}
+          </div>
         </div>
 
-        {/* Thread */}
-        <div className="gl-panel" style={{ padding: 0, overflow: 'hidden' }}>
-          {!activeId ? (
-            <div style={{ padding: 24 }}>
-              <Empty icon={MessageSquare} title="Pick a conversation" body="Choose a contact on the left to read the thread and reply." />
+        <div className="wa-inbox__scroll">
+          {loading && !rows.length ? (
+            <div style={{ padding: 12 }}><Loading /></div>
+          ) : error ? (
+            <div style={{ padding: 12 }}><Empty icon={Inbox} title="Could not load the inbox" body={error} /></div>
+          ) : visible.length === 0 ? (
+            <div style={{ padding: 12 }}>
+              <Empty
+                icon={Inbox}
+                title={search ? 'No match' : 'No conversations'}
+                body={search
+                  ? 'No name, number or message in this view matches that search.'
+                  : 'Inbound messages appear here as soon as Meta delivers them to the webhook.'}
+              />
             </div>
-          ) : threadLoading && !thread ? (
-            <div style={{ padding: 12 }}><Loading rows={5} /></div>
-          ) : thread ? (
-            <>
-              <div className="gl-panel-head" style={{ borderBottom: '1px solid var(--gl-line)' }}>
-                <div style={{ minWidth: 0 }}>
-                  <div className="gl-row" style={{ gap: 8 }}>
-                    <span style={{ fontWeight: 800, fontSize: 14, color: 'var(--gl-ink-strong)' }}>
-                      {thread.contact?.name || 'Unknown contact'}
-                    </span>
-                    <Status value={thread.status} />
-                  </div>
-                  <span className="gl-mono" style={{ fontSize: 11, color: 'var(--gl-ink-muted)' }}>{prettyPhone(thread.contact?.phone)}</span>
-                </div>
-                <div className="gl-row" style={{ gap: 4 }}>
-                  <button type="button" className="gl-btn gl-btn-ghost gl-btn-sm wa-back" onClick={() => { setActiveId(null); setThread(null); }}>
-                    <ArrowLeft size={13} /> Back
+          ) : (
+            visible.map((row) => (
+              <ConversationRow
+                key={row._id}
+                row={row}
+                active={row._id === activeId}
+                onOpen={() => openThread(row._id)}
+              />
+            ))
+          )}
+        </div>
+      </section>
+
+      {/* The conversation — header, thread, composer. */}
+      <section className="wa-inbox__pane wa-inbox__pane--thread" aria-label="Conversation">
+        {!activeId ? (
+          <div style={{ display: 'grid', placeItems: 'center', flex: 1, padding: 24 }}>
+            <Empty icon={MessageSquare} title="No conversation open" body="Pick a contact on the left to read the thread and reply." />
+          </div>
+        ) : threadLoading && !thread ? (
+          <div style={{ padding: 12 }}><Loading rows={6} /></div>
+        ) : thread ? (
+          <>
+            <div className="wa-inbox__top">
+              <div className="gl-row" style={{ justifyContent: 'space-between', gap: 10, flexWrap: 'nowrap' }}>
+                <div className="gl-row" style={{ gap: 10, minWidth: 0, flexWrap: 'nowrap' }}>
+                  <button
+                    type="button"
+                    className="gl-btn gl-btn-ghost gl-btn-sm wa-back"
+                    onClick={closeThread}
+                    aria-label="Back to conversations"
+                    style={{ padding: '0 6px' }}
+                  >
+                    <ArrowLeft size={14} />
                   </button>
+                  <span className="wa-avatar wa-avatar--accent">
+                    {initials(thread.contact?.name) || <User size={14} />}
+                  </span>
+                  <div style={{ minWidth: 0 }}>
+                    <div className="gl-row" style={{ gap: 7, flexWrap: 'nowrap' }}>
+                      <span style={{ fontSize: 13, fontWeight: 800, color: 'var(--gl-ink-strong)', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {thread.contact?.name || prettyPhone(thread.contact?.phone)}
+                      </span>
+                      <Status value={thread.status} />
+                    </div>
+                    <span className="gl-mono" style={{ fontSize: 10.5 }}>{prettyPhone(thread.contact?.phone)}</span>
+                  </div>
+                </div>
+                <div className="gl-row" style={{ gap: 4, flexWrap: 'nowrap' }}>
                   <button
                     type="button"
                     className="gl-btn gl-btn-ghost gl-btn-sm"
                     onClick={() => setStatus(thread.status === 'open' ? 'closed' : 'open')}
+                    disabled={busy}
                   >
                     {thread.status === 'open' ? 'Close' : 'Reopen'}
                   </button>
+                  <button
+                    type="button"
+                    className="gl-btn gl-btn-ghost gl-btn-sm"
+                    onClick={() => openThread(activeId)}
+                    aria-label="Reload this thread"
+                    style={{ padding: '0 6px' }}
+                  >
+                    <RefreshCw size={13} />
+                  </button>
                 </div>
               </div>
+            </div>
 
-              <div ref={scroller} style={{ padding: 14, maxHeight: 400, overflowY: 'auto', background: 'var(--gl-surface-sunken)' }}>
-                {(thread.messages || []).map((message) => <Bubble key={message._id} message={message} />)}
-                {(!thread.messages || thread.messages.length === 0) && (
-                  <p className="gl-muted" style={{ fontSize: 12, textAlign: 'center' }}>No messages in this thread yet.</p>
-                )}
+            {flash && (
+              <div style={{ flexShrink: 0, padding: '8px 12px 0' }}>
+                <Flash flash={flash} onDismiss={() => setFlash(null)} />
               </div>
+            )}
 
-              <div style={{ padding: 12, borderTop: '1px solid var(--gl-line)' }}>
-                {!connected && (
-                  <p className="gl-help" style={{ color: '#b45309', marginBottom: 6 }}>
-                    WhatsApp is not connected — replies are saved but will not be delivered.
-                  </p>
-                )}
+            <div className="wa-thread" ref={scroller}>
+              {(thread.messages || []).map((message, index, list) => {
+                const previous = list[index - 1];
+                const newDay = !previous || dayKey(previous.created_at) !== dayKey(message.created_at);
+                return (
+                  <Fragment key={message._id}>
+                    {newDay && <div className="wa-day">{dayLabel(message.created_at)}</div>}
+                    <Bubble message={message} />
+                  </Fragment>
+                );
+              })}
+              {(!thread.messages || thread.messages.length === 0) && (
+                <p className="gl-muted" style={{ fontSize: 12, textAlign: 'center' }}>No messages in this thread yet.</p>
+              )}
+            </div>
+
+            <div className="wa-inbox__composer">
+              {!connected && (
+                <p className="gl-help" style={{ color: 'var(--gl-warning)', marginBottom: 6 }}>
+                  WhatsApp is not connected — replies are saved but will not be delivered.
+                </p>
+              )}
+              <div className="gl-row" style={{ gap: 8, flexWrap: 'nowrap', alignItems: 'flex-end' }}>
                 <textarea
                   className={TEXTAREA}
                   rows={2}
+                  style={{ flex: 1, minWidth: 0 }}
                   value={text}
                   onChange={(e) => setText(e.target.value)}
                   onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } }}
                   placeholder="Type a reply — Enter sends, Shift+Enter adds a line"
                 />
-                <div className="gl-row" style={{ justifyContent: 'space-between', gap: 8, marginTop: 8 }}>
-                  <button type="button" className="gl-btn gl-btn-secondary gl-btn-sm" onClick={askAssistant} disabled={busy}>
-                    <Sparkles size={13} /> Suggest with assistant
-                  </button>
+                <div className="gl-stack" style={{ gap: 6, flexShrink: 0 }}>
                   <button type="button" className="gl-btn gl-btn-primary gl-btn-sm" onClick={send} disabled={busy || !text.trim()}>
                     <Busy busy={busy} /> <Send size={13} /> Send
                   </button>
+                  <button type="button" className="gl-btn gl-btn-ghost gl-btn-sm" onClick={askAssistant} disabled={busy}>
+                    <Sparkles size={13} /> Suggest
+                  </button>
                 </div>
               </div>
-            </>
-          ) : (
-            <div style={{ padding: 24 }}><Empty icon={MessageSquare} title="Conversation not found" body="It may have been deleted from another screen." /></div>
-          )}
-        </div>
-      </div>
-
-      {/* The two-column inbox collapses on phones; the thread takes the width. */}
-      <style>{`
-        @media (max-width: 767px) {
-          .wa-inbox-grid { grid-template-columns: minmax(0, 1fr) !important; }
-          .wa-inbox-grid > div:first-child { display: ${activeId ? 'none' : 'block'} !important; }
-          .wa-inbox-grid > div:last-child { display: ${activeId ? 'block' : 'none'} !important; }
-          .wa-back { display: inline-flex !important; }
-        }
-        @media (min-width: 768px) { .wa-back { display: none !important; } }
-      `}</style>
-    </Pane>
+            </div>
+          </>
+        ) : (
+          <div style={{ display: 'grid', placeItems: 'center', flex: 1, padding: 24 }}>
+            <Empty icon={MessageSquare} title="Conversation not found" body="It may have been deleted from another screen." />
+          </div>
+        )}
+      </section>
+    </div>
   );
 };
 

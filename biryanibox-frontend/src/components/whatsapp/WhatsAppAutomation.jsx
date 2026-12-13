@@ -3,7 +3,7 @@
 // This is the admin-panel home of the standalone whatsappaotms product. The
 // module keeps its own ten sub-sections behind one dashboard tab, and deep links
 // work through the dashboard's URL (`?tab=automation&sub=inbox`).
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   LayoutDashboard, Inbox as InboxIcon, Megaphone, FileText, Bot, Sparkles, BarChart3,
   MessageCircle, Users, Store, Phone, ShieldCheck, Copy, Check, RefreshCw, ArrowRight, Plug, Eye, EyeOff,
@@ -1012,8 +1012,6 @@ export default function WhatsAppAutomation({ initialSub, onSubChange }) {
   const account = overview?.account;
   const connected = Boolean(account?.phone_number_id && account?.has_access_token);
 
-  const active = useMemo(() => AUTOMATION_SUBS.find((item) => item.id === sub) || AUTOMATION_SUBS[0], [sub]);
-
   const pane = (() => {
     switch (sub) {
       case 'inbox':
@@ -1046,49 +1044,17 @@ export default function WhatsAppAutomation({ initialSub, onSubChange }) {
     }
   })();
 
+  // The ten sections are rendered by the dashboard's own sidebar (it owns the
+  // `sub` in the URL), so this component only has to draw the pane it was told
+  // to show. `go` is still used by the in-pane links that point at another
+  // section — the overview's step list, for instance.
   return (
     <div className="gl-page" style={{ padding: 0 }}>
-      <div className="gl-stack" style={{ gap: 14 }}>
-        {/* Module nav — a scrollable chip rail keeps ten screens reachable on a phone. */}
-        <div
-          style={{
-            position: 'sticky', top: 0, zIndex: 5, padding: '8px 0',
-            background: 'linear-gradient(180deg, #F8FAFC 70%, rgba(248,250,252,0))',
-          }}
-        >
-          <div className="gl-row" style={{ gap: 6, overflowX: 'auto', paddingBottom: 6 }} role="tablist" aria-label="Automation sections">
-            {AUTOMATION_SUBS.map((item) => {
-              const Icon = item.icon;
-              const selected = item.id === sub;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={selected}
-                  onClick={() => go(item.id)}
-                  className={`gl-chip gl-chip--interactive ${selected ? 'is-active' : ''}`}
-                  style={{ flexShrink: 0, height: 30, fontSize: 12, fontWeight: selected ? 700 : 600 }}
-                >
-                  <Icon size={13} />
-                  {item.label}
-                  {item.id === 'inbox' && (overview?.stats?.unread || 0) > 0 && (
-                    <span style={{ background: 'var(--gl-accent)', color: '#fff', fontSize: 9, fontWeight: 800, borderRadius: 999, padding: '0 5px' }}>
-                      {overview.stats.unread}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        {context.error && !context.data ? (
-          <Empty icon={Plug} title="Could not reach the automation API" body={context.error} />
-        ) : context.loading && !context.data ? (
-          <Loading rows={4} />
-        ) : pane}
-      </div>
+      {context.error && !context.data ? (
+        <Empty icon={Plug} title="Could not reach the automation API" body={context.error} />
+      ) : context.loading && !context.data ? (
+        <Loading rows={4} />
+      ) : pane}
     </div>
   );
 }

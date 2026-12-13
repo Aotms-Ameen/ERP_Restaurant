@@ -5,3 +5,4 @@
 - Secret values (access tokens, app secret, verify token) are kept only in React component state until explicitly saved via an API call and are never written to `localStorage`, URLs, or response payloads.
 - Feature-scoped `api.js` files unwrap the `{ success, data, message }` envelope via a local `body()` helper so screens always work against normalized field names regardless of backend shape.
 - Long-running or multi-step flows expose progress through a server-driven stage/status value (e.g. `account.stage`, `template.status`, `campaign.status`) rather than inventing client-side state.
+- New features are organized as a package under `src/features/<name>/` containing a pane entry, a domain-scoped `api.js`, and a `components/` folder, mirroring the existing templates and campaigns packages.

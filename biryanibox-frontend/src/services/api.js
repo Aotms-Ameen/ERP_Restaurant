@@ -188,6 +188,21 @@ export const ordersAPI = {
   getByCustomer: (customerId, params = '') => request(`/orders?customer_id=${customerId}${params}`),
 };
 
+// ── LEADS (public) ────────────────────────────────────────────────
+// A booking's name / phone / email become a lead, and the lines it carries
+// become the chatbot session's own note. Public on purpose: a table guest has
+// no account. The route stores both and sends nothing — no WhatsApp message
+// leaves the server for this call.
+export const leadsAPI = {
+  recordBooking: (body) => request('/leads/order-booking', {
+    method: 'POST',
+    body: JSON.stringify(body),
+    // The order may render its success banner — or the guest may close the
+    // tab — before this settles; keepalive lets the record finish anyway.
+    keepalive: true,
+  }),
+};
+
 // ── USERS / STAFF / CUSTOMERS ─────────────────────────────────────
 export const usersAPI = {
   getAll:          (params = '') => request(`/users${params}`),

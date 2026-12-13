@@ -1,1 +1,0 @@
-Flat npm workspace aggregating the AOTMS marketing site, BiryaniBox frontend and backend, Party Games, and WhatsApp automation platform as sibling projects with no shared build orchestration.

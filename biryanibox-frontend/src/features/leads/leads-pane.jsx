@@ -80,6 +80,35 @@ export function LeadsPane() {
     return () => clearTimeout(timer);
   }, [query]);
 
+  // A booking taken at a table or at the counter lands in this list while the
+  // pane is open in another tab. Re-reading when the window comes back shows it
+  // without anyone pressing Refresh — and the two events that mean "back" fire
+  // together, so one wake-up is enough.
+  useEffect(() => {
+    let last = 0;
+
+    const wake = () => {
+      const now = Date.now();
+
+      if (now - last < 1500) return;
+
+      last = now;
+      setAttempt((count) => count + 1);
+    };
+
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') wake();
+    };
+
+    window.addEventListener('focus', wake);
+    document.addEventListener('visibilitychange', onVisible);
+
+    return () => {
+      window.removeEventListener('focus', wake);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, []);
+
   // The search is the server's: it matches names and numbers on the whole table,
   // not just the page already on screen.
   useEffect(() => {

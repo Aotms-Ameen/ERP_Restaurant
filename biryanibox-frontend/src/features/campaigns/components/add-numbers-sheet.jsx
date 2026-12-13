@@ -46,7 +46,11 @@ export function AddNumbersSheet({ ariaLabel, onClose, subtitle, title, children 
 
       if (event.key !== 'Tab' || !panel.current) return;
 
-      const items = [...panel.current.querySelectorAll(FOCUSABLE)];
+      // The hidden file input answers the selector but cannot take focus, so
+      // only what is actually on screen may close the loop.
+      const items = [...panel.current.querySelectorAll(FOCUSABLE)].filter(
+        (node) => node.offsetParent !== null,
+      );
 
       if (items.length === 0) return;
 

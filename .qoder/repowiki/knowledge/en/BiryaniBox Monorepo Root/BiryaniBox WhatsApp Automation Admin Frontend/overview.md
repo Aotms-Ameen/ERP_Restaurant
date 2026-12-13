@@ -1,1 +1,0 @@
-React/Vite dashboard module for BiryaniBox's WhatsApp automation: template authoring, broadcast campaign scheduling with per-recipient retry/cancel, and chat-bot management.

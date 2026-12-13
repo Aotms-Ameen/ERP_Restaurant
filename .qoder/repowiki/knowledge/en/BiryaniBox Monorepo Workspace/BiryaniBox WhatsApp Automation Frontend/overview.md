@@ -1,0 +1,1 @@
+Vite + React dashboard for Biryani Box's WhatsApp automation: templates, campaigns, leads, chat bots, and an AI assistant that answers from uploaded material.

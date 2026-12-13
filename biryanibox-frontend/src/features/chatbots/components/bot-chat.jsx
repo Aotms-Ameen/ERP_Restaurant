@@ -23,7 +23,7 @@ const nextKey = () => {
   return `m${seq}`;
 };
 
-export function BotChat({ flow, greeting, businessName = 'Biryani Box' }) {
+export function BotChat({ flow, businessName = 'Biryani Box' }) {
   const [thread, setThread] = useState([]);
   const [text, setText] = useState('');
   const [paused, setPaused] = useState(false);
@@ -92,13 +92,9 @@ export function BotChat({ flow, greeting, businessName = 'Biryani Box' }) {
       return;
     }
 
-    const opener = String(greeting || '').trim();
-
-    // A number we have never heard from is the one that gets the greeting.
-    const greeted = thread.some((item) => item.kind !== 'note' && item.side === 'bot');
-    if (!greeted && opener) {
-      push({ key: nextKey(), kind: 'text', side: 'bot', text: opener });
-    }
+    // No greeting turn: the first thing the customer reads is the entry card,
+    // or the assistant's own answer — the same two things that answer the
+    // second message.
 
     // Words typed back at the card on screen: its own labels, or a number when
     // it was sent as numbered text.

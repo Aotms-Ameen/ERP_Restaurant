@@ -5,18 +5,24 @@
 // half-built menu never answers a customer — the preview shows what the saved
 // version will look like, and nothing reaches WhatsApp until Save.
 //
+// The screen is read in two steps, the way the reference product reads it: who
+// answers first (the AI Assistant), then what the bot offers (the menu). There
+// is no greeting line between them — a new contact reads the entry card, or the
+// assistant's own answer, and nothing says hello and then waits.
+//
 // The screen follows the same shape as the rest of the module: a header that
 // owns the save, glass panels, and no modal — a card is edited in place and its
 // preview sits beside it.
 import { useEffect, useState } from 'react';
-import { Bot, FileText, Plus, RefreshCw, RotateCcw, Save, Trash2 } from 'lucide-react';
+import { Bot, FileText, Plus, RefreshCw, RotateCcw, Save, Sparkles, Trash2 } from 'lucide-react';
 
 import {
   Pane, Field, SELECT, TEXTAREA, Toggle, Empty, Loading, Flash, Busy, useLoader, useAction,
 } from '../../components/whatsapp/ui';
 import {
-  fetchFlow, fetchLibrary, fetchSettings, saveFlow, saveGreeting, saveAnswering, uploadMedia, removeMedia, readError,
+  fetchFlow, fetchLibrary, fetchSettings, saveFlow, saveAnswering, uploadMedia, removeMedia, readError,
 } from './api';
+import { fetchState, activate, deactivate } from '../ai-assistant/api';
 import {
   emptyCard, normalizeFlow, cardLabel, withoutCard, reorderCards,
 } from './model';
@@ -31,18 +37,22 @@ const load = () => Promise.all([
   // A workspace without object storage still has a working flow; the library is
   // simply empty, and an upload says why.
   fetchLibrary().catch(() => []),
-  // The greeting is a workspace setting, shared with the AI assistant screen.
-  fetchSettings().catch(() => null),
-]).then(([state, library, settings]) => ({
-  state,
-  library,
-  greeting: typeof settings?.greeting === 'string' ? settings.greeting : '',
+  // Step 1 is the assistant, so this screen reads it: a bot that offers a menu
+  // while nothing answers the words between the buttons is half a bot.
+  fetchState().catch(() => null),
   // The master switch the reply path reads before this menu or the keyword
   // rules are consulted at all.
+  fetchSettings().catch(() => null),
+]).then(([state, library, assistant, settings]) => ({
+  state,
+  library,
+  // `available: false` is the migration-not-run case, and the step says so
+  // rather than pretending there is nothing to switch on.
+  assistant: assistant || { available: false },
   answering: Boolean(settings?.auto_reply),
 }));
 
-export function ChatbotsPane() {
+export function ChatbotsPane({ onOpenAssistant }) {
   const { data, loading, error, reload } = useLoader(load);
   const { busy, flash, setFlash, run } = useAction();
 
@@ -51,9 +61,9 @@ export function ChatbotsPane() {
   const [stored, setStored] = useState(false);
   const [library, setLibrary] = useState([]);
   const [selectedId, setSelectedId] = useState(null);
-  const [greeting, setGreeting] = useState('');
-  const [savedGreeting, setSavedGreeting] = useState('');
   const [answering, setAnswering] = useState(false);
+  const [assistant, setAssistant] = useState(null);
+  const [assistantBusy, setAssistantBusy] = useState(false);
 
   // The draft is seeded once per read. Every later edit lives in `draft`, so a
   // silent reload never overwrites what is being typed.
@@ -65,61 +75,37 @@ export function ChatbotsPane() {
     setSaved(JSON.stringify(next));
     setStored(Boolean(data.state?.stored));
     setLibrary(Array.isArray(data.library) ? data.library : []);
-    setGreeting(data.greeting || '');
-    setSavedGreeting(data.greeting || '');
+    setAssistant(data.assistant || null);
     setAnswering(Boolean(data.answering));
     setSelectedId((current) => (next.cards.some((card) => card.id === current) ? current : next.cards[0]?.id || null));
   }, [data]);
 
-  // Two things are saved here and they live in different places: the flow is
-  // the bot, the greeting is a workspace setting the AI assistant shares. An
-  // edit to either one is an unsaved change on this screen.
-  const flowDirty = Boolean(draft) && JSON.stringify(draft) !== saved;
-  const greetingDirty = greeting.trim() !== savedGreeting.trim();
-  const dirty = flowDirty || greetingDirty;
-
-  /** Which of the two stores is waiting to be written, in one sentence. */
-  const pending = flowDirty && greetingDirty
-    ? 'The menu and the greeting both have changes.'
-    : flowDirty
-      ? 'The menu has changes.'
-      : 'The greeting has changes.';
+  // One store is saved here: the flow is the bot. Nothing else on this screen
+  // has a draft, so an unsaved change can only mean the menu.
+  const dirty = Boolean(draft) && JSON.stringify(draft) !== saved;
   const selected = draft?.cards.find((card) => card.id === selectedId) || null;
 
   const save = async () => {
-    const result = await run(async () => {
-      const flow = flowDirty ? await saveFlow(draft) : null;
-      const settings = greetingDirty ? await saveGreeting(greeting.trim()) : null;
-
-      return { flow, greeting: settings ? String(settings.greeting || '') : greeting.trim() };
-    }, flowDirty && greetingDirty
-      ? 'Saved — the bot and the greeting are both live.'
-      : flowDirty
-        ? 'Bot saved — new messages are answered by this menu.'
-        : 'Greeting saved — a new contact reads it before anything else.');
+    const result = await run(
+      () => saveFlow(draft),
+      'Bot saved — new messages are answered by this menu.',
+    );
 
     if (!result) return;
 
-    if (result.flow) {
-      const next = normalizeFlow(result.flow);
-      setDraft(next);
-      setSaved(JSON.stringify(next));
-      setStored(true);
-      setSelectedId((current) => (next.cards.some((card) => card.id === current) ? current : next.cards[0]?.id || null));
-    }
-
-    setGreeting(result.greeting);
-    setSavedGreeting(result.greeting);
+    const next = normalizeFlow(result);
+    setDraft(next);
+    setSaved(JSON.stringify(next));
+    setStored(true);
+    setSelectedId((current) => (next.cards.some((card) => card.id === current) ? current : next.cards[0]?.id || null));
   };
 
   const discard = () => {
-    if (saved) {
-      const next = JSON.parse(saved);
-      setDraft(next);
-      setSelectedId((current) => (next.cards.some((card) => card.id === current) ? current : next.cards[0]?.id || null));
-    }
+    if (!saved) return;
 
-    setGreeting(savedGreeting);
+    const next = JSON.parse(saved);
+    setDraft(next);
+    setSelectedId((current) => (next.cards.some((card) => card.id === current) ? current : next.cards[0]?.id || null));
   };
 
   /**
@@ -146,6 +132,31 @@ export function ChatbotsPane() {
     }
 
     setAnswering(Boolean(savedSettings.auto_reply));
+  };
+
+  /**
+   * The assistant's own switch.
+   *
+   * `activate` refuses with a sentence when there is no indexed material, and
+   * that sentence is the useful part — it says what to add first.
+   */
+  const toggleAssistant = async () => {
+    if (!assistant?.assistant) return;
+
+    const next = !assistant.assistant.is_active;
+    setAssistantBusy(true);
+    try {
+      const state = next ? await activate() : await deactivate();
+      setAssistant((current) => ({ ...(current || {}), ...state, available: true }));
+      setFlash({
+        tone: 'ok',
+        text: next ? 'The assistant is on — it answers what the menu does not.' : 'The assistant is off.',
+      });
+    } catch (caught) {
+      setFlash({ tone: 'bad', text: readError(caught, 'The assistant could not be switched.') });
+    } finally {
+      setAssistantBusy(false);
+    }
   };
 
   const addCard = () => {
@@ -210,10 +221,19 @@ export function ChatbotsPane() {
     <Pane
       eyebrow="Replies"
       title="Chat bots"
-      description="A greeting line and a card menu that answer before the assistant does. A tap is answered by the card it came from, a keyword by its rule, and anything else by the assistant or the entry card."
+      description="Two steps: the AI Assistant answers the sentences, and the bot's card menu answers the taps. A tap is answered by the card it came from, a keyword by its rule, and anything else by the assistant or the entry card."
       actions={actions}
     >
       <Flash flash={flash} onDismiss={() => setFlash(null)} />
+
+      {/* Step 1 is always readable, even while the flow is loading: the order
+          of the two steps is the point of this screen. */}
+      <AssistantStep
+        state={assistant}
+        busy={assistantBusy}
+        onToggle={toggleAssistant}
+        onOpen={onOpenAssistant}
+      />
 
       {loading && !draft ? <Loading rows={4} /> : error ? (
         <Empty icon={Bot} title="Could not load the bot" body={error} />
@@ -226,13 +246,13 @@ export function ChatbotsPane() {
         />
       ) : (
         <>
-          {/* One section owns the save, the way the reference product's screen
-              does: the status, the two lines a conversation opens with, and the
-              cards a stranger and a returning customer land on. */}
+          {/* Step 2: one section owns the save, the way the reference product's
+              screen does — the status, the hand-off line, and the cards a
+              stranger and a returning customer land on. */}
           <div className="gl-panel">
             <div className="gl-row" style={{ gap: 12, flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'flex-start' }}>
               <div style={{ minWidth: 0 }}>
-                <span className="gl-eyebrow">Chat bot</span>
+                <span className="gl-eyebrow">Step 2 · Chat bot</span>
                 <h4 className="gl-h3" style={{ fontSize: 15 }}>This number's menu</h4>
               </div>
 
@@ -261,7 +281,7 @@ export function ChatbotsPane() {
 
             <p className="gl-help" style={{ margin: '8px 0 0' }}>
               {dirty
-                ? `${pending} A customer keeps reading the last saved version until this is saved.`
+                ? 'The menu has changes. A customer keeps reading the last saved version until this is saved.'
                 : !stored
                   ? 'No menu has been saved yet. Your keyword bots are shown here as a starting draft and keep answering until the first save.'
                   : `Saved. ${draft.cards.length} card${draft.cards.length === 1 ? '' : 's'} and ${draft.rules.length} rule${draft.rules.length === 1 ? '' : 's'} answer new messages.`}
@@ -281,22 +301,6 @@ export function ChatbotsPane() {
                   Saved, but not replying: this switch is off.
                 </p>
               )}
-            </div>
-
-            <div style={{ borderTop: '1px solid var(--gl-line)', marginTop: 12, paddingTop: 12 }}>
-              <Field
-                label="Greeting message"
-                help="Sent as its own message the first time a number writes, before the welcome card — and before the assistant, when it answers instead. The AI assistant screen edits the same line. Left blank, nothing extra is sent."
-              >
-                <textarea
-                  className={TEXTAREA}
-                  maxLength={500}
-                  onChange={(event) => setGreeting(event.target.value)}
-                  placeholder="Hi! Welcome to Biryani Box. How can we help you today?"
-                  rows={3}
-                  value={greeting}
-                />
-              </Field>
             </div>
 
             <div style={{ borderTop: '1px solid var(--gl-line)', marginTop: 12, paddingTop: 12 }}>
@@ -395,8 +399,8 @@ export function ChatbotsPane() {
               <div className="gl-stack" style={{ gap: 16, position: 'sticky', top: 16 }}>
                 {/* The conversation first: a card can be looked at, the bot has
                     to be talked to before anyone trusts it. */}
-                <BotChat flow={draft} greeting={greeting} />
-                <CardPreview card={selected} greeting={greeting} />
+                <BotChat flow={draft} />
+                <CardPreview card={selected} />
                 <LibraryPanel
                   library={library}
                   onDelete={deleteAsset}
@@ -409,6 +413,98 @@ export function ChatbotsPane() {
         </>
       )}
     </Pane>
+  );
+}
+
+/**
+ * Step 1: the assistant, and the one switch that decides whether it answers.
+ *
+ * It is read here rather than edited here — the Prompt, Training and Playground
+ * belong to their own screen — because this screen's job is to say what the
+ * order of the two steps is, and to hand the owner over in one click.
+ */
+function AssistantStep({ state, busy, onToggle, onOpen }) {
+  const assistant = state?.assistant || null;
+  const missing = state && state.available === false;
+
+  return (
+    <div className="gl-panel">
+      <div className="gl-row" style={{ gap: 12, flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+        <div style={{ minWidth: 0 }}>
+          <span className="gl-eyebrow">Step 1 · AI Assistant</span>
+          <h4 className="gl-h3" style={{ fontSize: 15, display: 'flex', alignItems: 'center', gap: 6 }}>
+            <Sparkles size={14} style={{ color: 'var(--gl-accent)' }} />
+            {assistant?.name || 'No assistant yet'}
+          </h4>
+        </div>
+
+        <div className="gl-row" style={{ gap: 8, flexWrap: 'wrap' }}>
+          {assistant ? (
+            <span className={assistant.is_active ? 'gl-badge gl-badge--success' : 'gl-badge gl-badge--neutral'}>
+              {assistant.is_active ? 'Answering' : 'Switched off'}
+            </span>
+          ) : null}
+          <button
+            type="button"
+            className="gl-btn gl-btn-ghost gl-btn-sm"
+            onClick={onOpen}
+            disabled={!onOpen}
+          >
+            Open the assistant
+          </button>
+          {assistant ? (
+            <button
+              type="button"
+              className="gl-btn gl-btn-secondary gl-btn-sm"
+              onClick={onToggle}
+              disabled={busy || missing}
+            >
+              <Busy busy={busy} />{assistant.is_active ? 'Switch off' : 'Switch on'}
+            </button>
+          ) : null}
+        </div>
+      </div>
+
+      {missing ? (
+        <p className="gl-help" style={{ margin: '8px 0 0' }}>
+          The assistant's tables are not on this database yet, so only the card menu answers. Apply
+          <span className="gl-mono"> prisma/migrations/20261216100000_whatsapp_assistant </span>
+          and reload — the bot below keeps working meanwhile.
+        </p>
+      ) : (
+        <>
+          <p className="gl-help" style={{ margin: '8px 0 0' }}>
+            {assistant?.description
+              ? assistant.description
+              : 'A customer writes a sentence; the assistant answers from the material on its own screen. The card menu below answers taps and keywords, and anything neither of them covers falls back to the assistant or the entry card.'}
+          </p>
+
+          {assistant ? (
+            <div className="gl-row" style={{ gap: 18, flexWrap: 'wrap', marginTop: 10 }}>
+              <Fact label="Indexed material" value={`${Number(assistant.readySourceCount) || 0} of ${Number(assistant.sourceCount) || 0} sources`} />
+              <Fact label="Who it answers" value={String(assistant.reply_mode || '').toUpperCase() === 'TEST' ? 'Test numbers only' : 'Everyone'} />
+              <Fact label="Reply cap" value={`${Number(assistant.max_reply_chars) || 900} characters`} />
+            </div>
+          ) : null}
+
+          {assistant && Number(assistant.readySourceCount) === 0 ? (
+            <p style={{ margin: '10px 0 0', fontSize: 12, fontWeight: 700, color: 'var(--gl-warning)' }}>
+              Nothing indexed yet — the assistant cannot be switched on until one source on its screen is read.
+            </p>
+          ) : null}
+        </>
+      )}
+    </div>
+  );
+}
+
+/** One labelled fact, so three of them sit on one line without a table. */
+function Fact({ label, value }) {
+  return (
+    <span style={{ minWidth: 0 }}>
+      <span className="gl-eyebrow" style={{ display: 'block' }}>{label}</span>
+      <span style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--gl-ink-strong)' }}>{value}</span>
+    </span>
   );
 }
 

@@ -6,7 +6,7 @@
 // code because it is the one that cannot be down, over quota or slow — and
 // because it cannot invent a price. The model is an improvement when it works,
 // never a requirement.
-const { tokensOf } = require('./aiKnowledge');
+const { tokensOf, squash } = require('./aiKnowledge');
 
 /** What a customer sees when no answer exists, or a human was asked for. */
 const HANDOFF_MESSAGE = 'Thank you for your message. Our team will connect with you shortly.';
@@ -194,11 +194,20 @@ function composeAnswer({ question, chunks, maxChars }) {
   if (wanted.size === 0) return null;
 
   const candidates = [];
+  const seen = new Set();
 
   chunks.forEach((chunk, chunkAt) => {
     sentencesOf(chunk.text).forEach((sentence, sentenceAt) => {
       const hits = hitsIn(sentence.text, wanted);
       if (hits === 0) return;
+
+      // Chunks overlap on purpose, so a line that falls in the overlap is stored
+      // twice. Only the first copy competes: a reply that says the same thing
+      // twice reads as a fault, and the duplicate would take one of the three
+      // slots another sentence could use.
+      const key = squash(sentence.text);
+      if (seen.has(key)) return;
+      seen.add(key);
 
       candidates.push({ ...sentence, chunk, chunkAt, sentenceAt, hits });
     });
@@ -206,15 +215,18 @@ function composeAnswer({ question, chunks, maxChars }) {
 
   if (candidates.length === 0) return null;
 
-  // Most of the question first, then the material's own order for ties, so the
-  // same question always produces the same answer.
-  const best = candidates
-    .slice()
-    .sort((a, b) => b.hits - a.hits || a.chunkAt - b.chunkAt || a.sentenceAt - b.sentenceAt)
-    .slice(0, MAX_SENTENCES);
+  // A sentence that shares every word of the question is the answer; one that
+  // caught a single passing word is context, and three of those read as noise.
+  // Ties stay together, which is how "opens" and "closes" both reach somebody
+  // who asked about opening hours.
+  const bestHits = candidates.reduce((most, candidate) => Math.max(most, candidate.hits), 0);
 
-  // Chosen by relevance, printed in the order it was written.
-  const chosen = best.sort((a, b) => a.chunkAt - b.chunkAt || a.sentenceAt - b.sentenceAt);
+  // Chosen by relevance, printed in the order it was written, so the same
+  // question always produces the same answer.
+  const chosen = candidates
+    .filter((candidate) => candidate.hits === bestHits)
+    .sort((a, b) => a.chunkAt - b.chunkAt || a.sentenceAt - b.sentenceAt)
+    .slice(0, MAX_SENTENCES);
 
   // The best sentence is kept even if it alone overflows; the others only earn
   // their place if everything still fits.

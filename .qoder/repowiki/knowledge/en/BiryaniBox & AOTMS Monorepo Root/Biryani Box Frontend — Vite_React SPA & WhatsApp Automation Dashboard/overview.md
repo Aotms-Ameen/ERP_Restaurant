@@ -1,0 +1,1 @@
+Vite + React SPA hosting the Biryani Box restaurant dashboard and its WhatsApp automation module for templates, campaigns, leads, chatbots, and an AI assistant.

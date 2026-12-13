@@ -1021,7 +1021,7 @@ export default function WhatsAppAutomation({ initialSub, onSubChange }) {
       case 'leads':
         return <LeadsPane />;
       case 'chatbots':
-        return <ChatbotsPane />;
+        return <ChatbotsPane onOpenAssistant={() => go('assistant')} />;
       case 'assistant':
         return <AssistantPane />;
       case 'analytics':

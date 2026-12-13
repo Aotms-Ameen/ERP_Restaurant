@@ -268,9 +268,7 @@ export function CardBubble({ card, side = 'out', onTap }) {
   );
 }
 
-export function CardPreview({ card, businessName = 'Biryani Box', greeting }) {
-  const opener = typeof greeting === 'string' ? greeting.trim() : '';
-
+export function CardPreview({ card, businessName = 'Biryani Box' }) {
   if (!card) {
     return (
       <div className="gl-panel" style={{ padding: 20, textAlign: 'center' }}>
@@ -323,9 +321,6 @@ export function CardPreview({ card, businessName = 'Biryani Box', greeting }) {
           >
             Today
           </p>
-
-          {/* The greeting leaves as its own text message, before the card. */}
-          {opener ? <TextBubble text={opener} /> : null}
 
           {/* Files leave as their own messages, before the card. */}
           {card.files.map((file) => <FileBubble file={file} key={file.url} />)}

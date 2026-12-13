@@ -1,1 +1,0 @@
-Single-process Express server that wires every domain route module over a shared Prisma client on Supabase Postgres, with Razorpay and Meta WhatsApp webhooks, plus scheduled background jobs.

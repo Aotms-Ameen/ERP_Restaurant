@@ -39,15 +39,6 @@ export function saveReplyMode(mode, numbers) {
   return body(whatsappAutomationAPI.ai.replyMode({ mode, numbers }));
 }
 
-/**
- * The greeting line, stored with the workspace settings rather than on the
- * assistant: the Chat bots screen writes the same value, so a new contact is
- * greeted once whoever answers.
- */
-export function saveGreeting(greeting) {
-  return body(whatsappAutomationAPI.updateSettings({ greeting }));
-}
-
 /** A note the owner typed: the text is the material, the title its label. */
 export function addNote(title, text) {
   return body(whatsappAutomationAPI.ai.note({ title, text }));

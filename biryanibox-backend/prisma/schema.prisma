@@ -1186,6 +1186,10 @@ model WhatsAppSettings {
   auto_reply         Boolean @default(false)
   business_hours_only Boolean @default(false)
   ai_tone            String  @default("friendly")
+  // Retired: there is no separate greeting turn. A new contact is answered by
+  // the bot's entry card or by the assistant, so nothing writes or reads this
+  // column any more. It stays because Render never runs migrate deploy and a
+  // dropped column is a migration nobody asked for.
   greeting           String  @default("")
   knowledge          String  @default("")
   // Retired: pricing was Meta's own billing data, so no screen quotes a

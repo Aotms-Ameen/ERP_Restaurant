@@ -34,26 +34,17 @@ export function removeMedia(path) {
   return body(whatsappAutomationAPI.bots.media.remove(path));
 }
 
-/** The workspace settings this screen reads, for the greeting line. */
+/** The workspace settings this screen reads, for the answering switch. */
 export function fetchSettings() {
   return body(whatsappAutomationAPI.getSettings());
 }
 
 /**
- * The greeting, stored with the workspace settings rather than in the flow:
- * the AI assistant screen writes the same line, so a new contact is greeted
- * once whichever half answers.
- */
-export function saveGreeting(greeting) {
-  return body(whatsappAutomationAPI.updateSettings({ greeting }));
-}
-
-/**
  * The master switch the reply path reads before either half answers.
  *
- * Saved with the workspace settings, like the greeting: it is a fact about the
- * number, not about one card, and the screen that shows it is the one where an
- * owner has just built something and needs to know nothing is replying.
+ * Saved with the workspace settings: it is a fact about the number, not about
+ * one card, and the screen that shows it is the one where an owner has just
+ * built something and needs to know nothing is replying.
  */
 export function saveAnswering(answering) {
   return body(whatsappAutomationAPI.updateSettings({ auto_reply: Boolean(answering) }));

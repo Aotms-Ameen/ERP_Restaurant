@@ -358,10 +358,9 @@ const recordInbound = async (value, message) => {
 /**
  * Bot first (deterministic), assistant second, nothing when both are off.
  *
- * A brand-new number hears the greeting message first, whoever ends up
- * answering — the card menu, a keyword rule or the assistant. It is one line
- * stored with the settings, so the two screens edit the same greeting and a
- * customer is never greeted twice.
+ * There is no greeting turn: a brand-new number is answered by the entry card
+ * (or the assistant), which is the same thing that answers a returning one —
+ * so the first message a customer reads always offers them a way forward.
  *
  * Once the workspace has saved a card flow, that flow owns the reply path: a tap
  * is answered by the card it came from, a keyword rule by its card, and anything
@@ -385,14 +384,10 @@ const autoReply = async ({ contact, conversation, row, body, payload, isNewConta
   // opens. Replying into a disconnected account only produces failed rows.
   if (!wa.canSend(account)) return null;
 
-  // The greeting, once, as its own message. A contact we have never heard from
-  // reads it before whatever answers — so neither the card menu nor the
-  // assistant has to carry it, and a returning customer is not greeted again.
-  const greeting = String(settings.greeting || '').trim();
-  if (greeting && isNewContact) {
-    await botFlowService.sendLine({ account, contact, conversation, text: greeting });
-  }
-
+  // There is no separate greeting any more. A new contact is answered by the
+  // bot's entry card or by the assistant itself, so the first thing a customer
+  // reads is the thing that also offers them a way forward — not a line that
+  // says hello and then waits for a second message.
   const { flow, stored } = await botFlowService.read();
 
   if (stored && settings.auto_reply) {
@@ -455,7 +450,7 @@ const autoReply = async ({ contact, conversation, row, body, payload, isNewConta
 
     // The assistant quotes the indexed material and records what it said. A
     // failure here must never swallow the customer's message: the error is
-    // logged, and the flow's greeting is what they get instead.
+    // logged, and the flow's entry card is what they get instead.
     let reply = null;
     try {
       reply = await aiAgent.reply({
@@ -1148,13 +1143,14 @@ router.get('/settings', ...admin, async (req, res, next) => {
 router.put('/settings', ...admin, async (req, res, next) => {
   try {
     await ensureSettings();
-    const { ai_enabled, auto_reply, business_hours_only, ai_tone, greeting, knowledge } = req.body;
+    const { ai_enabled, auto_reply, business_hours_only, ai_tone, knowledge } = req.body;
     const data = {};
     if (ai_enabled !== undefined) data.ai_enabled = Boolean(ai_enabled);
     if (auto_reply !== undefined) data.auto_reply = Boolean(auto_reply);
     if (business_hours_only !== undefined) data.business_hours_only = Boolean(business_hours_only);
     if (ai_tone !== undefined) data.ai_tone = String(ai_tone).slice(0, 40);
-    if (greeting !== undefined) data.greeting = String(greeting).slice(0, 500);
+    // No greeting: the column survives for rows written before it was retired,
+    // but nothing reads it and nothing can write it any more.
     if (knowledge !== undefined) data.knowledge = String(knowledge).slice(0, 8000);
 
     const saved = await prisma.whatsAppSettings.update({ where: { id: 'settings' }, data });

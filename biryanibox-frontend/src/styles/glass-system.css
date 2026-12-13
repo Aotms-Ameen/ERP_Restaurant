@@ -1474,6 +1474,19 @@ html.admin-light-body ::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
   box-shadow: var(--gl-shadow-1);
 }
 
+/* The same picker standing where the input bar was: no scrim and no overlay,
+   because choosing a template is now one of the things the composer holds
+   rather than a dialog laid over the thread. */
+.wa-sheet--inline {
+  display: block;
+  width: 100%;
+}
+
+.wa-sheet--inline .wa-sheet__panel {
+  width: 100%;
+  max-height: min(52vh, 420px);
+}
+
 .wa-sheet__head {
   display: flex;
   align-items: flex-start;

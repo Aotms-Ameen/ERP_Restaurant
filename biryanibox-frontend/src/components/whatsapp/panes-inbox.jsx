@@ -420,7 +420,7 @@ const fileSize = (bytes) => {
  * the value boxes match the template's own placeholders — a mismatch is
  * refused before anything leaves rather than after the customer sees it.
  */
-const TemplateSheet = ({ onClose, onSend, sending }) => {
+const TemplateSheet = ({ onClose, onSend, sending, inline = false }) => {
   const { data, setData, loading, error } = useLoader(() => whatsappAutomationAPI.templates.list(), []);
   const [picked, setPicked] = useState(null);
   const [values, setValues] = useState([]);
@@ -480,9 +480,8 @@ const TemplateSheet = ({ onClose, onSend, sending }) => {
   const linksFilled = picked ? picked.urlButtons.every((button) => /^https?:\/\//i.test(links[button.index]?.trim() ?? '')) : false;
   const valuesFilled = values.every((value) => String(value).trim());
 
-  return (
-    <div className="wa-sheet" role="dialog" aria-label="Send a template">
-      <div className="wa-sheet__panel">
+  const panel = (
+    <div className="wa-sheet__panel">
         <div className="wa-sheet__head">
           <div>
             <span className="gl-eyebrow">Outside the 24-hour window</span>
@@ -581,9 +580,14 @@ const TemplateSheet = ({ onClose, onSend, sending }) => {
             </div>
           </div>
         )}
-      </div>
     </div>
   );
+
+  // Inline, this panel stands where the input bar was: choosing a template is
+  // one of the things the composer holds, not a dialog laid over the thread.
+  return inline
+    ? <div className="wa-sheet--inline">{panel}</div>
+    : <div className="wa-sheet" role="dialog" aria-label="Send a template">{panel}</div>;
 };
 
 export const InboxPane = ({ connected }) => {
@@ -626,7 +630,6 @@ export const InboxPane = ({ connected }) => {
   // A note being corrected. Editing borrows the composer so there stays one
   // place where a note is written and one place where it is changed.
   const [editingNote, setEditingNote] = useState(null);
-  const [templateOpen, setTemplateOpen] = useState(false);
   const [unseen, setUnseen] = useState(0);
   // Whether the live feed is holding: a dot in the header reports it, and its
   // absence is the operator's cue that updates are coming from the poll instead.
@@ -1075,7 +1078,7 @@ export const InboxPane = ({ connected }) => {
 
     const result = answer.data || {};
     if (result.message?._id) setMessages((prev) => mergePage(prev, [result.message]));
-    setTemplateOpen(false);
+    setMode('reply');
     reload(true);
     await refreshEnvelope(activeId);
 
@@ -1427,7 +1430,7 @@ export const InboxPane = ({ connected }) => {
                   <button
                     type="button"
                     className="gl-btn gl-btn-primary gl-btn-sm"
-                    onClick={() => setTemplateOpen(true)}
+                    onClick={() => setMode('template')}
                     disabled={busy}
                   >
                     Send a template
@@ -1484,7 +1487,17 @@ export const InboxPane = ({ connected }) => {
               )}
 
               {/* One bar: attach, the field and send share a single rounded
-                  frame, so a draft reads like the message it becomes. */}
+                  frame, so a draft reads like the message it becomes. Template
+                  is one of the things the composer holds, so choosing one
+                  happens in the input area rather than over the thread. */}
+              {mode === 'template' ? (
+                <TemplateSheet
+                  inline
+                  onClose={() => setMode('reply')}
+                  onSend={sendApprovedTemplate}
+                  sending={busy}
+                />
+              ) : (
               <div className={`wa-composer ${mode === 'note' ? 'wa-composer--note' : ''}`}>
                 <input
                   ref={picker}
@@ -1536,6 +1549,7 @@ export const InboxPane = ({ connected }) => {
                   {busy ? <Busy busy /> : editingNote ? <Check size={15} /> : <Send size={15} />}
                 </button>
               </div>
+              )}
 
               <div className="wa-composer__foot">
                 <div className="wa-modes" role="group" aria-label="What you are writing">
@@ -1560,6 +1574,20 @@ export const InboxPane = ({ connected }) => {
                   >
                     Note
                   </button>
+                  <button
+                    type="button"
+                    className={`wa-mode ${mode === 'template' ? 'is-active' : ''}`}
+                    onClick={() => setMode('template')}
+                    // A note edit has no template to hand to: finish or cancel it
+                    // first, exactly as the reply mode does.
+                    disabled={Boolean(editingNote)}
+                    aria-pressed={mode === 'template'}
+                    title={editingNote
+                      ? 'Finish or cancel the note first'
+                      : 'Send an approved template, even after the 24-hour window.'}
+                  >
+                    Template
+                  </button>
                 </div>
                 {mode === 'reply' && (
                   <button
@@ -1575,22 +1603,16 @@ export const InboxPane = ({ connected }) => {
                 <span style={{ fontSize: 9.5, color: typingSent ? 'var(--gl-success)' : 'var(--gl-ink-faint)' }}>
                   {typingSent
                     ? 'Customer sees typing…'
-                    : mode === 'note'
-                      ? 'Notes stay inside the dashboard'
-                      : attachment
-                        ? 'Enter sends the file · the caption travels with it'
-                        : 'Enter sends · Shift+Enter adds a line'}
+                    : mode === 'template'
+                      ? 'An approved template reaches them even with the window shut, and reopens it.'
+                      : mode === 'note'
+                        ? 'Notes stay inside the dashboard'
+                        : attachment
+                          ? 'Enter sends the file · the caption travels with it'
+                          : 'Enter sends · Shift+Enter adds a line'}
                 </span>
               </div>
             </div>
-
-            {templateOpen && (
-              <TemplateSheet
-                onClose={() => setTemplateOpen(false)}
-                onSend={sendApprovedTemplate}
-                sending={busy}
-              />
-            )}
           </>
         ) : (
           <div style={{ display: 'grid', placeItems: 'center', flex: 1, padding: 24 }}>

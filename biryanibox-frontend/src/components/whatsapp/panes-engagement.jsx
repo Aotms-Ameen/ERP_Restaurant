@@ -88,6 +88,46 @@ const BUBBLE = {
   button: { textAlign: 'center', fontSize: 12, fontWeight: 600, color: 'var(--gl-accent)', padding: '6px 0' },
 };
 
+/** One label/value line, shared by the viewer and the editor's right rail. */
+const InfoRow = ({ label, value }) => (
+  <div className="gl-row" style={{ justifyContent: 'space-between', gap: 12, padding: '5px 0', borderBottom: '1px solid var(--gl-line)' }}>
+    <span className="gl-muted" style={{ fontSize: 11.5 }}>{label}</span>
+    <span style={{ fontSize: 12, fontWeight: 600, textAlign: 'right', color: 'var(--gl-ink-strong)' }}>{value}</span>
+  </div>
+);
+
+/**
+ * A template has no price of its own — Meta bills the conversation. The only
+ * honest number here is the rate the operator set, so it is labelled as their
+ * estimate and points at the screen that owns it.
+ */
+const CostCard = ({ rate, category }) => {
+  const per = Number(rate || 0);
+  return (
+    <div style={{ marginTop: 12, border: '1px solid var(--gl-line)', borderRadius: 12, padding: 12, background: '#FFFFFF' }}>
+      <span className="gl-eyebrow">Cost</span>
+      {per > 0 ? (
+        <>
+          <div className="gl-row" style={{ justifyContent: 'space-between', marginTop: 4 }}>
+            <span className="gl-muted" style={{ fontSize: 11.5 }}>Per accepted conversation</span>
+            <strong style={{ fontSize: 13, color: 'var(--gl-ink-strong)' }}>{rupees(per)}</strong>
+          </div>
+          <div className="gl-row" style={{ justifyContent: 'space-between' }}>
+            <span className="gl-muted" style={{ fontSize: 11.5 }}>100 contacts</span>
+            <strong style={{ fontSize: 13, color: 'var(--gl-ink-strong)' }}>{rupees(per * 100)}</strong>
+          </div>
+        </>
+      ) : (
+        <p className="gl-help" style={{ marginTop: 4 }}>No rate yet — set it in Campaigns → Cost per conversation.</p>
+      )}
+      <p className="gl-help" style={{ marginTop: 6 }}>
+        {String(category || 'MARKETING')} rate, your own estimate. Meta bills each 24-hour conversation,
+        so the final invoice can differ.
+      </p>
+    </div>
+  );
+};
+
 export const TemplatesPane = ({ connected }) => {
   const { data, loading, error, reload } = useLoader(() => whatsappAutomationAPI.templates.list());
   const { busy, flash, setFlash, run } = useAction();
@@ -95,8 +135,25 @@ export const TemplatesPane = ({ connected }) => {
   // The server answers every violation at once, and each one names its field.
   const [issues, setIssues] = useState([]);
   const [previewUrl, setPreviewUrl] = useState('');
+  // Clicking a row opens a read-only preview; the editor stays behind its pencil.
+  const [viewingId, setViewingId] = useState(null);
+  const [viewingImage, setViewingImage] = useState('');
+  // The rate the operator has priced a conversation at, so the preview can say
+  // what a send costs instead of hiding the number one pane away.
+  const settings = useLoader(() => whatsappAutomationAPI.getSettings());
+  const rate = Number(settings.data?.cost_per_message || 0);
 
   const rows = data || [];
+  const viewing = viewingId ? rows.find((row) => row._id === viewingId) || null : null;
+
+  useEffect(() => {
+    if (!viewing?.has_header_media) { setViewingImage(''); return undefined; }
+    let cancelled = false;
+    whatsappAutomationAPI.templates.headerMedia(viewing._id)
+      .then((answer) => { if (!cancelled) setViewingImage(answer?.data?.url || ''); })
+      .catch(() => { if (!cancelled) setViewingImage(''); });
+    return () => { cancelled = true; };
+  }, [viewing?._id, viewing?.has_header_media]);
 
   /**
    * Templates are authored in Meta's own panel, so an empty library on a
@@ -120,15 +177,24 @@ export const TemplatesPane = ({ connected }) => {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [connected, loading, error, rows.length]);
 
+  // One panel at a time: opening a preview puts the editor away, and the pencil
+  // in the preview puts the editor back.
+  const openPreview = (id) => {
+    setDraft(null);
+    setViewingId(id);
+  };
+
   const startNew = () => {
     setIssues([]);
     setPreviewUrl('');
+    setViewingId(null);
     setDraft({ ...emptyTemplate, buttons: [], body_examples: ['', '', ''] });
   };
 
   const startEdit = (row) => {
     setIssues([]);
     setPreviewUrl('');
+    setViewingId(null);
 
     const examples = Array.isArray(row.body_examples) ? row.body_examples : [];
     setDraft({
@@ -308,7 +374,10 @@ export const TemplatesPane = ({ connected }) => {
   }, remote ? 'Deleted here and at Meta' : 'Template deleted');
 
   const placeholders = draft ? countPlaceholders(draft.body) : 0;
-  const locked = draft ? draft.status === 'approved' && Boolean(draft.meta_status) : false;
+  // Meta never edits an approved template — it is frozen, so the builder can only
+  // offer a duplicate. The server refuses the write too; this keeps the screen
+  // from offering a button that is certain to fail.
+  const locked = draft ? draft.status === 'approved' : false;
 
   return (
     <Pane
@@ -332,6 +401,59 @@ export const TemplatesPane = ({ connected }) => {
     >
       <Flash flash={flash} onDismiss={() => setFlash(null)} />
 
+      {viewing && (
+        <div className="gl-panel" style={{ marginBottom: 12 }}>
+          <div className="gl-panel-head">
+            <div>
+              <span className="gl-eyebrow">Template preview</span>
+              <h4 className="gl-h3" style={{ fontSize: 15 }}>{viewing.name || 'Untitled template'}</h4>
+            </div>
+            <div className="gl-row" style={{ gap: 6 }}>
+              <Status value={viewing.status} />
+              <button type="button" className="gl-btn gl-btn-ghost gl-btn-sm" onClick={() => setViewingId(null)}><X size={14} /> Close</button>
+            </div>
+          </div>
+
+          <div className="gl-row" style={{ gap: 20, alignItems: 'flex-start', flexWrap: 'wrap' }}>
+            <div style={{ flex: '1 1 320px', minWidth: 0 }}>
+              <InfoRow label="Category" value={viewing.category || 'MARKETING'} />
+              <InfoRow label="Language" value={viewing.language || 'en'} />
+              <InfoRow
+                label="Header"
+                value={viewing.header_type === 'NONE' || !viewing.header_type
+                  ? 'None'
+                  : (viewing.header_type === 'TEXT' ? (viewing.header || 'Text') : `${viewing.header_type} file`)}
+              />
+              <InfoRow label="Placeholders" value={countPlaceholders(viewing.body)} />
+              <InfoRow label="Buttons" value={(viewing.buttons || []).length} />
+              <InfoRow label="Variable names" value={(viewing.variables || []).join(', ') || '—'} />
+              <InfoRow label="Meta status" value={viewing.meta_status || viewing.status || 'draft'} />
+              <InfoRow label="Last synced" value={viewing.synced_at ? timeAgo(viewing.synced_at) : 'never'} />
+              {viewing.rejected_reason && (
+                <p className="gl-help" style={{ color: 'var(--gl-error)', marginTop: 8 }}>Meta rejected this: {viewing.rejected_reason}</p>
+              )}
+
+              <div className="gl-row" style={{ gap: 8, flexWrap: 'wrap', marginTop: 12 }}>
+                <button type="button" className="gl-btn gl-btn-primary gl-btn-sm" onClick={() => startEdit(viewing)}>
+                  <Pencil size={14} /> Edit template
+                </button>
+                <button type="button" className="gl-btn gl-btn-secondary gl-btn-sm" onClick={() => duplicate(viewing)} disabled={busy}>
+                  <Copy size={14} /> Duplicate as draft
+                </button>
+              </div>
+            </div>
+
+            <div style={{ flex: '0 0 320px', maxWidth: '100%' }}>
+              <span className="gl-eyebrow">Preview</span>
+              <div style={{ marginTop: 8 }}>
+                <TemplateBubble draft={viewing} imageUrl={viewingImage} />
+              </div>
+              <CostCard rate={rate} category={viewing.category} />
+            </div>
+          </div>
+        </div>
+      )}
+
       {draft && (
         <div className="gl-panel">
           <div className="gl-panel-head">
@@ -351,7 +473,9 @@ export const TemplatesPane = ({ connected }) => {
             </div>
           </div>
 
-          <div className="gl-row" style={{ gap: 20, alignItems: 'flex-start', flexWrap: 'wrap' }}>
+          {/* One disabled fieldset freezes every control at once: an approved
+              template is a record of what Meta holds, not a form to type in. */}
+          <fieldset disabled={locked} className="gl-row" style={{ gap: 20, alignItems: 'flex-start', flexWrap: 'wrap', border: 0, margin: 0, padding: 0, minWidth: 0 }}>
             <div style={{ flex: '1 1 320px', minWidth: 0 }}>
               <div className="gl-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))' }}>
                 <Field label="Template name" help={errorFor('name') || 'Lowercase with underscores, e.g. weekend_offer'}>
@@ -487,8 +611,19 @@ export const TemplatesPane = ({ connected }) => {
               <p className="gl-help" style={{ marginTop: 8 }}>
                 Placeholders show their sample values, so this is what the first customer sees.
               </p>
+              <div style={{ marginTop: 10 }}>
+                <InfoRow label="Category" value={draft.category} />
+                <InfoRow label="Placeholders" value={placeholders} />
+                <InfoRow label="Buttons" value={(draft.buttons || []).length} />
+                <InfoRow label="Cost per conversation" value={rate > 0 ? rupees(rate) : 'not priced'} />
+              </div>
+              <p className="gl-help" style={{ marginTop: 8 }}>
+                {rate > 0
+                  ? `A send to 100 contacts costs about ${rupees(rate * 100)} at the rate set in Campaigns.`
+                  : 'Set Cost per conversation in Campaigns to see what a send would cost.'}
+              </p>
             </div>
-          </div>
+          </fieldset>
 
           <div className="gl-row" style={{ gap: 8, justifyContent: 'flex-end', marginTop: 16, flexWrap: 'wrap' }}>
             <button type="button" className="gl-btn gl-btn-secondary" onClick={() => setDraft(null)}>Close</button>
@@ -500,7 +635,7 @@ export const TemplatesPane = ({ connected }) => {
             <button type="button" className="gl-btn gl-btn-secondary" onClick={validate} disabled={busy}>
               <CheckCircle2 size={14} /> Validate
             </button>
-            <button type="button" className="gl-btn gl-btn-secondary" onClick={save} disabled={busy}>
+            <button type="button" className="gl-btn gl-btn-secondary" onClick={save} disabled={busy || locked} title={locked ? 'An approved template is immutable at Meta' : 'Save without sending to Meta'}>
               <Busy busy={busy} /> Save draft
             </button>
             <button type="button" className="gl-btn gl-btn-primary" onClick={submit} disabled={busy || locked} title={locked ? 'An approved template is immutable at Meta' : 'Send this template to Meta for review'}>
@@ -549,7 +684,18 @@ export const TemplatesPane = ({ connected }) => {
             </thead>
             <tbody>
               {rows.map((row) => (
-                <tr key={row._id}>
+                <tr
+                  key={row._id}
+                  onClick={() => openPreview(row._id)}
+                  tabIndex={0}
+                  title={`Preview ${row.name}`}
+                  onKeyDown={(event) => {
+                    if (event.key !== 'Enter' && event.key !== ' ') return;
+                    event.preventDefault();
+                    openPreview(row._id);
+                  }}
+                  style={{ cursor: 'pointer', background: viewingId === row._id ? 'var(--gl-accent-soft, rgba(249,115,22,0.06))' : undefined }}
+                >
                   <td>
                     <div style={{ fontWeight: 700, color: 'var(--gl-ink-strong)' }}>{row.name}</div>
                     <div className="gl-muted" style={{ fontSize: 11, marginTop: 2, maxWidth: 420, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
@@ -569,7 +715,7 @@ export const TemplatesPane = ({ connected }) => {
                       <div className="gl-muted" style={{ fontSize: 10, marginTop: 2 }}>Meta: {row.meta_status}</div>
                     )}
                   </td>
-                  <td>
+                  <td onClick={(event) => event.stopPropagation()}>
                     <div className="gl-row" style={{ gap: 4, justifyContent: 'flex-end' }}>
                       {(row.status === 'submitted' || row.status === 'pending') && (
                         <button type="button" className="gl-btn gl-btn-ghost gl-btn-sm" onClick={() => syncStatus(row)} disabled={busy} title="Ask Meta for the verdict">

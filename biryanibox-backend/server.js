@@ -63,6 +63,7 @@ app.use('/api/recipes',       require('./routes/recipes'));
 app.use('/api/orders',        require('./routes/orders'));
 app.use('/api/cart',          require('./routes/cart'));
 app.use('/api/checkout',      require('./routes/checkout'));
+app.use('/api/leads',         require('./routes/leads'));
 app.use('/api/reservations',  require('./routes/reservations'));
 app.use('/api/catering',      require('./routes/catering'));
 app.use('/api/gift-cards',    require('./routes/giftCards'));

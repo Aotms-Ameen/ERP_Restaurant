@@ -17,6 +17,7 @@ import {
   Busy, Empty, Field, Flash, INPUT, Loading, Pane, TEXTAREA, prettyPhone, timeAgo, useAction,
 } from '../../components/whatsapp/ui';
 import { readRecipientFile, recipientTemplate } from '../campaigns/recipients';
+import { rupees } from '../../utils/orderBooking';
 import {
   createLead, deleteLead, fetchLeads, importLeads, readError, updateLead,
 } from './api';
@@ -38,6 +39,23 @@ function parseTags(text) {
   return [...seen];
 }
 
+/** How an order type reads on screen. The server sends its own word. */
+const ORDER_LABEL = {
+  'dine-in': 'Dine-in',
+  dinein: 'Dine-in',
+  takeaway: 'Takeaway',
+  pickup: 'Pickup',
+  delivery: 'Home delivery',
+};
+
+/** "3 items · Dine-in · Table 4" — the facts, none of them invented. */
+function orderWhere(order) {
+  const count = order.items.length;
+  const where = [ORDER_LABEL[order.order_type] ?? order.order_type, order.table_number].filter(Boolean).join(' · ');
+
+  return [count ? `${count} item${count === 1 ? '' : 's'}` : null, where].filter(Boolean).join(' · ');
+}
+
 function editorOf(row) {
   return {
     id: row.id,
@@ -46,6 +64,9 @@ function editorOf(row) {
     email: row.email ?? '',
     tags: (row.tags ?? []).join(', '),
     notes: row.notes ?? '',
+    // The order a booking left in this lead's chat session. Read-only here:
+    // it is what the customer bought, not something to retype.
+    order: row.order ?? null,
   };
 }
 
@@ -214,7 +235,8 @@ export function LeadsPane() {
 
   const columns = [
     { key: 'lead', label: 'Lead' },
-    { key: 'email', label: 'Email', className: 'hidden sm:table-cell' },
+    { key: 'order', label: 'Last order', className: 'hidden sm:table-cell' },
+    { key: 'email', label: 'Email', className: 'hidden lg:table-cell' },
     { key: 'tags', label: 'Tags', className: 'hidden md:table-cell' },
     { key: 'chats', label: 'Chats', className: 'is-num' },
     { key: 'added', label: 'Added', className: 'hidden md:table-cell' },
@@ -226,6 +248,25 @@ export function LeadsPane() {
       <div style={{ fontWeight: 700, color: 'var(--gl-ink-strong)' }}>{row.name || 'Unnamed lead'}</div>
       <div className="gl-muted" style={{ fontSize: 11.5, marginTop: 2 }}>{prettyPhone(row.phone)}</div>
     </div>,
+    // The booking the customer placed: what it came to, and a way into the
+    // lead where the lines and the session's greeting are spelled out.
+    row.order ? (
+      <button
+        key="order"
+        type="button"
+        onClick={() => setDraft(editorOf(row))}
+        title={row.order.items.map((item) => `${item.name} × ${item.quantity}`).join(', ')}
+        style={{
+          display: 'grid', gap: 2, padding: 0, border: 'none', background: 'none',
+          textAlign: 'left', cursor: 'pointer', font: 'inherit',
+        }}
+      >
+        <span style={{ fontWeight: 600, fontSize: 12.5, color: 'var(--gl-ink-strong)' }}>
+          {rupees(row.order.total ?? 0)}
+        </span>
+        <span className="gl-muted" style={{ fontSize: 11.5 }}>{orderWhere(row.order)}</span>
+      </button>
+    ) : <span className="gl-muted" key="order" style={{ fontSize: 12 }}>—</span>,
     <span className="gl-muted" key="email" style={{ fontSize: 12 }}>{row.email || '—'}</span>,
     <div className="gl-row" key="tags" style={{ gap: 4, flexWrap: 'wrap' }}>
       {(row.tags ?? []).length > 0
@@ -371,6 +412,74 @@ export function LeadsPane() {
               />
             </Field>
           </div>
+
+          {/* What the customer bought, exactly as the session holds it. It is
+              read here and never edited: the note is a record of an order,
+              not a field somebody types over. */}
+          {draft.order ? (
+            <div
+              style={{
+                border: '1px solid var(--gl-line)', borderRadius: 'var(--gl-r-md)',
+                padding: 12, background: 'var(--gl-surface)',
+              }}
+            >
+              <div className="gl-row" style={{ justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                <span className="gl-eyebrow">Last order</span>
+                <span className="gl-muted" style={{ fontSize: 11.5 }}>
+                  {orderWhere(draft.order)}{draft.order.placed_at ? ` · ${timeAgo(draft.order.placed_at)}` : ''}
+                </span>
+              </div>
+
+              <div className="gl-stack" style={{ gap: 4, marginTop: 8 }}>
+                {draft.order.items.map((item, index) => (
+                  <div
+                    key={`${item.name}-${index}`}
+                    className="gl-row"
+                    style={{ justifyContent: 'space-between', gap: 12, fontSize: 12.5 }}
+                  >
+                    <span style={{ color: 'var(--gl-ink)' }}>{item.name} × {item.quantity}</span>
+                    <span className="gl-muted" style={{ fontVariantNumeric: 'tabular-nums' }}>
+                      {rupees(item.line_total)}
+                    </span>
+                  </div>
+                ))}
+
+                <div
+                  className="gl-row"
+                  style={{
+                    justifyContent: 'space-between', gap: 12, marginTop: 4, paddingTop: 6,
+                    borderTop: '1px solid var(--gl-line)', fontSize: 13, fontWeight: 700,
+                    color: 'var(--gl-ink-strong)',
+                  }}
+                >
+                  <span>Total</span>
+                  <span style={{ fontVariantNumeric: 'tabular-nums' }}>{rupees(draft.order.total ?? 0)}</span>
+                </div>
+              </div>
+
+              {/* The greeting the chatbot session keeps. It lives only in the
+                  session: no template was sent and nothing reached the phone. */}
+              {draft.order.note ? (
+                <details style={{ marginTop: 10 }}>
+                  <summary style={{ cursor: 'pointer', fontSize: 12, color: 'var(--gl-ink-muted)' }}>
+                    The greeting this order left in the chat session
+                  </summary>
+                  <p className="gl-muted" style={{ margin: '6px 0 0', fontSize: 11.5 }}>
+                    Stored in the session for your team. Nothing was sent to the customer.
+                  </p>
+                  <pre
+                    style={{
+                      margin: '6px 0 0', padding: 10, borderRadius: 8, background: 'var(--gl-surface-sunken)',
+                      fontFamily: 'inherit', fontSize: 12.5, lineHeight: 1.55, whiteSpace: 'pre-wrap',
+                      color: 'var(--gl-ink)',
+                    }}
+                  >
+                    {draft.order.note}
+                  </pre>
+                </details>
+              ) : null}
+            </div>
+          ) : null}
 
           <Field label="Notes">
             <textarea

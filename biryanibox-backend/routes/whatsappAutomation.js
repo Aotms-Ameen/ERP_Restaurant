@@ -398,8 +398,10 @@ const autoReply = async ({ contact, conversation, row, body, payload, isNewConta
   if (stored && settings.auto_reply) {
     // What we sent to this thread, newest first. A tap is answered by the menu
     // it was drawn on, even when that menu is no longer the latest message.
+    // Notes are skipped: they never reached the phone, so nothing on the
+    // customer's screen can be read from them.
     const outbound = await prisma.whatsAppMessage.findMany({
-      where: { conversation_id: conversation.id, direction: 'out' },
+      where: { conversation_id: conversation.id, direction: 'out', message_type: { not: 'note' } },
       orderBy: { created_at: 'desc' },
       take: 20,
       select: { payload: true },
@@ -1886,6 +1888,33 @@ router.delete('/bots/:id', ...admin, async (req, res, next) => {
 
 // ── Contacts ────────────────────────────────────────────────────────────────
 
+/**
+ * One lead as the screen reads it: the contact, its chat count, and the order
+ * an order-booking left in its session — null when nobody has ordered yet.
+ *
+ * The order travels with the list rather than behind a second request per row:
+ * the Leads table has 300 of these and an operator reading it wants the total
+ * next to the number, not one click per lead.
+ */
+const shapeLead = ({ conversations, ...contact }) => {
+  const note = conversations?.[0]?.messages?.[0] ?? null;
+  const payload = note?.payload && typeof note.payload === 'object' && !Array.isArray(note.payload)
+    ? note.payload
+    : null;
+
+  return {
+    ...contact,
+    order: note ? {
+      items: Array.isArray(payload?.items) ? payload.items : [],
+      total: typeof payload?.total === 'number' ? payload.total : null,
+      order_type: payload?.order_type ?? null,
+      table_number: payload?.table_number ?? null,
+      note: note.body,
+      placed_at: note.created_at,
+    } : null,
+  };
+};
+
 router.get('/contacts', ...admin, async (req, res, next) => {
   try {
     const search = String(req.query.search || '').trim();
@@ -1895,9 +1924,28 @@ router.get('/contacts', ...admin, async (req, res, next) => {
         : {},
       orderBy: { created_at: 'desc' },
       take: 300,
-      include: { _count: { select: { conversations: true } } },
+      include: {
+        _count: { select: { conversations: true } },
+        // The newest note the booking route wrote. Filtered by its payload
+        // stamp, because a note an operator typed is not an order.
+        conversations: {
+          orderBy: { last_message_at: 'desc' },
+          take: 1,
+          select: {
+            messages: {
+              where: {
+                message_type: 'note',
+                payload: { path: ['source'], equals: 'order-booking' },
+              },
+              orderBy: { created_at: 'desc' },
+              take: 1,
+              select: { body: true, payload: true, created_at: true },
+            },
+          },
+        },
+      },
     });
-    res.json({ success: true, data: withIds(rows) });
+    res.json({ success: true, data: withIds(rows.map(shapeLead)) });
   } catch (err) { next(err); }
 });
 

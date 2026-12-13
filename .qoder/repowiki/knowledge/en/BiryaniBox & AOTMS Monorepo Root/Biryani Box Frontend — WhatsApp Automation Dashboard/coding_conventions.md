@@ -8,3 +8,4 @@
 - New features are organized as a package under `src/features/<name>/` containing a pane entry, a domain-scoped `api.js`, and a `components/` folder, mirroring the existing templates and campaigns packages.
 - Non-array API responses are defensively coerced to arrays before mapping (e.g. `OrderContext` guards `ordersAPI.getAll()` and `history()` results with `(Array.isArray(res.data) ? res.data : [])`) so dashboards do not crash on unexpected shapes.
 - Public, unauthenticated endpoints such as `leadsAPI.recordBooking` opt into `keepalive: true` so background record writes survive tab close or early navigation.
+- Client-side simulation of bot behavior (in `BotChat`) duplicates the server's matching functions (`ruleReply`, `matchesTrigger`, `shownButtons`) from `model.js` so the preview mirrors live WhatsApp behavior.

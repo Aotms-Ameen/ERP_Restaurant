@@ -1,6 +1,6 @@
 schema_version: 1
 module_path: biryani_box_backend
-title: Biryani Box Backend — Express API with Prisma, Razorpay & WhatsApp Automation
+title: Biryani Box Backend (Express + Prisma on Supabase)
 scope:
     - biryanibox-backend/
 source_files: []

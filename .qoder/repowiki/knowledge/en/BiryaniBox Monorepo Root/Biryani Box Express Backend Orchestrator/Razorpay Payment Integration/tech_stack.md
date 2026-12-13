@@ -1,0 +1,1 @@
+Node 18+ native `fetch` + `crypto` (HMAC-SHA256) against the Razorpay REST API — no official SDK. Uses Prisma for `order`/`payment` persistence and Express `Router` for routing.

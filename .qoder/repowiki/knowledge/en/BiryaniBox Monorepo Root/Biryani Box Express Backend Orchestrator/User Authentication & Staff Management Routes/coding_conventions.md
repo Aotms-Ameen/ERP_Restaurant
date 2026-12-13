@@ -1,0 +1,6 @@
+- Route handlers validate inputs early and return `{ success: false, message: ... }` JSON responses before touching the database.
+- Sensitive fields (`password_hash`, `reset_token`, `reset_expire`, `otp_code`) are stripped from responses via destructuring or explicit `.select()` before serialization.
+- Role-based authorization is expressed through `protect` plus an `authorize(...)` allowlist per route rather than ad-hoc checks inside handlers.
+- Password hashing and comparison go through `hashPassword` / `matchPassword` from `userService.js` instead of calling bcrypt directly in routes.
+- Name normalization is funneled through `resolveNameFields` so `name`, `first_name`, and `last_name` stay consistent across create/update paths.
+- OTP values are compared with the local `safeEqual` constant-time helper rather than `===`.

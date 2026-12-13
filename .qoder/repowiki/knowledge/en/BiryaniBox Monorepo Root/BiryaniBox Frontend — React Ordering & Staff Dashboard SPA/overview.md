@@ -1,0 +1,1 @@
+Customer-facing and staff ordering web app for BiryaniBox that renders public menus, cart/checkout, and role-gated dashboards backed by a REST API.

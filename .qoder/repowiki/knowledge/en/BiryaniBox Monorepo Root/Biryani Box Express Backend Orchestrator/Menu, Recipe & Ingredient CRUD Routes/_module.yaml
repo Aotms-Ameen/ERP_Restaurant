@@ -1,0 +1,11 @@
+schema_version: 1
+module_path: biryani_box_backend/menu_recipes_ingredients
+title: Menu, Recipe & Ingredient CRUD Routes
+scope:
+    - biryanibox-backend/routes/menu.js
+    - biryanibox-backend/routes/recipes.js
+    - biryanibox-backend/routes/ingredients.js
+source_files: []
+depends_on: []
+related_to:
+    - path: biryani_box_backend/orders_cart_checkout

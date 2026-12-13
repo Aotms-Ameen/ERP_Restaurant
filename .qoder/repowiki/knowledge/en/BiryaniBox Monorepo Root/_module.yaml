@@ -1,0 +1,10 @@
+schema_version: 1
+module_path: ""
+title: BiryaniBox Monorepo Root
+scope:
+    - .gitignore
+    - package.json
+    - package-lock.json
+source_files: []
+depends_on: []
+related_to: []

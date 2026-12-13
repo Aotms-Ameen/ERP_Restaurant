@@ -1,0 +1,1 @@
+Start the server with `node server.js` (reads .env, initializes Prisma, mounts all /api/* routes, logs Razorpay test/live mode, and launches the reservation/catering background jobs).

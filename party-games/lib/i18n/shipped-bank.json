@@ -1,0 +1,904 @@
+{
+  "who": [
+    {
+      "id": "everyone",
+      "label": "Everyone",
+      "text": "everyone"
+    },
+    {
+      "id": "left",
+      "label": "Person on your left",
+      "text": "the person on your left"
+    },
+    {
+      "id": "right",
+      "label": "Person on your right",
+      "text": "the person on your right"
+    },
+    {
+      "id": "anyone",
+      "label": "Anyone you like",
+      "text": "anyone you like"
+    },
+    {
+      "id": "youngest",
+      "label": "Ms Right",
+      "text": "The closest Girl on your right"
+    },
+    {
+      "id": "oldest",
+      "label": "Mr Right",
+      "text": "The closest Boy on your right"
+    },
+    {
+      "id": "tallest",
+      "label": "The tallest",
+      "text": "the tallest player"
+    },
+    {
+      "id": "across",
+      "label": "Person across from you",
+      "text": "the person across from you"
+    },
+    {
+      "id": "birthday",
+      "label": "Next birthday",
+      "text": "whoever has the next birthday"
+    },
+    {
+      "id": "newest",
+      "label": "Person you know least",
+      "text": "the person you know least here"
+    }
+  ],
+  "where": [
+    "left hand",
+    "right hand",
+    "palm",
+    "fingers",
+    "wrist",
+    "arm",
+    "elbow",
+    "shoulder",
+    "upper back",
+    "back",
+    "neck",
+    "hair",
+    "cheek",
+    "forehead",
+    "nose",
+    "chin",
+    "ear",
+    "knee",
+    "ankle",
+    "thigh",
+    "belly"
+  ],
+  "what": {
+    "children": {
+      "truth": [
+        "What's the most embarrassing song on your playlist?",
+        "What's the weirdest thing you've ever eaten on a night out?",
+        "Would you call {who} first if you got locked out at 3am? Why or why not?",
+        "What was your first impression of {who}?",
+        "What's the worst haircut you've ever had?",
+        "What's a harmless lie you've told this week?",
+        "What's your go-to karaoke song?",
+        "What's the cheesiest pickup line you've ever heard or used?",
+        "What's the silliest thing you've cried at in a movie?",
+        "Which celebrity do people say you look like?",
+        "What's your most useless talent?",
+        "What's the dumbest way you've ever hurt yourself?",
+        "What's the most childish thing you still do?",
+        "What was your nickname at school, and why?",
+        "What's one thing you'd never admit to your boss?",
+        "What's the strangest dream you remember?",
+        "What's your guilty pleasure TV show?",
+        "Have you ever pretended to know a song at a party? Which one?",
+        "What's the worst gift you've ever received?",
+        "What's the most money you've wasted on something pointless?",
+        "What's one food you secretly can't stand?",
+        "What was your worst job ever?",
+        "What's a habit of yours that drives people crazy?",
+        "What would {who} be famous for if they were famous?",
+        "What's the most awkward thing that's happened to you in a bar?",
+        "What would you swap with {who} for a day: their job, wardrobe or phone?",
+        "What's the worst fashion trend you've ever followed?",
+        "What's the most rebellious thing you did as a teenager?",
+        "What's one thing on your bucket list that would surprise us?",
+        "Who was your celebrity crush when you were a kid?",
+        "What's your most irrational fear?",
+        "What do you think {who} is secretly really good at?",
+        "What's the most embarrassing photo in your camera roll? Describe it.",
+        "What's a compliment you still think about?",
+        "What emoji do you use way too much?",
+        "What's the worst text you've ever sent to the wrong person?",
+        "What would your autobiography be called?",
+        "Which song would you choose as your entrance music, and why?",
+        "What's the best advice {who} could give you right now?",
+        "If you won the lottery tonight, what would you buy {who}?"
+      ],
+      "dare": [
+        "Raise your glass, take a small sip and toast {who} with a one-line speech.",
+        "Do your best runway walk for {who}.",
+        "Give {who} a high-five so dramatic it deserves slow motion.",
+        "Talk in an accent chosen by {who} until your next turn.",
+        "Do your best impression of {who} until someone guesses who it is.",
+        "Sing the chorus of the last song you listened to for {who}.",
+        "Show {who} your best dance move for 10 seconds.",
+        "Let {who} pick a new nickname for you for the rest of the night.",
+        "Give {who} a fist bump with a unique sound effect.",
+        "Tell {who} a joke. If nobody laughs, take a sip (water counts).",
+        "Do 10 squats while {who} counts out loud.",
+        "Swap one accessory (hat, jacket, ring) with {who} until your next turn.",
+        "Invent a cocktail name based on {who}'s personality.",
+        "Play a 15-second air guitar solo for {who}.",
+        "Strike a pose and hold it until {who} takes a photo of you.",
+        "Give {who} three compliments in 10 seconds.",
+        "Speak only in questions to {who} until your next turn.",
+        "Make {who} laugh within 30 seconds or take a sip.",
+        "Read your last sent text to {who} in a dramatic movie-trailer voice.",
+        "Balance a coaster on your head until {who} says stop.",
+        "Pretend to be a game-show host and introduce {who} as the next contestant.",
+        "Do a 15-second robot dance for {who}.",
+        "Let {who} style your hair however they want.",
+        "Make a rhyming toast to {who}.",
+        "Show {who} the last photo you took, or take a sip.",
+        "Do a slow-motion replay of how you walked in tonight for {who}.",
+        "Narrate what {who} is doing like a nature documentary for 20 seconds.",
+        "Hold a plank for 20 seconds while {who} cheers you on.",
+        "Link arms with {who} and both take a small sip, wedding style.",
+        "Say the alphabet backwards to {who}. Mess up? Take a sip.",
+        "Do a celebrity impression until {who} guesses it.",
+        "Give {who} a 10-second boxing-coach shoulder shake-out.",
+        "Sing \"Happy Birthday\" to {who}, birthday or not.",
+        "Invent a secret handshake with {who} and perform it.",
+        "Order the next round of water for {who} in your fanciest voice.",
+        "Hype up {who} like a club DJ for 15 seconds.",
+        "Mime your morning routine; {who} has to guess each step.",
+        "Act out a famous movie scene with {who}.",
+        "Waltz with {who} for 10 seconds, no music needed.",
+        "Do your best victory dance in front of {who}, then take a bow.",
+        "Have a 20-second staring contest with {who}. First to blink sips water."
+      ]
+    },
+    "teen": {
+      "truth": [
+        "Who here has the best smile?",
+        "What's your biggest turn-on in a conversation?",
+        "What's the most romantic thing someone has ever done for you?",
+        "What's the cheesiest move you've ever pulled on a date?",
+        "Have you ever had a crush on a friend's partner? No names needed.",
+        "What do you find most attractive about {who}?",
+        "Who was your first kiss, and how was it?",
+        "What's your worst date story?",
+        "Have you ever slid into someone's DMs? How did it go?",
+        "What's your type, in three words?",
+        "What's the most flirty text you've ever sent?",
+        "Would you trust {who} to set you up on a blind date?",
+        "Have you ever pretended to be someone else to impress a crush?",
+        "What's the first thing you notice about someone you're attracted to?",
+        "Which song instantly puts you in a romantic mood?",
+        "Have you ever ghosted someone? Why?",
+        "Rate your flirting skills from 1 to 10. Does {who} agree?",
+        "What's the most attractive accent?",
+        "Have you ever had a crush on a teacher or a boss?",
+        "What's the boldest thing you've done to get someone's attention?",
+        "Would you go on a fake date with {who}? Where would you take them?",
+        "What's your secret flirting move?",
+        "Have you ever been in love with two people at once?",
+        "What's the longest you've had a secret crush on someone?",
+        "What's the sweetest compliment you've received from a crush?",
+        "When did you last check an ex's social media?",
+        "What would your perfect first date look like?",
+        "What's an instant dealbreaker for you?",
+        "Do you think {who} is a good flirt? Explain.",
+        "What's a secret you've never told a partner?",
+        "Have you ever fallen for someone you met on a night out?",
+        "What's the most daring outfit you've worn on a date?",
+        "Have you ever written a love letter? What did it say?",
+        "If {who} asked you out tonight, what would you say?",
+        "What's the cheesiest romantic movie you secretly love?",
+        "Which ex do you still think about sometimes?",
+        "Have you ever dreamed about someone at this table? Keep it PG.",
+        "What's one thing you find irresistible in a person?",
+        "What's the most embarrassing thing you've done in front of a crush?",
+        "What's your love language?"
+      ],
+      "dare": [
+        "Hold hands with {who} until your next turn.",
+        "Whisper a sweet compliment in the ear of {who}.",
+        "Give {who} your best wink and finger-gun combo.",
+        "Rest your head on the shoulder of {who} for one round.",
+        "Serenade {who} with one line of a love song.",
+        "Sit right next to {who} for the next round.",
+        "Give {who} a warm five-second hug.",
+        "Use your best pickup line on {who}. If it flops, take a sip.",
+        "Let {who} draw a tiny heart on the back of your hand.",
+        "Slow dance with {who} for 15 seconds.",
+        "Stare into the eyes of {who} for 10 seconds without laughing. Laugh? Sip.",
+        "Give {who} a 20-second shoulder massage.",
+        "Describe your ideal date to {who} using only gestures.",
+        "Take a small sip with your arm linked through the arm of {who}.",
+        "Tell {who} what you'd order for them on a first date and why.",
+        "Kiss your own hand and blow it to {who} as dramatically as possible.",
+        "Let {who} pick a flirty pose for you and hold it for a photo.",
+        "Read the palm of {who} and make up a love fortune.",
+        "Give {who} a cheesy compliment about their eyes.",
+        "Do your most confident catwalk toward {who} and back.",
+        "Whisper something mysterious to {who}. They must keep it secret.",
+        "Tuck a strand of hair behind the ear of {who}.",
+        "Write a two-line love poem for {who} and read it out loud.",
+        "Let {who} feed you a snack.",
+        "Rate {who}'s outfit tonight in a flirty voice.",
+        "Pretend {who} is your date and introduce them to the group.",
+        "Give {who} your best \"come here\" look.",
+        "Spin {who} around once like you're on the dance floor.",
+        "Let {who} pick a song and dance to the first 15 seconds of it.",
+        "Hold eye contact with {who} while you both take a small sip.",
+        "Hold the hand of {who} and let them lead you on a mini tour of the room.",
+        "Act out a cheesy movie proposal to {who} using a coaster as the ring.",
+        "Swap seats with {who} and sit as close as possible for a round.",
+        "Give {who} a compliment in your smoothest voice.",
+        "Do a slow-motion romantic run toward {who} and finish with a hug.",
+        "Let {who} write a nickname for you on a napkin. Wear it for a round.",
+        "Palm-to-palm with {who}: mirror their hand moves for 15 seconds.",
+        "Touch foreheads with {who} and say \"you're a star\".",
+        "Give {who} a piggyback ride across the room, if there is space.",
+        "Link pinkies with {who} and make a silly promise for tonight.",
+        "Pick {partner} and invent a secret handshake together.",
+        "Choose {partner} for a 10-second dance-off. The group picks the winner.",
+        "You and {who} have 20 seconds to invent a couple name and a celebration pose.",
+        "Hold eye contact with {who} for 20 seconds. No laughing!"
+      ]
+    },
+    "adult": {
+      "truth": [
+        "Who in this room would you most like to kiss?",
+        "What's the boldest thing you've ever done to flirt with someone?",
+        "What's the most adventurous date you've been on?",
+        "Have you ever had a crush on someone in this group? Who?",
+        "What's your biggest romantic regret?",
+        "What's the wildest thing you've done on a night out?",
+        "Have you ever kissed a stranger? Tell the story.",
+        "If you had to date someone here for a week, who would it be?",
+        "What's a secret you've never told anyone at this table?",
+        "What's the funniest message you've ever sent?",
+        "What's the most attractive thing about {who}?",
+        "Have you ever been caught flirting by someone you were seeing?",
+        "Who is your secret crush right now? Initials are enough.",
+        "What's a date idea you'd never tell your parents about?",
+        "Who here looks like the best kisser?",
+        "What's the most daring thing on your romantic bucket list?",
+        "What's the most jealous you've ever been?",
+        "Have you ever dated two people at the same time?",
+        "If the one your like made you angry, who do you want him / her to do?",
+        "If {who} whispered \"let's get out of here\", what would you do?",
+        "What's the most spontaneous thing you've done for love?",
+        "Have you ever lied about your age to get someone's number, IG or LINE?",
+        "Rank the last people you kissed, from 1 (worst) to 10 (best)",
+        "What's the boldest compliment you've gave?",
+        "Would you trust {who} with your deepest secret? Why?",
+        "Have you ever had a secret relationship nobody knew about?",
+        "Where's the strangest place you've had a crush on someone?",
+        "Have you ever texted an ex at 2am? What did it say?",
+        "What's a rumour about you that's actually true?",
+        "Would you rather kiss {who} on the cheek or slow dance with them? Why?",
+        "What's the longest you've flirted with someone without making a move?",
+        "Tell a secret you're keeping from someone in this room",
+        "Have you ever fallen for someone completely off-limits?",
+        "What's the biggest risk you've taken for a crush?",
+        "What's something you've always wanted to try on a date but never dared?",
+        "Do you want {who} be your partner-in-crime for a wild night? Why?",
+        "If you could relive one kiss, which would it be?",
+        "What's a confession you'd only make after a drink?",
+        "What was your very first impression of {who}?",
+        "What's the most romantic thing that someone has ever done for you?",
+        "What song instantly puts you in a flirty mood? Sing it for 30 seconds",
+        "What's your go-to move when you want someone to notice you?",
+        "Which feature of {who} would you steal for a day?",
+        "What's the best pickup line that actually worked on you?",
+        "Describe your perfect date in exactly five words.",
+        "Who here would you trust to plan a surprise date for you?",
+        "Have you ever had a crush on a friend’s sibling?",
+        "What's the boldest text you've ever sent after mid night?",
+        "What makes someone instantly more attractive to you?",
+        "If {who} asked you to dance right now, what would you say?",
+        "What compliment do you secretly love hearing the most?",
+        "What was your most memorable slow dance?",
+        "Who do you want to kiss tonight?",
+        "What would your dating-app bio honestly say?",
+        "What's a small gesture that melts your heart every time?",
+        "Rate your flirting skills from 1 to 10, then let {who} rate them too.",
+        "What is the most spontaneous thing you have done for love?"
+      ],
+      "dare": [
+        "Give {who} a gentle massage on the {where} for 20 seconds.",
+        "Kiss {who} on the {where}.",
+        "Ask {who} to raise 1-5 fingers at {who}'s back, ask any questions to guest the correct number of fingers or sip according to the number of fingers raised.",
+        "Rest your head on the {where} of {who} until your next turn.",
+        "Hold {who} by the {where} and slow dance for 20 seconds.",
+        "Touch {who} with your {where} for 20 seconds.",
+        "Rest your hand on the {where} of {who} and tell them your honest first impression.",
+        "Gently touch the {where} of {who} with the back of your hand for 20 seconds while keeping a straight face.",
+        "Tickle {who} on the {where} for 10 seconds.",
+        "Draw a tiny heart with lipstick or pen on the {where} of {who}.",
+        "Whisper your most flirty line while touching the {where} of {who}.",
+        "Hold the {where} of {who} while you both take a small sip.",
+        "Give {who} a slow, dramatic kiss in the air.",
+        "Play with the {where} of {who} for 10 seconds like it is the most fascinating thing in the bar.",
+        "Let {who} lean on your {where} for one round.",
+        "Write your alias on the {where} of {who} with your finger, slowly.",
+        "Give {who} a 10-second warm-hands treatment on the {where}.",
+        "Tap the {where} of {who} to the beat of the music for 15 seconds.",
+        "Lay your cheek against the {where} of {who} for 10 seconds.",
+        "Hug {who} from behind and rest your chin on the {where}.",
+        "Whisper your most flirty line into the ear of {who}.",
+        "Take a sip with {who}, arms linked.",
+        "Do a 20-second sultry seat dance for {who}",
+        "Hug {who} for 10 seconds without saying a word.",
+        "Describe how you'd flirt with {who} if you'd just met.",
+        "Hold hands with {who} for the next two rounds.",
+        "Show {who} the last flirty text you sent, or take a sip.",
+        "Let {who} choose: you sing them a 30 seconds love song or slow dance with them.",
+        "Put your arm around {who} until the end of the round.",
+        "Do a dramatic dance across the room with {who}.",
+        "Let {who} hold your face in their hands and stare into your eyes for 15 seconds.",
+        "Whisper to {who} what a perfect date with them would look like.",
+        "Give {who} your ugly face for 5 seconds.",
+        "Spin {who} for 5 rounds.",
+        "Take a small sip from the glass of {who} and rate it.",
+        "Sit back-to-back with {who} for 3 rounds, with arm to arm",
+        "Give {who} your best 30-second complement; the group rates it out of 10 together.",
+        "Swap one item of clothing (jacket, hat, scarf) with {who} for 3 rounds.",
+        "Cheek-to-cheek with {who} for 10 seconds",
+        "Let {who} choose your next drink",
+        "Hold eye contact with {who} for 20 seconds without laughing.",
+        "Slow dance with {who} for 20 seconds, no music needed.",
+        "Whisper your best pickup line to {who}.",
+        "Give {who} a gentle shoulder massage for 15 seconds.",
+        "Kiss the back of the hand of {who}, like royalty.",
+        "Let {who} draw a tiny heart on your {where} with their finger.",
+        "Hold hands with {who} until your next turn.",
+        "Give {who} a slow, dramatic flying kiss across the table.",
+        "Rest your head on the shoulder of {who} for 15 seconds.",
+        "Tell {who} three things you find attractive about them.",
+        "Let {who} fix your hair or collar however they like.",
+        "Hug {who} for 10 seconds, no letting go early.",
+        "Kiss {who} on the cheek and hold for 5 seconds.",
+        "Write a number on the {where} of {who} with your finger.",
+        "Feed {who} a snack or any eatable from your drink.",
+        "Give {who} your most seductive \"come here\" look for 5 seconds.",
+        "Tell {who} what you would order for them on a first date, and why.",
+        "Pick {partner} and slow dance together for 30 seconds.",
+        "Choose {partner}: hold hands and look into each other’s eyes for 20 seconds.",
+        "Pick {partner} and pose together for the most romantic posture together for 10 seconds",
+        "Choose {partner} and give them a 10-second shoulder massage.",
+        "Pick {partner} and link arms to take a sip together, wedding style.",
+        "You and {who} hold a staring contest for 60 seconds. Whoever laughs first takes a sip. No one laughs then both drink",
+        "You and {who} slow dance for 20 seconds while everyone hums.",
+        "You and {who} whisper one compliment to each other."
+      ]
+    }
+  },
+  "drinks": {
+    "water": [
+      "Hydration hero!",
+      "Take three big sips of water"
+    ],
+    "alcohol": [
+      "Drink something chosen by the group. Clink glasses with someone"
+    ],
+    "sparkling": [
+      "Anything sparkling"
+    ]
+  },
+  "surprises": [
+    {
+      "id": "sp-chooser-adult-1",
+      "type": "chooser",
+      "level": "adult",
+      "text": "The chosen one gives a 10-second shoulder massage to the person on their left."
+    },
+    {
+      "id": "sp-chooser-adult-2",
+      "type": "chooser",
+      "level": "adult",
+      "text": "The chosen one picks someone to share a sip with, arms linked."
+    },
+    {
+      "id": "sp-chooser-adult-3",
+      "type": "chooser",
+      "level": "adult",
+      "text": "The chosen one whispers a flirty line to anyone they like."
+    },
+    {
+      "id": "sp-chooser-children-1",
+      "type": "chooser",
+      "level": "children",
+      "text": "The chosen one does a 10-second victory dance!"
+    },
+    {
+      "id": "sp-chooser-children-2",
+      "type": "chooser",
+      "level": "children",
+      "text": "The chosen one picks the next song (or hums one)."
+    },
+    {
+      "id": "sp-chooser-teen-1",
+      "type": "chooser",
+      "level": "teen",
+      "text": "The chosen one tells everyone the initial of their crush, or sips."
+    },
+    {
+      "id": "sp-chooser-teen-2",
+      "type": "chooser",
+      "level": "teen",
+      "text": "The chosen one gets a new nickname from the group until the end."
+    },
+    {
+      "id": "sp-match-adult-1",
+      "type": "match",
+      "level": "adult",
+      "text": "{a}, feed {b} a sip of your drink."
+    },
+    {
+      "id": "sp-match-adult-2",
+      "type": "match",
+      "level": "adult",
+      "text": "{a}, slow dance with {b} for 20 seconds, prowling style."
+    },
+    {
+      "id": "sp-match-adult-3",
+      "type": "match",
+      "level": "adult",
+      "text": "{a} and {b}: hold eye contact for 15 seconds. First to laugh sips."
+    },
+    {
+      "id": "sp-match-adult-4",
+      "type": "match",
+      "level": "adult",
+      "text": "{b}, whisper a secret to {a}. {a} decides: keep it or tell the group."
+    },
+    {
+      "id": "sp-match-adult-5",
+      "type": "match",
+      "level": "adult",
+      "text": "{a}, kiss the back of the hand of {b}, like royalty."
+    },
+    {
+      "id": "sp-match-adult-v6-2",
+      "type": "match",
+      "level": "adult",
+      "text": "{a}, chase {b} once around the table. If caught, {b} takes a sip."
+    },
+    {
+      "id": "sp-match-adult-v6-6",
+      "type": "match",
+      "level": "adult",
+      "text": "{a}, give {b} a 10-second shoulder massage."
+    },
+    {
+      "id": "sp-match-adult-v6-8",
+      "type": "match",
+      "level": "adult",
+      "text": "{a}, pick the next drink for {b}. {b} takes a sip of it."
+    },
+    {
+      "id": "sp-match-adult-v6-9",
+      "type": "match",
+      "level": "adult",
+      "text": "{b}, sit next to {a} until your next turn. No escaping!"
+    },
+    {
+      "id": "sp-match-children-1",
+      "type": "match",
+      "level": "children",
+      "text": "{a}, give {b} a high-five, then roar together!"
+    },
+    {
+      "id": "sp-match-children-2",
+      "type": "match",
+      "level": "children",
+      "text": "{a}, pour {b} a glass of water and toast to friendship."
+    },
+    {
+      "id": "sp-match-children-v6-1",
+      "type": "match",
+      "level": "children",
+      "text": "{a}, chase {b} once around the table (walking only)!"
+    },
+    {
+      "id": "sp-match-children-v6-3",
+      "type": "match",
+      "level": "children",
+      "text": "{a} and {b}: 10-second staring contest. Loser makes their animal sound!"
+    },
+    {
+      "id": "sp-match-teen-1",
+      "type": "match",
+      "level": "teen",
+      "text": "{a} and {b}: link arms and sip together, jungle style."
+    },
+    {
+      "id": "sp-match-teen-2",
+      "type": "match",
+      "level": "teen",
+      "text": "{a} and {b}: 10-second dance-off. The group picks the winner!"
+    },
+    {
+      "id": "sp-match-teen-v6-1",
+      "type": "match",
+      "level": "teen",
+      "text": "{a}, chase {b} once around the table!"
+    },
+    {
+      "id": "sp-match-teen-v6-2",
+      "type": "match",
+      "level": "teen",
+      "text": "{a}, feed {b} a snack or a sip of their drink."
+    },
+    {
+      "id": "sp-match-teen-v6-3",
+      "type": "match",
+      "level": "teen",
+      "text": "{b}, tell {a} one secret, or {a} picks your next sip."
+    },
+    {
+      "id": "sp-virus-adult-1",
+      "type": "virus",
+      "level": "adult",
+      "text": "Call everyone \"darling\" or take a sip."
+    },
+    {
+      "id": "sp-virus-adult-2",
+      "type": "virus",
+      "level": "adult",
+      "text": "No pointing. Get caught = a sip."
+    },
+    {
+      "id": "sp-virus-adult-3",
+      "type": "virus",
+      "level": "adult",
+      "text": "Every time someone laughs, the person on their left gets a compliment."
+    },
+    {
+      "id": "sp-virus-children-1",
+      "type": "virus",
+      "level": "children",
+      "text": "No saying anyone’s name! Slip up = a sip of water."
+    },
+    {
+      "id": "sp-virus-children-2",
+      "type": "virus",
+      "level": "children",
+      "text": "Everyone talks like a pirate. Arrr!"
+    },
+    {
+      "id": "sp-virus-teen-1",
+      "type": "virus",
+      "level": "teen",
+      "text": "No saying \"yes\" or \"no\". Slip up = a sip."
+    },
+    {
+      "id": "sp-virus-teen-2",
+      "type": "virus",
+      "level": "teen",
+      "text": "Drink only with your non-dominant hand."
+    },
+    {
+      "id": "sp-vote-adult-1",
+      "type": "vote",
+      "level": "adult",
+      "text": "On 3, point at the best kisser here (no testing!). Most votes sips."
+    },
+    {
+      "id": "sp-vote-adult-2",
+      "type": "vote",
+      "level": "adult",
+      "text": "On 3, point at who is most likely to leave with a phone number tonight. Most votes sips."
+    },
+    {
+      "id": "sp-vote-adult-3",
+      "type": "vote",
+      "level": "adult",
+      "text": "On 3, point at who has the most charming smile. Most votes sips."
+    },
+    {
+      "id": "sp-vote-children-1",
+      "type": "vote",
+      "level": "children",
+      "text": "On 3, point at who is most likely to become famous. Most votes takes a sip (water counts)."
+    },
+    {
+      "id": "sp-vote-children-2",
+      "type": "vote",
+      "level": "children",
+      "text": "On 3, point at the best dancer here. Most votes shows a move!"
+    },
+    {
+      "id": "sp-vote-teen-1",
+      "type": "vote",
+      "level": "teen",
+      "text": "On 3, point at who is most likely to text their ex tonight. Most votes sips."
+    },
+    {
+      "id": "sp-vote-teen-2",
+      "type": "vote",
+      "level": "teen",
+      "text": "On 3, point at who has the best laugh. Most votes sips."
+    },
+    {
+      "id": "sp-whisper-adult-1",
+      "type": "whisper",
+      "level": "adult",
+      "text": "Who here would you most like to slow dance with?"
+    },
+    {
+      "id": "sp-whisper-adult-2",
+      "type": "whisper",
+      "level": "adult",
+      "text": "Who here would you take on a date tonight?"
+    },
+    {
+      "id": "sp-whisper-adult-3",
+      "type": "whisper",
+      "level": "adult",
+      "text": "Who here has the most kissable cheeks?"
+    },
+    {
+      "id": "sp-whisper-children-1",
+      "type": "whisper",
+      "level": "children",
+      "text": "Who here tells the best jokes?"
+    },
+    {
+      "id": "sp-whisper-children-2",
+      "type": "whisper",
+      "level": "children",
+      "text": "Who here would survive longest on a desert island?"
+    },
+    {
+      "id": "sp-whisper-teen-1",
+      "type": "whisper",
+      "level": "teen",
+      "text": "Who here would you swap phones with for a day?"
+    },
+    {
+      "id": "sp-whisper-teen-2",
+      "type": "whisper",
+      "level": "teen",
+      "text": "Who here would be the best secret-keeper?"
+    }
+  ],
+  "human": [
+    {
+      "id": "hu-dare-adult-1",
+      "kind": "dare",
+      "level": "adult",
+      "text": "Tame {who} with your best compliment until they smile."
+    },
+    {
+      "id": "hu-dare-adult-2",
+      "kind": "dare",
+      "level": "adult",
+      "text": "Lead {who} in a 15-second slow dance, zookeeper’s ball style."
+    },
+    {
+      "id": "hu-dare-adult-3",
+      "kind": "dare",
+      "level": "adult",
+      "text": "Feed {who} a sip of your drink."
+    },
+    {
+      "id": "hu-dare-children-1",
+      "kind": "dare",
+      "level": "children",
+      "text": "Do your best impression of the animal of {who} for 10 seconds."
+    },
+    {
+      "id": "hu-dare-children-2",
+      "kind": "dare",
+      "level": "children",
+      "text": "Act out a zookeeper feeding time for {who}."
+    },
+    {
+      "id": "hu-dare-teen-1",
+      "kind": "dare",
+      "level": "teen",
+      "text": "Tame {who}: get them to make their animal sound within 20 seconds."
+    },
+    {
+      "id": "hu-dare-teen-2",
+      "kind": "dare",
+      "level": "teen",
+      "text": "Give {who} a new animal nickname for the rest of the game."
+    },
+    {
+      "id": "hu-surprise-adult-1",
+      "kind": "surprise",
+      "level": "adult",
+      "text": "Human, you’re the zookeeper: pick a predator and a prey to clink glasses."
+    },
+    {
+      "id": "hu-surprise-adult-2",
+      "kind": "surprise",
+      "level": "adult",
+      "text": "Human, you’re the ringmaster: pick a predator to feed a prey a sip."
+    },
+    {
+      "id": "hu-surprise-adult-3",
+      "kind": "surprise",
+      "level": "adult",
+      "text": "Human, pick a predator and a prey to slow dance for 15 seconds."
+    },
+    {
+      "id": "hu-surprise-children-1",
+      "kind": "surprise",
+      "level": "children",
+      "text": "Human, you’re the zookeeper: pick a predator and a prey to high-five."
+    },
+    {
+      "id": "hu-surprise-children-2",
+      "kind": "surprise",
+      "level": "children",
+      "text": "Human, feed every animal a compliment!"
+    },
+    {
+      "id": "hu-surprise-teen-1",
+      "kind": "surprise",
+      "level": "teen",
+      "text": "Human, you’re the zookeeper: pick a predator and a prey to clink glasses."
+    },
+    {
+      "id": "hu-surprise-teen-2",
+      "kind": "surprise",
+      "level": "teen",
+      "text": "Human, every predator does their best roar. Loudest one picks who sips."
+    },
+    {
+      "id": "hu-truth-adult-1",
+      "kind": "truth",
+      "level": "adult",
+      "text": "Which predator here would you let catch you?"
+    },
+    {
+      "id": "hu-truth-adult-2",
+      "kind": "truth",
+      "level": "adult",
+      "text": "Which animal here would you take home tonight, and why?"
+    },
+    {
+      "id": "hu-truth-adult-3",
+      "kind": "truth",
+      "level": "adult",
+      "text": "Which predator and prey here would make the cutest couple?"
+    },
+    {
+      "id": "hu-truth-children-1",
+      "kind": "truth",
+      "level": "children",
+      "text": "Human, which animal here would you most like as a pet?"
+    },
+    {
+      "id": "hu-truth-children-2",
+      "kind": "truth",
+      "level": "children",
+      "text": "If you could swap places with any animal here, which one and why?"
+    },
+    {
+      "id": "hu-truth-teen-1",
+      "kind": "truth",
+      "level": "teen",
+      "text": "Which predator here would you trust least with your secrets?"
+    },
+    {
+      "id": "hu-truth-teen-2",
+      "kind": "truth",
+      "level": "teen",
+      "text": "Which prey here would you protect at all costs?"
+    }
+  ],
+  "pool": [
+    {
+      "id": "an-lion",
+      "name": "Lion",
+      "role": "predator"
+    },
+    {
+      "id": "an-tiger",
+      "name": "Tiger",
+      "role": "predator"
+    },
+    {
+      "id": "an-wolf",
+      "name": "Wolf",
+      "role": "predator"
+    },
+    {
+      "id": "an-fox",
+      "name": "Fox",
+      "role": "predator"
+    },
+    {
+      "id": "an-bear",
+      "name": "Bear",
+      "role": "predator"
+    },
+    {
+      "id": "an-shark",
+      "name": "Shark",
+      "role": "predator"
+    },
+    {
+      "id": "an-eagle",
+      "name": "Eagle",
+      "role": "predator"
+    },
+    {
+      "id": "an-leopard",
+      "name": "Leopard",
+      "role": "predator"
+    },
+    {
+      "id": "an-crocodile",
+      "name": "Crocodile",
+      "role": "predator"
+    },
+    {
+      "id": "an-owl",
+      "name": "Owl",
+      "role": "predator"
+    },
+    {
+      "id": "an-bunny",
+      "name": "Bunny",
+      "role": "prey"
+    },
+    {
+      "id": "an-deer",
+      "name": "Deer",
+      "role": "prey"
+    },
+    {
+      "id": "an-lamb",
+      "name": "Lamb",
+      "role": "prey"
+    },
+    {
+      "id": "an-mouse",
+      "name": "Mouse",
+      "role": "prey"
+    },
+    {
+      "id": "an-chick",
+      "name": "Chick",
+      "role": "prey"
+    },
+    {
+      "id": "an-squirrel",
+      "name": "Squirrel",
+      "role": "prey"
+    },
+    {
+      "id": "an-hamster",
+      "name": "Hamster",
+      "role": "prey"
+    },
+    {
+      "id": "an-kitten",
+      "name": "Kitten",
+      "role": "prey"
+    },
+    {
+      "id": "an-duck",
+      "name": "Duck",
+      "role": "prey"
+    },
+    {
+      "id": "an-penguin",
+      "name": "Penguin",
+      "role": "prey"
+    }
+  ]
+}

@@ -1,0 +1,724 @@
+/* ============================================================================
+   AOTMS — WHITE GLASSMORPHISM DESIGN SYSTEM
+   ----------------------------------------------------------------------------
+   Single source of truth for the mandated visual language:
+   pure white surfaces, hairline slate borders, orange accents, restrained blur.
+
+   Two layers live here:
+     1. .gl-*  primitives  — used by new/rewritten components.
+     2. .admin-shell hooks — upgrades the existing ERP shell to glass WITHOUT
+        touching the 9,800-line Dashboard markup.
+
+   Scope rules:
+     - Nothing in layer 1 applies outside .gl-scope / .gl-* usage.
+     - Layer 2 is fenced behind .admin-shell, so the landing page (landing.css,
+       .bb-app) and customer pages keep their current styling untouched.
+   ============================================================================ */
+
+/* ─── 1. TOKENS ─────────────────────────────────────────────────────────── */
+:root {
+  /* Surfaces */
+  --gl-white: #ffffff;
+  --gl-surface: #ffffff;
+  --gl-surface-subtle: #f8fafc;
+  --gl-surface-sunken: #f1f5f9;
+
+  /* Translucent glass fills */
+  --gl-glass: rgba(255, 255, 255, 0.72);
+  --gl-glass-strong: rgba(255, 255, 255, 0.86);
+  --gl-glass-soft: rgba(255, 255, 255, 0.55);
+
+  /* Ink */
+  --gl-ink: #1e293b;
+  --gl-ink-strong: #0f172a;
+  --gl-ink-muted: #64748b;
+  --gl-ink-faint: #94a3b8;
+
+  /* Lines */
+  --gl-line: #e2e8f0;
+  --gl-line-strong: #cbd5e1;
+
+  /* Accents */
+  --gl-accent: #ea580c;
+  --gl-accent-hover: #c2410c;
+  --gl-accent-2: #f59e0b;
+  --gl-accent-soft: rgba(234, 88, 12, 0.08);
+  --gl-accent-line: rgba(234, 88, 12, 0.24);
+
+  /* Status */
+  --gl-success: #16a34a;
+  --gl-success-soft: rgba(22, 163, 74, 0.1);
+  --gl-warning: #d97706;
+  --gl-warning-soft: rgba(217, 119, 6, 0.12);
+  --gl-error: #dc2626;
+  --gl-error-soft: rgba(220, 38, 38, 0.1);
+  --gl-info: #2563eb;
+  --gl-info-soft: rgba(37, 99, 235, 0.1);
+
+  /* Radii */
+  --gl-r-xs: 8px;
+  --gl-r-sm: 10px;
+  --gl-r-md: 14px;
+  --gl-r-lg: 20px;
+  --gl-r-xl: 28px;
+  --gl-r-pill: 999px;
+
+  /* Elevation — soft, slate-tinted, never heavy */
+  --gl-shadow-1: 0 1px 2px rgba(15, 23, 42, 0.04), 0 1px 3px rgba(15, 23, 42, 0.06);
+  --gl-shadow-2: 0 2px 6px -2px rgba(15, 23, 42, 0.06), 0 8px 20px -8px rgba(15, 23, 42, 0.1);
+  --gl-shadow-3: 0 8px 28px -10px rgba(15, 23, 42, 0.16), 0 2px 8px -4px rgba(15, 23, 42, 0.06);
+  --gl-focus: 0 0 0 3px rgba(234, 88, 12, 0.22);
+
+  /* Blur */
+  --gl-blur: 18px;
+  --gl-blur-sm: 10px;
+  --gl-saturate: saturate(140%);
+
+  /* Motion */
+  --gl-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --gl-fast: 160ms;
+  --gl-normal: 240ms;
+
+  /* Type */
+  --gl-font-sans: 'Plus Jakarta Sans', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --gl-font-serif: 'Playfair Display', Georgia, serif;
+}
+
+/* ─── 2. BASE ───────────────────────────────────────────────────────────── */
+.gl-scope {
+  font-family: var(--gl-font-sans);
+  color: var(--gl-ink);
+  background-color: var(--gl-surface-subtle);
+  /* Two ultra-soft tints only — gives the blur something to read, no "gradient UI" */
+  background-image:
+    radial-gradient(1200px 600px at 12% -10%, rgba(245, 158, 11, 0.07), transparent 60%),
+    radial-gradient(900px 500px at 100% 0%, rgba(234, 88, 12, 0.05), transparent 55%);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+.gl-scope :where(h1, h2, h3) {
+  font-family: var(--gl-font-serif);
+  color: var(--gl-ink-strong);
+  letter-spacing: -0.02em;
+  font-weight: 600;
+  line-height: 1.15;
+  margin: 0;
+}
+
+/* ─── 2b. ADMIN SHELL TYPOGRAPHY ────────────────────────────────────────── */
+/* The dashboard, its sidebar and header all use the UI face.
+   Only the family changes here — every module keeps its own font-size. */
+.admin-shell {
+  font-family: var(--gl-font-sans);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* Playfair stays on the marketing pages; module titles are sans.
+   Listed explicitly: admin-theme.css already targets `.admin-shell h1..h6`,
+   so a zero-specificity :where() rule would lose the cascade. */
+.admin-shell h1,
+.admin-shell h2,
+.admin-shell h3,
+.admin-shell h4,
+.admin-shell h5,
+.admin-shell h6 {
+  font-family: var(--gl-font-sans);
+}
+
+/* ─── 3. LAYOUT ─────────────────────────────────────────────────────────── */
+.gl-page {
+  min-height: 100vh;
+  padding: 32px 20px 80px;
+}
+
+.gl-container {
+  width: 100%;
+  max-width: 1200px;
+  margin: 0 auto;
+}
+
+.gl-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.gl-grid {
+  display: grid;
+  gap: 16px;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+}
+
+.gl-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.gl-section-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+
+/* ─── 4. SURFACES ───────────────────────────────────────────────────────── */
+.gl-card,
+.gl-panel {
+  position: relative;
+  background: var(--gl-glass);
+  -webkit-backdrop-filter: blur(var(--gl-blur-sm)) var(--gl-saturate);
+  backdrop-filter: blur(var(--gl-blur-sm)) var(--gl-saturate);
+  border: 1px solid var(--gl-line);
+  border-radius: var(--gl-r-lg);
+  box-shadow: var(--gl-shadow-1);
+  transition:
+    transform var(--gl-normal) var(--gl-ease),
+    box-shadow var(--gl-normal) var(--gl-ease),
+    border-color var(--gl-normal) var(--gl-ease);
+}
+
+.gl-card {
+  padding: 20px;
+}
+
+.gl-card--flat {
+  background: var(--gl-surface);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+.gl-card--interactive:hover,
+.gl-card.is-hoverable:hover {
+  transform: translateY(-2px);
+  box-shadow: var(--gl-shadow-2);
+  border-color: var(--gl-line-strong);
+}
+
+.gl-panel {
+  padding: 24px;
+  background: var(--gl-glass-strong);
+  -webkit-backdrop-filter: blur(var(--gl-blur)) var(--gl-saturate);
+  backdrop-filter: blur(var(--gl-blur)) var(--gl-saturate);
+  box-shadow: var(--gl-shadow-2);
+}
+
+.gl-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 16px;
+  margin-bottom: 18px;
+  border-bottom: 1px solid var(--gl-line);
+  flex-wrap: wrap;
+}
+
+/* KPI tile */
+.gl-kpi {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 18px 18px 16px;
+  background: var(--gl-surface);
+  border: 1px solid var(--gl-line);
+  border-radius: var(--gl-r-md);
+  box-shadow: var(--gl-shadow-1);
+}
+
+.gl-kpi__label {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--gl-ink-faint);
+}
+
+.gl-kpi__value {
+  font-size: 26px;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  color: var(--gl-ink-strong);
+  font-variant-numeric: tabular-nums;
+}
+
+.gl-kpi__delta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--gl-ink-muted);
+}
+
+.gl-kpi__delta.is-up { color: var(--gl-success); }
+.gl-kpi__delta.is-down { color: var(--gl-error); }
+
+/* ─── 5. TYPOGRAPHY ─────────────────────────────────────────────────────── */
+.gl-eyebrow {
+  display: inline-block;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--gl-accent);
+}
+
+.gl-h1 { font-size: clamp(26px, 3.4vw, 38px); }
+.gl-h2 { font-size: clamp(20px, 2.2vw, 26px); }
+.gl-h3 { font-size: 17px; font-family: var(--gl-font-sans); font-weight: 700; color: var(--gl-ink-strong); }
+
+.gl-body {
+  font-size: 14px;
+  line-height: 1.65;
+  color: var(--gl-ink);
+}
+
+.gl-muted {
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--gl-ink-muted);
+}
+
+.gl-mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  color: var(--gl-ink-muted);
+}
+
+/* ─── 6. BUTTONS ────────────────────────────────────────────────────────── */
+.gl-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 40px;
+  padding: 0 18px;
+  border-radius: var(--gl-r-sm);
+  border: 1px solid transparent;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background-color var(--gl-fast) ease,
+    border-color var(--gl-fast) ease,
+    color var(--gl-fast) ease,
+    box-shadow var(--gl-fast) ease,
+    transform var(--gl-fast) var(--gl-ease);
+}
+
+.gl-btn:active { transform: translateY(1px); }
+
+.gl-btn:focus-visible {
+  outline: none;
+  box-shadow: var(--gl-focus);
+}
+
+.gl-btn[disabled],
+.gl-btn.is-disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+  transform: none;
+}
+
+.gl-btn-primary {
+  background: var(--gl-accent);
+  color: #ffffff;
+  box-shadow: 0 1px 2px rgba(194, 65, 12, 0.28), 0 6px 16px -8px rgba(234, 88, 12, 0.5);
+}
+
+.gl-btn-primary:hover { background: var(--gl-accent-hover); }
+
+.gl-btn-secondary {
+  background: var(--gl-surface);
+  color: var(--gl-ink);
+  border-color: var(--gl-line-strong);
+  box-shadow: var(--gl-shadow-1);
+}
+
+.gl-btn-secondary:hover {
+  background: var(--gl-surface-subtle);
+  border-color: var(--gl-ink-faint);
+}
+
+.gl-btn-ghost {
+  background: transparent;
+  color: var(--gl-ink-muted);
+}
+
+.gl-btn-ghost:hover {
+  background: var(--gl-surface-sunken);
+  color: var(--gl-ink);
+}
+
+.gl-btn-danger {
+  background: var(--gl-error);
+  color: #ffffff;
+}
+
+.gl-btn-danger:hover { background: #b91c1c; }
+
+.gl-btn-sm { height: 32px; padding: 0 12px; font-size: 12px; }
+.gl-btn-lg { height: 46px; padding: 0 24px; font-size: 14px; }
+.gl-btn-block { width: 100%; }
+
+/* ─── 7. FORM CONTROLS ──────────────────────────────────────────────────── */
+.gl-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.gl-label {
+  display: block;
+  margin-bottom: 6px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--gl-ink);
+}
+
+.gl-input,
+.gl-select,
+.gl-textarea {
+  width: 100%;
+  font-family: inherit;
+  font-size: 14px;
+  color: var(--gl-ink);
+  background: var(--gl-surface);
+  border: 1px solid var(--gl-line-strong);
+  border-radius: var(--gl-r-sm);
+  padding: 10px 12px;
+  transition: border-color var(--gl-fast) ease, box-shadow var(--gl-fast) ease;
+}
+
+.gl-input::placeholder,
+.gl-textarea::placeholder { color: var(--gl-ink-faint); }
+
+.gl-input:hover,
+.gl-select:hover,
+.gl-textarea:hover { border-color: var(--gl-ink-faint); }
+
+.gl-input:focus,
+.gl-select:focus,
+.gl-textarea:focus {
+  outline: none;
+  border-color: var(--gl-accent);
+  box-shadow: var(--gl-focus);
+}
+
+.gl-textarea { min-height: 96px; resize: vertical; line-height: 1.6; }
+
+.gl-input.is-invalid,
+.gl-select.is-invalid,
+.gl-textarea.is-invalid {
+  border-color: var(--gl-error);
+  box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.14);
+}
+
+.gl-select.is-invalid:focus { border-color: var(--gl-error); }
+
+.gl-help { font-size: 12px; color: var(--gl-ink-muted); }
+.gl-error-text { font-size: 12px; font-weight: 600; color: var(--gl-error); }
+
+/* ─── 8. CHIPS & BADGES ─────────────────────────────────────────────────── */
+.gl-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 12px;
+  border-radius: var(--gl-r-pill);
+  border: 1px solid var(--gl-line);
+  background: var(--gl-surface);
+  color: var(--gl-ink-muted);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: default;
+  transition: background-color var(--gl-fast) ease, color var(--gl-fast) ease, border-color var(--gl-fast) ease;
+}
+
+.gl-chip.is-active {
+  background: var(--gl-accent-soft);
+  border-color: var(--gl-accent-line);
+  color: var(--gl-accent-hover);
+}
+
+/* Opt-in for chips that filter or toggle rather than just label a value. */
+.gl-chip--interactive { cursor: pointer; }
+
+.gl-chip--interactive:hover {
+  border-color: var(--gl-ink-faint);
+  color: var(--gl-ink);
+}
+
+.gl-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: var(--gl-r-pill);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  border: 1px solid transparent;
+}
+
+.gl-badge--neutral { background: var(--gl-surface-sunken); color: var(--gl-ink-muted); border-color: var(--gl-line); }
+.gl-badge--accent  { background: var(--gl-accent-soft); color: var(--gl-accent-hover); border-color: var(--gl-accent-line); }
+.gl-badge--success { background: var(--gl-success-soft); color: #15803d; border-color: rgba(22, 163, 74, 0.24); }
+.gl-badge--warning { background: var(--gl-warning-soft); color: #b45309; border-color: rgba(217, 119, 6, 0.26); }
+.gl-badge--error   { background: var(--gl-error-soft); color: #b91c1c; border-color: rgba(220, 38, 38, 0.24); }
+.gl-badge--info    { background: var(--gl-info-soft); color: #1d4ed8; border-color: rgba(37, 99, 235, 0.24); }
+
+/* ─── 9. DATA TABLE ─────────────────────────────────────────────────────── */
+.gl-table-wrap {
+  overflow-x: auto;
+  border: 1px solid var(--gl-line);
+  border-radius: var(--gl-r-md);
+  background: var(--gl-surface);
+}
+
+.gl-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  color: var(--gl-ink);
+}
+
+.gl-table thead th {
+  position: sticky;
+  top: 0;
+  text-align: left;
+  padding: 11px 14px;
+  background: var(--gl-surface-subtle);
+  border-bottom: 1px solid var(--gl-line);
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--gl-ink-faint);
+  white-space: nowrap;
+}
+
+.gl-table tbody td {
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--gl-line);
+  vertical-align: middle;
+}
+
+.gl-table tbody tr:last-child td { border-bottom: none; }
+.gl-table tbody tr:hover td { background: rgba(248, 250, 252, 0.9); }
+
+/* Pin the row-actions column so primary actions stay reachable while the
+   rest of a wide table scrolls horizontally. Below 768px the table scrolls as
+   a whole, otherwise the pinned cell would cover data the user cannot see.
+   Opt-in via .gl-table--sticky-actions: a plain table keeps a normal last cell. */
+@media (min-width: 768px) {
+  .gl-table--sticky-actions tbody td:last-child {
+    position: sticky;
+    right: 0;
+    z-index: 1;
+    background: var(--gl-surface);
+    box-shadow: -10px 0 14px -10px rgba(15, 23, 42, 0.16);
+  }
+
+  .gl-table--sticky-actions thead th.gl-table__actions {
+    position: sticky;
+    top: 0;
+    right: 0;
+    z-index: 2;
+    background: var(--gl-surface-subtle);
+    text-align: right;
+  }
+
+  .gl-table--sticky-actions tbody tr:hover td:last-child { background: #f8fafc; }
+}
+
+.gl-table .is-num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ─── 10. STATES ────────────────────────────────────────────────────────── */
+.gl-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 48px 24px;
+  text-align: center;
+  border: 1px dashed var(--gl-line-strong);
+  border-radius: var(--gl-r-md);
+  background: var(--gl-glass-soft);
+  color: var(--gl-ink-muted);
+}
+
+.gl-empty__title {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--gl-ink);
+}
+
+@keyframes glShimmer {
+  0%   { background-position: -200% 0; }
+  100% { background-position: 200% 0; }
+}
+
+.gl-skeleton {
+  border-radius: var(--gl-r-sm);
+  background: linear-gradient(90deg, #eef2f7 0%, #f8fafc 45%, #eef2f7 100%);
+  background-size: 200% 100%;
+  animation: glShimmer 1.6s linear infinite;
+}
+
+/* ─── 11. MODAL ─────────────────────────────────────────────────────────── */
+.gl-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(15, 23, 42, 0.32);
+  -webkit-backdrop-filter: blur(4px);
+  backdrop-filter: blur(4px);
+}
+
+.gl-modal {
+  width: 100%;
+  max-width: 480px;
+  background: var(--gl-glass-strong);
+  -webkit-backdrop-filter: blur(var(--gl-blur)) var(--gl-saturate);
+  backdrop-filter: blur(var(--gl-blur)) var(--gl-saturate);
+  border: 1px solid var(--gl-line);
+  border-radius: var(--gl-r-lg);
+  box-shadow: var(--gl-shadow-3);
+  padding: 24px;
+}
+
+/* ─── 12. ACCESSIBILITY ─────────────────────────────────────────────────── */
+
+/* Page-level light shell — only applied by pages that opt in (DesignSystem,
+   and any future panel that is not wrapped in .admin-shell). */
+html.gl-light-body,
+body.gl-light-body {
+  background-color: var(--gl-surface-subtle);
+  color-scheme: light;
+}
+
+html.gl-light-body ::-webkit-scrollbar-track { background: #eef2f7; }
+html.gl-light-body ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 999px; }
+html.gl-light-body ::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+
+.gl-scope :focus-visible {
+  outline: 2px solid var(--gl-accent);
+  outline-offset: 2px;
+}
+
+/* Never animate for users who ask not to */
+@media (prefers-reduced-motion: reduce) {
+  .gl-card,
+  .gl-panel,
+  .gl-btn,
+  .gl-chip,
+  .gl-kpi {
+    transition: none !important;
+  }
+  .gl-skeleton { animation: none; }
+  .gl-card.is-hoverable:hover { transform: none; }
+}
+
+/* Consistent thin scrollbars inside the design-system surface */
+.gl-scope ::-webkit-scrollbar { width: 8px; height: 8px; }
+.gl-scope ::-webkit-scrollbar-track { background: transparent; }
+.gl-scope ::-webkit-scrollbar-thumb { background: #dbe3ec; border-radius: 999px; }
+.gl-scope ::-webkit-scrollbar-thumb:hover { background: #b8c4d3; }
+
+/* ─── 13. ADMIN SHELL GLASS UPGRADE ──────────────────────────────────────
+   Applied on top of admin-theme.css (imported after it in Dashboard.jsx).
+   Only surface treatment changes — no colour/contrast remapping is undone,
+   so every existing readability fix from admin-theme.css still holds.
+   ────────────────────────────────────────────────────────────────────── */
+.admin-shell {
+  --admin-accent: var(--gl-accent);
+  background-color: var(--gl-surface-subtle);
+  background-image:
+    radial-gradient(1100px 520px at 8% -8%, rgba(245, 158, 11, 0.06), transparent 62%),
+    radial-gradient(900px 480px at 102% 4%, rgba(234, 88, 12, 0.045), transparent 58%);
+  background-attachment: fixed;
+}
+
+/* Let the tinted backdrop read through to the content column */
+.admin-shell > div {
+  background-color: transparent;
+}
+
+/* Document-level chrome for the ERP — the dark app shell still paints the
+   body, so the page scrollbar must be light while a light panel is mounted. */
+html.admin-light-body ::-webkit-scrollbar-track,
+html.gl-light-body ::-webkit-scrollbar-track { background: #eef2f7; }
+html.admin-light-body ::-webkit-scrollbar-thumb {
+  background: #cbd5e1;
+  border-radius: 999px;
+}
+html.admin-light-body ::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+
+/* Sidebar — frosted rail */
+.admin-shell > aside {
+  background: var(--gl-glass-strong);
+  -webkit-backdrop-filter: blur(var(--gl-blur)) var(--gl-saturate);
+  backdrop-filter: blur(var(--gl-blur)) var(--gl-saturate);
+  border-right: 1px solid var(--gl-line);
+  box-shadow: 1px 0 0 rgba(255, 255, 255, 0.65) inset;
+}
+
+/* Top bar — frosted strip, denser than the sidebar so scrolled content
+   never bleeds through the title row. */
+.admin-shell > div > header {
+  background: rgba(255, 255, 255, 0.92);
+  -webkit-backdrop-filter: blur(var(--gl-blur-sm)) var(--gl-saturate);
+  backdrop-filter: blur(var(--gl-blur-sm)) var(--gl-saturate);
+  border-bottom: 1px solid var(--gl-line);
+}
+
+/* Legacy module cards become frosted panes instead of flat white blocks.
+   Motion is restricted to the card utility only, not to every div. */
+.admin-shell .admin-card {
+  background: var(--gl-glass);
+  -webkit-backdrop-filter: blur(var(--gl-blur-sm)) var(--gl-saturate);
+  backdrop-filter: blur(var(--gl-blur-sm)) var(--gl-saturate);
+  border-color: var(--gl-line);
+  border-radius: var(--gl-r-lg);
+  box-shadow: var(--gl-shadow-1);
+}
+
+.admin-shell .admin-card-hover:hover {
+  box-shadow: var(--gl-shadow-2);
+  border-color: var(--gl-line-strong);
+  transform: translateY(-2px);
+}
+
+/* Orange accent pass — aligns the shell with the mandated palette */
+.admin-shell .text-primary { color: var(--gl-accent); }
+.admin-shell .hover\:text-primary:hover { color: var(--gl-accent-hover); }
+
+/* Keep the blur cheap on low-end devices */
+@media (prefers-reduced-motion: reduce) {
+  .admin-shell > aside,
+  .admin-shell > div > header,
+  .admin-shell .admin-card {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    background: var(--gl-surface);
+  }
+}

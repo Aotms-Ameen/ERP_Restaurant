@@ -1,0 +1,8 @@
+schema_version: 1
+module_path: aotms_marketing_site
+title: AOTMS Marketing Site — Biryani Brand Landing & Order Page
+scope:
+    - AOTMS/
+source_files: []
+depends_on: []
+related_to: []

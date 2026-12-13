@@ -1,0 +1,9 @@
+schema_version: 1
+module_path: biryani_box_backend
+title: Biryani Box Express Backend Orchestrator
+scope:
+    - biryanibox-backend/
+source_files: []
+depends_on: []
+related_to:
+    - path: biryani_box_frontend

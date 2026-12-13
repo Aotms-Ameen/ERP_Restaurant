@@ -1,0 +1,1 @@
+Requires `RESTAURANT_LAT` / `RESTAURANT_LNG` env vars (defaulting to Trenset Mall, Vijayawada) and an optional `GOOGLE_MAPS_API_KEY`; without the key the pricing engine falls back to estimated distances rather than failing.

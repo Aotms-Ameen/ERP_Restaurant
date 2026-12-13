@@ -1,0 +1,1 @@
+Express Router + Prisma client against a relational DB; Resend for email notifications; optional integration with a separate `deliveryPricingService` for dynamic delivery fees; JSON-based internal notifications via `utils/notify`.

@@ -1,0 +1,376 @@
+/* ============================================================================
+   BIRYANI BOX — ADMIN PANEL CRISP WHITE & SLATE RESPONSIVE THEME
+   Scoped strictly to .admin-shell and html/body.admin-light-body so customer
+   routes (landing page, cart, checkout, etc.) remain untouched.
+   ============================================================================ */
+
+html.admin-light-body,
+body.admin-light-body {
+  background-color: #F8FAFC !important;
+  color: #0F172A !important;
+  color-scheme: light;
+}
+
+.admin-shell {
+  --admin-bg: #F8FAFC;
+  --admin-surface: #FFFFFF;
+  --admin-subtle: #F1F5F9;
+  --admin-border: #E2E8F0;
+  --admin-border-strong: #CBD5E1;
+  --admin-ink: #0F172A;
+  --admin-ink-soft: #475569;
+  --admin-ink-muted: #64748B;
+  --admin-accent: #D97706;
+
+  background-color: var(--admin-bg);
+  color: var(--admin-ink);
+  font-family: 'DM Sans', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  color-scheme: light;
+}
+
+.admin-shell h1,
+.admin-shell h2,
+.admin-shell h3,
+.admin-shell h4,
+.admin-shell h5,
+.admin-shell h6 {
+  font-family: 'DM Sans', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  letter-spacing: -0.02em;
+}
+
+.admin-shell a {
+  color: inherit;
+}
+
+/* Custom light scrollbar inside Admin Panel */
+.admin-shell ::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.admin-shell ::-webkit-scrollbar-track {
+  background: #F1F5F9;
+}
+
+.admin-shell ::-webkit-scrollbar-thumb {
+  background: #CBD5E1;
+  border-radius: 999px;
+}
+
+.admin-shell ::-webkit-scrollbar-thumb:hover {
+  background: #F59E0B;
+}
+
+/* ── Surface & Background Remapping (Legacy Dark Modules -> Crisp White/Slate) ── */
+.admin-shell .bg-bg-main {
+  background-color: #FFFFFF;
+}
+
+.admin-shell .bg-bg-main\/95,
+.admin-shell .bg-bg-main\/90,
+.admin-shell .bg-bg-main\/80,
+.admin-shell .bg-bg-main\/70,
+.admin-shell .bg-bg-main\/50 {
+  background-color: rgba(255, 255, 255, 0.94);
+}
+
+.admin-shell .bg-bg-offset {
+  background-color: #F8FAFC;
+}
+
+.admin-shell .bg-secondary,
+.admin-shell .bg-secondary\/80,
+.admin-shell .bg-secondary\/60,
+.admin-shell .bg-secondary\/50,
+.admin-shell .bg-secondary\/40,
+.admin-shell .bg-secondary\/30,
+.admin-shell .bg-secondary\/20 {
+  background-color: #FFFFFF;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05), 0 1px 2px rgba(15, 23, 42, 0.03);
+}
+
+.admin-shell .bg-\[\#1a1a1a\],
+.admin-shell .bg-\[\#1a1a0e\],
+.admin-shell .bg-\[\#161616\],
+.admin-shell .bg-\[\#141414\],
+.admin-shell .bg-\[\#111\] {
+  background-color: #FFFFFF;
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.08);
+}
+
+.admin-shell .bg-\[\#252525\] {
+  background-color: #F8FAFC;
+}
+
+.admin-shell .bg-white\/3,
+.admin-shell .bg-white\/5 {
+  background-color: #F8FAFC;
+}
+
+.admin-shell .bg-white\/10 {
+  background-color: #F1F5F9;
+}
+
+.admin-shell .bg-white\/20 {
+  background-color: #E2E8F0;
+}
+
+.admin-shell .bg-black\/20,
+.admin-shell .bg-black\/30,
+.admin-shell .bg-black\/40 {
+  background-color: #F8FAFC;
+}
+
+/* Soft translucent slate backdrops for modals */
+.admin-shell .bg-black\/60,
+.admin-shell .bg-black\/70,
+.admin-shell .bg-black\/75,
+.admin-shell .bg-black\/80 {
+  background-color: rgba(15, 23, 42, 0.45);
+}
+
+/* ── Borders & Dividers ── */
+.admin-shell .border-white\/5,
+.admin-shell .border-white\/8,
+.admin-shell .border-white\/10 {
+  border-color: #E2E8F0;
+}
+
+.admin-shell .border-white\/20,
+.admin-shell .border-white\/30 {
+  border-color: #CBD5E1;
+}
+
+.admin-shell .divide-white\/5 > :not([hidden]) ~ :not([hidden]),
+.admin-shell .divide-white\/10 > :not([hidden]) ~ :not([hidden]) {
+  border-color: #E2E8F0;
+}
+
+.admin-shell .ring-offset-bg-main {
+  --tw-ring-offset-color: #FFFFFF;
+}
+
+/* ── Typography & Ink Contrast ── */
+.admin-shell .text-white {
+  color: #0F172A;
+}
+
+.admin-shell .text-white\/80 {
+  color: #1E293B;
+}
+
+.admin-shell .text-white\/70 {
+  color: #334155;
+}
+
+.admin-shell .text-white\/60 {
+  color: #475569;
+}
+
+.admin-shell .text-white\/50,
+.admin-shell .text-white\/40 {
+  color: #64748B;
+}
+
+.admin-shell .text-white\/30,
+.admin-shell .text-white\/20 {
+  color: #94A3B8;
+}
+
+.admin-shell .text-text-muted {
+  color: #64748B;
+}
+
+.admin-shell .text-text-muted\/50 {
+  color: #94A3B8;
+}
+
+.admin-shell .text-slate-300 {
+  color: #475569;
+}
+
+.admin-shell .placeholder\:text-white\/20::placeholder,
+.admin-shell .placeholder\:text-white\/30::placeholder,
+.admin-shell .placeholder\:text-text-muted\/50::placeholder {
+  color: #94A3B8;
+}
+
+/* Semantic Status Text — Deepened for Crisp AA/AAA Contrast on White */
+.admin-shell .text-primary {
+  color: #D97706;
+}
+
+.admin-shell .text-green-400,
+.admin-shell .text-green-300,
+.admin-shell .text-emerald-400 {
+  color: #047857;
+}
+
+.admin-shell .text-red-400,
+.admin-shell .text-red-300 {
+  color: #BE123C;
+}
+
+.admin-shell .text-yellow-400,
+.admin-shell .text-yellow-300,
+.admin-shell .text-amber-400 {
+  color: #B45309;
+}
+
+.admin-shell .text-orange-400 {
+  color: #C2410C;
+}
+
+.admin-shell .text-blue-400,
+.admin-shell .text-blue-300 {
+  color: #1D4ED8;
+}
+
+.admin-shell .text-purple-400 {
+  color: #6D28D9;
+}
+
+.admin-shell .text-cyan-400 {
+  color: #0E7490;
+}
+
+/* Interactive Hover Remapping */
+.admin-shell .hover\:bg-white\/3:hover,
+.admin-shell .hover\:bg-white\/5:hover {
+  background-color: #F1F5F9;
+}
+
+.admin-shell .hover\:bg-white\/10:hover,
+.admin-shell .hover\:bg-white\/20:hover {
+  background-color: #E2E8F0;
+}
+
+.admin-shell .hover\:bg-bg-main\/80:hover {
+  background-color: #F1F5F9;
+}
+
+.admin-shell .hover\:text-white:hover {
+  color: #0F172A;
+}
+
+.admin-shell .hover\:border-white\/10:hover,
+.admin-shell .hover\:border-white\/20:hover,
+.admin-shell .hover\:border-white\/30:hover {
+  border-color: #CBD5E1;
+}
+
+/* ── Preserve Pure White Ink on Solid Colored Buttons, Badges & Active Pills ── */
+.admin-shell .bg-primary.text-white,
+.admin-shell .bg-primary .text-white,
+.admin-shell .bg-primary-hover.text-white,
+.admin-shell .bg-red-500.text-white,
+.admin-shell .bg-red-500 .text-white,
+.admin-shell .bg-red-600.text-white,
+.admin-shell .bg-red-600 .text-white,
+.admin-shell .bg-rose-500.text-white,
+.admin-shell .bg-rose-600.text-white,
+.admin-shell .bg-green-500.text-white,
+.admin-shell .bg-green-500 .text-white,
+.admin-shell .bg-green-600.text-white,
+.admin-shell .bg-emerald-500.text-white,
+.admin-shell .bg-emerald-600.text-white,
+.admin-shell .bg-emerald-600 .text-white,
+.admin-shell .bg-blue-500.text-white,
+.admin-shell .bg-blue-500 .text-white,
+.admin-shell .bg-blue-600.text-white,
+.admin-shell .bg-orange-500.text-white,
+.admin-shell .bg-amber-500.text-white,
+.admin-shell .bg-amber-500 .text-white,
+.admin-shell .bg-amber-600.text-white,
+.admin-shell .bg-amber-600 .text-white,
+.admin-shell .bg-yellow-500.text-white,
+.admin-shell .bg-purple-500.text-white,
+.admin-shell .bg-purple-600.text-white,
+.admin-shell .bg-slate-900.text-white,
+.admin-shell .bg-slate-900 .text-white,
+.admin-shell .bg-slate-800.text-white,
+.admin-shell .bg-slate-800 .text-white,
+.admin-shell .bg-slate-700.text-white,
+.admin-shell .bg-slate-700 .text-white,
+.admin-shell [class*="bg-gradient-"].text-white,
+.admin-shell [class*="bg-gradient-"] .text-white,
+.admin-shell .admin-on-solid,
+.admin-shell .admin-on-solid * {
+  color: #FFFFFF !important;
+}
+
+.admin-shell .admin-on-solid .bg-white\/20 {
+  background-color: rgba(255, 255, 255, 0.2);
+}
+
+.admin-shell .hover\:bg-primary:hover,
+.admin-shell .hover\:bg-primary-hover:hover,
+.admin-shell .hover\:bg-red-500:hover,
+.admin-shell .hover\:bg-red-600:hover,
+.admin-shell .hover\:bg-rose-500:hover,
+.admin-shell .hover\:bg-rose-600:hover,
+.admin-shell .hover\:bg-green-500:hover,
+.admin-shell .hover\:bg-emerald-600:hover,
+.admin-shell .hover\:bg-blue-500:hover,
+.admin-shell .hover\:bg-amber-600:hover,
+.admin-shell .hover\:bg-slate-900:hover {
+  color: #FFFFFF !important;
+}
+
+.admin-shell .group:hover .group-hover\:bg-primary {
+  color: #FFFFFF !important;
+}
+
+/* ── Native Form Controls in Light Mode ── */
+.admin-shell select,
+.admin-shell input:not([type="checkbox"]):not([type="radio"]),
+.admin-shell textarea {
+  color: #0F172A;
+}
+
+.admin-shell select option {
+  background-color: #FFFFFF;
+  color: #0F172A;
+}
+
+.admin-shell .date-input-styled {
+  color-scheme: light;
+}
+
+.admin-shell .date-input-styled::-webkit-datetime-edit,
+.admin-shell .date-input-styled::-webkit-datetime-edit-month-field,
+.admin-shell .date-input-styled::-webkit-datetime-edit-day-field,
+.admin-shell .date-input-styled::-webkit-datetime-edit-year-field {
+  color: #0F172A;
+}
+
+.admin-shell .date-input-styled::-webkit-datetime-edit-fields-wrapper {
+  color: #334155;
+}
+
+.admin-shell .date-input-styled::-webkit-datetime-edit-text {
+  color: #94A3B8;
+}
+
+.admin-shell .date-input-styled::-webkit-datetime-edit-month-field:focus,
+.admin-shell .date-input-styled::-webkit-datetime-edit-day-field:focus,
+.admin-shell .date-input-styled::-webkit-datetime-edit-year-field:focus {
+  background-color: rgba(245, 158, 11, 0.2);
+  color: #0F172A;
+}
+
+/* ── Elevated Card Utility for Redesigned Table Status ── */
+.admin-card {
+  background-color: #FFFFFF;
+  border: 1px solid #E2E8F0;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04), 0 1px 2px rgba(15, 23, 42, 0.02);
+  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+              box-shadow 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+              border-color 0.2s ease;
+}
+
+.admin-card-hover:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 12px 28px -8px rgba(15, 23, 42, 0.1), 0 4px 10px -4px rgba(15, 23, 42, 0.04);
+  border-color: #CBD5E1;
+}

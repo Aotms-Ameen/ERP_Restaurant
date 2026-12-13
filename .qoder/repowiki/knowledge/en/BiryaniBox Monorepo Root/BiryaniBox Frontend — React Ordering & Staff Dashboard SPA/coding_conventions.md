@@ -1,0 +1,6 @@
+- Cross-cutting state is held in React Context providers wrapped around the app in `main.jsx`, and consumed through thin hook wrappers in `src/context/useContextHooks.js` rather than direct `useContext` calls.
+- Every feature area has its own context file exporting both a Provider component and a matching `useXxx` hook, keeping provider/hook pairs co-located.
+- All HTTP requests funnel through the `request()` wrapper in `src/services/api.js`; callers never invoke `fetch` directly and instead use the exported `*API` modules grouped by domain.
+- The `request` wrapper centralizes auth handling by attaching the `bb_token` Bearer header and clearing `bb_token`/`bb_user` on 401, emitting a `bb:unauthorized` window event that consumers listen for.
+- Role-based access control is enforced declaratively in `App.jsx` routes via `ProtectedRoute` with an `allowedRoles` array, and `LoginGuard` handles post-login redirection based on `user.role`.
+- Server responses are normalized before being stored in state via `normalizeOrder` / `normalizeIngredient` helpers so components work against stable field names regardless of backend shape.

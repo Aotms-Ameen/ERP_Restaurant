@@ -1,0 +1,12 @@
+schema_version: 1
+module_path: biryani_box_backend/kitchen_chefs_shifts
+title: Kitchen Operations, Chef & Shift Management Routes
+scope:
+    - biryanibox-backend/routes/kitchen.js
+    - biryanibox-backend/routes/chefs.js
+    - biryanibox-backend/routes/shifts.js
+    - biryanibox-backend/routes/leaves.js
+source_files: []
+depends_on: []
+related_to:
+    - path: biryani_box_backend/deliveries_pricing

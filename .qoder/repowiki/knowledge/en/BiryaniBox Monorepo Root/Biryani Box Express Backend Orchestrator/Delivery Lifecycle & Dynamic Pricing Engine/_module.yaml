@@ -1,0 +1,12 @@
+schema_version: 1
+module_path: biryani_box_backend/deliveries_pricing
+title: Delivery Lifecycle & Dynamic Pricing Engine
+scope:
+    - biryanibox-backend/routes/deliveries.js
+    - biryanibox-backend/routes/deliveryPricing.js
+    - biryanibox-backend/services/deliveryPricingService.js
+source_files: []
+depends_on: []
+related_to:
+    - path: biryani_box_backend/kitchen_chefs_shifts
+    - path: biryani_box_backend/orders_cart_checkout

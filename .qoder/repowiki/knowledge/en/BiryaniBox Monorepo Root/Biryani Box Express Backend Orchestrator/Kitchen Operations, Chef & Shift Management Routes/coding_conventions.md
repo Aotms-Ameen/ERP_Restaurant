@@ -1,0 +1,6 @@
+- Each route file creates its own `express.Router()`, imports `prisma` from `../config/prisma`, and exports the router at the bottom of the file.
+- Every handler is composed as `router.METHOD(path, protect, authorize(...), async handler)` with try/catch delegating errors to `next(err)`.
+- Prisma queries use `include` projections (e.g. `NAME_ONLY`, `ORDER_CARD`, `USER_CARD`) combined with `foldRelations` to produce flat JSON with `_id` aliases instead of raw foreign keys.
+- Write bodies are filtered through a per-route field allowlist array and a local `pick` helper that coerces date fields to `Date` and numeric fields to `Number` before passing to Prisma.
+- Not-found and foreign-key violations are detected by checking `err.code === 'P2025'` / `'P2003'` and returning explicit 404/400 responses rather than letting Prisma throw.
+- Soft deletes and idempotent removals use `updateMany`/`deleteMany` keyed by `where: { id }` instead of single-row `update`/`delete`, so stale ids degrade to no-op instead of throwing.

@@ -1,0 +1,1 @@
+React 18 + Vite 5 + react-router-dom v6, styled with Tailwind CSS 3 (PostCSS/Autoprefixer), animations via framer-motion, icons via lucide-react, QR generation via qrcode, deployed to Vercel (`vercel.json`).

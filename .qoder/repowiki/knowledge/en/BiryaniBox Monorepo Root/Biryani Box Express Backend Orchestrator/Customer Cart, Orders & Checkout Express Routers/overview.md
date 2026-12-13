@@ -1,0 +1,1 @@
+Express route handlers for per-user cart CRUD, the full order lifecycle (creation, role-scoped listing, state transitions, tracking), and checkout with gift cards, coupons, delivery pricing, and loyalty points.

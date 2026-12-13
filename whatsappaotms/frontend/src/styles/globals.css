@@ -1,0 +1,741 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+
+/**
+ * Brand palette. Three colours; every surface, ink and tint below is one of
+ * them, a mix of two, or an ink that has to stay legible on top of them.
+ *
+ *   Soft Pearl          #F7F5F0   60%   the sheet the app sits on
+ *   White               #FFFFFF   30%   the cards text sits on
+ *   Deep Midnight Teal  #0B3048   10%   ink, and the one accent
+ *
+ * The app ships one palette, so it lives in `:root` alone. There is no `.dark`
+ * override: nothing ever applied that class, and a second block would be a
+ * duplicate that silently drifts. The marketing and auth routes are the
+ * exception and layer their own palettes in the scoped blocks further down.
+ *
+ * Contrast is what shapes the mapping: teal on the sheet is 12.6:1 and on a
+ * card 13.7:1, so a single ink carries headings and body copy alike, and a
+ * teal fill takes pearl labels at the same 12.6:1. The muted grey clears 5.7:1
+ * on the sheet, so hierarchy finally comes from a lighter tone rather than
+ * from the only one that happened to be legible. Lime cannot be a surface on
+ * paper, so it appears only as a deep olive mark at 6.5:1.
+ */
+:root {
+  --radius: 0.75rem;
+
+  --soft-black: #101010;
+
+  /* Landing primitives. Named once here so the three scopes below cannot
+     drift apart; each scope still decides which role a primitive takes. */
+  --near-black: #0a0f14;
+  --emerald: #0e7a3e;
+  --emerald-lit: #2fbf6e;
+  --sky: #dcebfa;
+  --sky-band: #e9f2fb;
+  /* The hero's one soft mass. Emerald at roughly 12% over white, so it belongs
+     to the green family without competing with the emerald the actions use. */
+  --mint: #dcf3e6;
+
+  /* The landing page's field. It is declared at the root as well as in the
+     scope below because `<body>` sits outside the landing subtree and the
+     canvas rule in `@layer base` has to reach the same value from there. */
+  --field: #ffffff;
+
+  /* 60% — the sheet everything sits on. A touch of warmth keeps the white
+     cards from floating on obvious grey without casting a colour over them. */
+  --background: #f7f5f0;
+  /* 30% — the card: every panel, table and popover that holds reading text. */
+  --card: #ffffff;
+  --popover: #ffffff;
+  --secondary: #efece4; /* a step down: chips, inset panels, the search pill */
+  --muted: #efece4;
+  --accent: #e8e4da; /* the hover affordance on a light sheet */
+  --border: #e2ded4; /* 1.23:1 — a hairline, structure rather than decoration */
+  --input: #8d8579; /* 3.34:1 — a control outline has to clear 3:1 on its own */
+
+  /* Ink. One deep teal carries headings and body copy: 12.6:1 on the sheet and
+     13.7:1 on card. */
+  --foreground: #0b3048;
+  --card-foreground: #0b3048;
+  --popover-foreground: #0b3048;
+  --secondary-foreground: #0b3048;
+  --accent-foreground: #0b3048;
+  /* The muted tier can finally be lighter than the ink, because on paper the
+     question is hierarchy rather than whether any tone is legible at all:
+     5.7:1 on the sheet, 6.2:1 on card. */
+  --muted-foreground: #55636c;
+
+  /* 10% — the accent. Teal plates carrying pearl labels (12.6:1), the same
+     action colour the landing page closes on. */
+  --primary: #0b3048;
+  --primary-foreground: #f7f5f0;
+  --brand: #0b3048;
+  --brand-foreground: #f7f5f0;
+  --brand-soft: #dfe9ec; /* a pale teal plate; teal type on it reads 11.1:1 */
+  --ring: #0b3048;
+
+  --destructive: #a11f05;
+
+  /* WhatsApp's send green, as a role rather than a private hex. The actions
+     that reach Meta — submitting a template — wear it, and so does the inbox,
+     so one value serves both and a repaint is a change here. White on it is
+     4.9:1. */
+  --whatsapp: #008069;
+  --whatsapp-foreground: #ffffff;
+
+  /* Status hues are semantic, not decorative, so they keep their identity and
+     only get deepened for a light field. */
+  --blue: #1d4ed8;
+  --blue-soft: #dce5f7;
+  --lime: #3f6212;
+  --lime-soft: #e4f0c6;
+  /* Amber is the third state a connection can be in — credentials accepted,
+     webhook not proven yet. 5.4:1 on the sheet, so it is a label colour too. */
+  --warning: #8a5a06;
+  --warning-soft: #fbeecb;
+}
+
+/**
+ * Landing-page palette: white, near black, one green, one light blue.
+ *
+ * `(marketing)/layout.tsx` sets `data-theme="day"` on its shell, so the block
+ * below cascades over the whole landing page and stops at the route boundary:
+ * the workspace and auth screens keep the values above untouched. Every colour
+ * utility compiles to `var(--background)` and friends (not to a
+ * `:root`-resolved copy), so redefining the roles on a wrapper repaints that
+ * subtree and nothing else.
+ *
+ *   White        #FFFFFF   60%   the field every light section sits on
+ *   Near black   #0A0F14   20%   the ink, and the bands that end the page
+ *   Emerald      #0E7A3E   10%   the one accent: actions, marks, focus
+ *   Light blue   #DCEBFA   10%   the bands that separate the product
+ *
+ * The scopes are named by role rather than by hue, because this palette has
+ * already changed more than once. A third change should be values in these
+ * blocks and nothing else: `day` is the white field, `band` the light blue
+ * one, `ink` the near black one.
+ *
+ * Contrast: emerald on white is 5.4:1 and white on emerald 5.4:1, so one stop
+ * carries the action's fill and its label. On the ink bands that same emerald
+ * would fall to 3.6:1, so the accent lifts to #2FBF6E there (8.1:1) instead of
+ * being reused and going quiet.
+ */
+[data-theme="day"] {
+  color-scheme: light;
+
+  /* 60% — the field. Plain white: sections are held apart by a hairline, and
+     the cards inside them by a cooler tint rather than a shadow. */
+  --background: var(--field);
+  --card: #ffffff;
+  --popover: #ffffff;
+  /* The light blue at a quarter strength, so a chip or an inset reads as part
+     of the palette instead of as a grey patch on it. */
+  --secondary: #f1f6fb;
+  --muted: #f1f6fb;
+  --accent: #e6eff8;
+  /* A seam rather than a line of ink: 1.18:1 against the field. */
+  --border: #e1e8ef;
+  /* Much darker than the seam: on white this outline is the only thing that
+     says "control", so it clears 3:1 on its own (3.1:1). */
+  --input: #7c8b96;
+
+  /* Ink. Near black rather than the app's teal: 19:1 on the field. */
+  --foreground: var(--near-black);
+  --card-foreground: var(--near-black);
+  --popover-foreground: var(--near-black);
+  --secondary-foreground: var(--near-black);
+  --accent-foreground: var(--near-black);
+  /* 6.3:1 on white and 5.9:1 on a chip, so hierarchy comes from the tone and
+     not from the only colour that happens to be legible. */
+  --muted-foreground: #55626d;
+
+  /* 10% — the accent. Emerald carries ink, fill and focus ring at once:
+     5.4:1 against the field, 5.4:1 for white on the fill. */
+  --primary: var(--emerald);
+  --primary-foreground: #ffffff;
+  --brand: var(--emerald);
+  --brand-foreground: #ffffff;
+  --brand-soft: #e7f4ec; /* emerald at 9%: a plate that carries emerald type */
+  --ring: var(--emerald);
+
+  --destructive: #b42318;
+
+  /* Status hues, deepened for a white field. Nothing on the landing page
+     consumes them today; they exist so a future data surface has an honest
+     palette. */
+  --blue: #0b5f9e;
+  --blue-soft: var(--sky);
+  --lime: #1f6b4f;
+  --lime-soft: #d9ede3;
+  --warning: #8a5a06;
+  --warning-soft: #fbeecb;
+}
+
+/**
+ * A light blue band. The logo strip and the product surface are the two
+ * full-bleed sections that carry it, so the white between them reads as a
+ * deliberate beat rather than as an unbroken wall.
+ *
+ * The components inside keep their own `bg-card`, which is why their panels
+ * land as white chips on this field: the scope only supplies the roles around
+ * them, and the card role stays white here on purpose.
+ */
+[data-theme="band"] {
+  color-scheme: light;
+
+  --background: var(--sky-band);
+  --card: #ffffff;
+  --popover: #ffffff;
+  --secondary: var(--sky);
+  --muted: var(--sky);
+  --accent: #cfe2f7;
+  --border: #c6dbef;
+  --input: #6a7f92; /* 3.7:1 on the band, so a field outline still reads */
+
+  --foreground: var(--near-black); /* 16.7:1 on the band */
+  --card-foreground: var(--near-black);
+  --popover-foreground: var(--near-black);
+  --secondary-foreground: var(--near-black);
+  --accent-foreground: var(--near-black);
+  /* 5.5:1 on the band and 6.3:1 on a white chip. */
+  --muted-foreground: #55626d;
+
+  /* The accent is the same emerald: a band is not a second brand. */
+  --primary: var(--emerald);
+  --primary-foreground: #ffffff;
+  --brand: var(--emerald);
+  --brand-foreground: #ffffff;
+  --brand-soft: #d8ecdf; /* emerald at 12% over the band */
+  --ring: var(--emerald);
+
+  --destructive: #b42318;
+
+  --blue: #0b5f9e;
+  --blue-soft: var(--sky);
+  --lime: #1f6b4f;
+  --lime-soft: #d9ede3;
+  --warning: #8a5a06;
+  --warning-soft: #fbeecb;
+}
+
+/**
+ * A near black band: the tagline, the closing call to action and the footer.
+ * These are the 20%: a deliberate stop rather than a dark theme, which is why
+ * the scope is only ever applied to a section and never to the shell.
+ *
+ * The accent has to lift here. Emerald on near black is 3.6:1, enough for a
+ * large mark and not enough for a 16px label, so `--brand` becomes the lighter
+ * #2FBF6E and keeps an action readable at 8.1:1.
+ *
+ * This block supplies roles only; the components inside keep their classes.
+ */
+[data-theme="ink"] {
+  color-scheme: dark;
+
+  --background: var(--near-black);
+  --card: #12181f;
+  --popover: #12181f;
+  --secondary: #171f27;
+  --muted: #171f27;
+  --accent: #1f2933;
+  --border: #263039;
+  --input: #4a5a66;
+
+  --foreground: #f6f8fa; /* 18.2:1 on the band */
+  --card-foreground: #f6f8fa;
+  --popover-foreground: #f6f8fa;
+  --secondary-foreground: #f6f8fa;
+  --accent-foreground: #f6f8fa;
+  --muted-foreground: #a8b6c2; /* 9.3:1 on the band, 8.6:1 on a card */
+
+  --primary: var(--emerald-lit);
+  --primary-foreground: #04170c;
+  --brand: var(--emerald-lit);
+  --brand-foreground: #04170c; /* 8.1:1 inside the fill */
+  --brand-soft: #143222; /* the lit green at 22% over the band */
+  --ring: var(--emerald-lit);
+
+  --destructive: #ff8a73;
+
+  --blue: #7fb6d6;
+  --blue-soft: #10304a;
+  --lime: #8fd9b0;
+  --lime-soft: #0e3a33;
+  --warning: #f0c274;
+  --warning-soft: #2a2011;
+}
+
+/* On this band a selection has to be the accent itself; the inherited
+   `--brand-soft` plate would barely separate from the field. */
+[data-theme="ink"] ::selection {
+  background-color: var(--brand);
+  color: var(--brand-foreground);
+}
+
+/**
+ * Every scope states its own ink.
+ *
+ * `color` inherits as a resolved value, not as the variable that produced it.
+ * A wrapper painted `text-foreground` hands its near black down as a literal,
+ * so a scope that only rewrote `--foreground` still read black on black: the
+ * popular pricing card sits inside a white section and was the case that
+ * proved it. Declaring the colour on the scope element makes the ink follow
+ * the surface everywhere, including a card that is the page's only black one.
+ *
+ * Unlayered on purpose, so it lands before the utilities an element carries of
+ * its own; those still win on the element itself.
+ */
+[data-theme="day"],
+[data-theme="band"],
+[data-theme="ink"],
+[data-theme="sheet"],
+[data-theme="inbox"] {
+  color: var(--foreground);
+}
+
+/**
+ * The auth sheet. Sign-in is a document, not a second entry point, so it sits
+ * on plain white rather than on the app's warm pearl: the card is a white sheet
+ * held by a hairline and a soft shadow, and the logo's own orange is the only
+ * warm thing on the screen.
+ *
+ * `--input` is deliberately much darker than `--border`. A card hairline is
+ * decorative, but a field's outline is the only thing that says "this is a
+ * control" once its fill is near-white, so it clears 3:1 on its own (3.1:1)
+ * while the hairline stays at ~1.2:1.
+ *
+ * This block supplies roles only; the components inside keep their classes.
+ */
+[data-theme="sheet"] {
+  color-scheme: light;
+
+  --background: #ffffff;
+  --card: #ffffff;
+  --popover: #ffffff;
+  --secondary: #f6f4f1;
+  --muted: #f6f4f1;
+  --accent: #efece7;
+  --border: #e6e3dd;
+  --input: #9a9187;
+
+  --foreground: var(--soft-black);
+  --card-foreground: var(--soft-black);
+  --popover-foreground: var(--soft-black);
+  --secondary-foreground: var(--soft-black);
+  --accent-foreground: var(--soft-black);
+  /* 7.2:1 on white and 6.5:1 on the field fill: softer than the app's near
+     black, because on paper the muted tier can finally be a lighter tone. */
+  --muted-foreground: #5c5750;
+
+  --primary: var(--soft-black);
+  --primary-foreground: #ffffff;
+  --brand: var(--soft-black);
+  --brand-foreground: #ffffff; /* 19:1 inside a soft-black fill */
+  --brand-soft: #f8ece7; /* burnt orange at 6% over white */
+  --ring: var(--soft-black);
+
+  --destructive: #a11f05;
+
+  --blue: #1d4ed8;
+  --blue-soft: #d6e0f7;
+  --lime: #3f6212;
+  --lime-soft: #e2ecc8;
+}
+
+/**
+ * The inbox. One surface in the product reads customer messages, so it borrows
+ * WhatsApp's own two colours instead of the app's teal: white panels, a grey
+ * canvas, and the green that marks a reply.
+ *
+ * This palette sits on a subtree, not on a route. `inbox-view.tsx` puts
+ * `data-theme="inbox"` on the single card that holds the queue and the thread,
+ * so the shell, the sidebar and every other module keep the warm palette above.
+ * The card stays white; only the canvas behind the bubbles takes `--background`.
+ *
+ * Portalled menus escape that card, so the three dropdowns in the inbox pass
+ * the same attribute onto their content.
+ *
+ *   White       #FFFFFF   60%   the panels: queue, header, composer, inbound bubbles
+ *   Chat grey   #F0F2F5   20%   the canvas the conversation floats on
+ *   WhatsApp    #008069   10%   the chat header and every action
+ *
+ * Contrast: white on #008069 is 4.9:1, so the band carries its labels and the
+ * white chips on it at one stop. `--muted-foreground` sits deeper than
+ * WhatsApp's own grey because it has to clear 4.5:1 on the pale green bubble
+ * (4.6:1) and not only on white (5.1:1).
+ */
+[data-theme="inbox"] {
+  color-scheme: light;
+
+  --background: #f0f2f5;
+  --card: #ffffff;
+  --popover: #ffffff;
+  --secondary: #f0f2f5;
+  --muted: #f0f2f5;
+  --accent: #e9edef;
+  --border: #e9edef;
+  --input: #7c8b94;
+
+  --foreground: #111b21;
+  --card-foreground: #111b21;
+  --popover-foreground: #111b21;
+  --secondary-foreground: #111b21;
+  --accent-foreground: #111b21;
+  --muted-foreground: #62717a;
+
+  --primary: #008069;
+  --primary-foreground: #ffffff;
+  --brand: #008069;
+  --brand-foreground: #ffffff;
+  /* The outbound bubble. The ink stays dark: white on this plate is 1.2:1. */
+  --brand-soft: #d9fdd3;
+  --ring: #008069;
+
+  --destructive: #a11f05;
+
+  /* The read receipt, deepened from WhatsApp's #53BDEB — that blue is 1.5:1
+     on the pale green bubble, so the second tick would vanish; this is 3.2:1. */
+  --blue: #1c8fd6;
+  --blue-soft: #d6ecf7;
+  --lime: #1f9d55;
+  --lime-soft: #d9fdd3;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+
+  --color-soft-black: var(--soft-black);
+
+  --color-brand: var(--brand);
+  --color-brand-foreground: var(--brand-foreground);
+  --color-brand-soft: var(--brand-soft);
+  --color-whatsapp: var(--whatsapp);
+  --color-whatsapp-foreground: var(--whatsapp-foreground);
+  --color-mint: var(--mint);
+  --color-blue: var(--blue);
+  --color-blue-soft: var(--blue-soft);
+  --color-lime: var(--lime);
+  --color-lime-soft: var(--lime-soft);
+  --color-warning: var(--warning);
+  --color-warning-soft: var(--warning-soft);
+
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-geist-mono);
+
+  --animate-accordion-down: accordion-down 0.2s ease-out;
+  --animate-accordion-up: accordion-up 0.2s ease-out;
+}
+
+/**
+ * Named text styles. Every size below is a Tailwind scale step, declared once
+ * here so sections never repeat a loose size and weight pair. The responsive
+ * steps also stay on the scale: the same style simply steps down on small
+ * screens instead of inventing a clamp.
+ */
+@layer components {
+  .heading-1 {
+    font-size: 2.25rem;
+    line-height: 2.5rem;
+    font-weight: 600;
+    text-wrap: balance;
+  }
+
+  .heading-2 {
+    font-size: 1.875rem;
+    line-height: 2.25rem;
+    font-weight: 600;
+    text-wrap: balance;
+  }
+
+  .heading-3 {
+    font-size: 1.5rem;
+    line-height: 2rem;
+    font-weight: 600;
+    text-wrap: balance;
+  }
+
+  .heading-4 {
+    font-size: 1.25rem;
+    line-height: 1.75rem;
+    font-weight: 600;
+    text-wrap: balance;
+  }
+
+  .heading-5 {
+    font-size: 1.5rem;
+    line-height: 2rem;
+    font-weight: 600;
+    text-wrap: balance;
+  }
+
+  .heading-6 {
+    font-size: 1.25rem;
+    line-height: 1.75rem;
+    font-weight: 600;
+    text-wrap: balance;
+  }
+
+  @media (min-width: 40rem) {
+    .heading-1 {
+      font-size: 3rem;
+      line-height: 1;
+    }
+
+    .heading-2 {
+      font-size: 2.25rem;
+      line-height: 2.5rem;
+    }
+
+    .heading-3 {
+      font-size: 1.875rem;
+      line-height: 2.25rem;
+    }
+
+    .heading-4 {
+      font-size: 1.5rem;
+      line-height: 2rem;
+    }
+  }
+
+  @media (min-width: 64rem) {
+    .heading-1 {
+      font-size: 3.75rem;
+      line-height: 1;
+    }
+
+    .heading-2 {
+      font-size: 3rem;
+      line-height: 1;
+    }
+
+    .heading-3 {
+      font-size: 2.25rem;
+      line-height: 2.5rem;
+    }
+
+    .heading-4 {
+      font-size: 1.875rem;
+      line-height: 2.25rem;
+    }
+  }
+
+  .title-1 {
+    font-size: 1.25rem;
+    line-height: 1.75rem;
+    font-weight: 500;
+  }
+
+  .title-2 {
+    font-size: 1.125rem;
+    line-height: 1.75rem;
+    font-weight: 500;
+  }
+
+  .title-3 {
+    font-size: 1rem;
+    line-height: 1.5rem;
+    font-weight: 500;
+  }
+
+  .title-4 {
+    font-size: 0.875rem;
+    line-height: 1.25rem;
+    font-weight: 500;
+  }
+
+  .title-5 {
+    font-size: 0.75rem;
+    line-height: 1rem;
+    font-weight: 500;
+  }
+
+  .body-1 {
+    font-size: 1rem;
+    line-height: 1.5rem;
+    font-weight: 600;
+    text-wrap: pretty;
+  }
+
+  .body-2 {
+    font-size: 1rem;
+    line-height: 1.5rem;
+    font-weight: 500;
+    text-wrap: pretty;
+  }
+
+  .body-3 {
+    font-size: 1rem;
+    line-height: 1.5rem;
+    font-weight: 400;
+    text-wrap: pretty;
+  }
+
+  .body-4 {
+    font-size: 0.875rem;
+    line-height: 1.25rem;
+    font-weight: 600;
+    text-wrap: pretty;
+  }
+
+  .body-5 {
+    font-size: 0.875rem;
+    line-height: 1.25rem;
+    font-weight: 500;
+    text-wrap: pretty;
+  }
+
+  .body-6 {
+    font-size: 0.875rem;
+    line-height: 1.25rem;
+    font-weight: 400;
+    text-wrap: pretty;
+  }
+
+  .button-lg {
+    font-size: 1.125rem;
+    line-height: 1.75rem;
+    font-weight: 600;
+  }
+
+  .button-md {
+    font-size: 1rem;
+    line-height: 1.5rem;
+    font-weight: 600;
+  }
+
+  .button-sm {
+    font-size: 0.875rem;
+    line-height: 1.25rem;
+    font-weight: 600;
+  }
+
+  .button-xsm {
+    font-size: 0.75rem;
+    line-height: 1rem;
+    font-weight: 600;
+  }
+
+  .caption-1 {
+    font-size: 0.875rem;
+    line-height: 1.25rem;
+    font-weight: 500;
+  }
+
+  .caption-2 {
+    font-size: 0.875rem;
+    line-height: 1.25rem;
+    font-weight: 400;
+  }
+
+  .caption-3 {
+    font-size: 0.75rem;
+    line-height: 1rem;
+    font-weight: 600;
+  }
+
+  .caption-4 {
+    font-size: 0.75rem;
+    line-height: 1rem;
+    font-weight: 500;
+  }
+
+  .caption-5 {
+    font-size: 0.75rem;
+    line-height: 1rem;
+    font-weight: 400;
+  }
+}
+
+/**
+ * Film grain for the coloured sheets (hero, footer). A fractal-noise SVG tile
+ * costs nothing to download and keeps large flat fills from banding.
+ */
+@utility sheet-grain {
+  position: absolute;
+  inset: 0;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='g'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='180' height='180' filter='url(%23g)'/%3E%3C/svg%3E");
+  background-size: 180px 180px;
+  mix-blend-mode: overlay;
+  opacity: 0.42;
+  pointer-events: none;
+}
+
+@keyframes accordion-down {
+  from {
+    height: 0;
+  }
+  to {
+    height: var(--radix-accordion-content-height);
+  }
+}
+
+@keyframes accordion-up {
+  from {
+    height: var(--radix-accordion-content-height);
+  }
+  to {
+    height: 0;
+  }
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+
+  body {
+    @apply bg-background font-sans text-foreground antialiased;
+  }
+
+  /* The palette is painted on `<body>`, but the landing page carries a field of
+     its own inside a descendant: without this the canvas behind it stays the
+     app colour, and an overscroll bounce shows it at the edge of the window. */
+  body:has([data-theme="day"]) {
+    background-color: var(--field);
+  }
+
+  /* Same reason on the auth screens. */
+  body:has([data-theme="sheet"]) {
+    background-color: #ffffff;
+  }
+
+  /**
+   * Tailwind's preflight zeroes the cursor on buttons and summary, which is
+   * correct for a native control but wrong for anything that answers a click.
+   * One rule here beats `cursor-pointer` repeated on every component, and it
+   * reaches the hand-written buttons in the auth forms too.
+   */
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]),
+  summary {
+    cursor: pointer;
+  }
+
+  ::selection {
+    background-color: var(--brand-soft);
+    color: var(--foreground);
+  }
+}

@@ -1,0 +1,1 @@
+React 19 + ReactDOM, Vite 6 with `@vitejs/plugin-react`, Lucide icons, `qrcode` for QR generation, `sharp` for image processing in build scripts; assets served as static WebP/JPEG/PNG under `public/`.

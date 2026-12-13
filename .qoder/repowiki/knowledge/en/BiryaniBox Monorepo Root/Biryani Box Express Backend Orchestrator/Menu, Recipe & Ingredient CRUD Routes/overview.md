@@ -1,0 +1,1 @@
+Express routers exposing CRUD, bulk import/export, image upload and reorder-forecast endpoints for menu items, recipe-to-ingredient mappings, and ingredient inventory backed by Prisma.

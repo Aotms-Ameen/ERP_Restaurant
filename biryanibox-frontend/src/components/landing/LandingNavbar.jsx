@@ -1,0 +1,277 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { ChevronDown, LayoutDashboard, LogOut, Menu, ShoppingBag, User, X } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
+import { useAuth, useCart } from '../../context/useContextHooks';
+
+export default function LandingNavbar({ onScrollToSection, forceVisible = false }) {
+  const [scrolled, setScrolled] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);
+  const profileRef = useRef(null);
+
+  const navigate = useNavigate();
+  const { user, logout } = useAuth();
+  const { cart, tableNumber } = useCart();
+
+  const totalItems = cart.reduce((sum, item) => sum + (item.quantity || 1), 0);
+  const homeHref = String(tableNumber || '').trim()
+    ? `/?table=${encodeURIComponent(String(tableNumber).trim())}`
+    : '/';
+
+  useEffect(() => {
+    const onScroll = () => {
+      setScrolled(window.scrollY > 36);
+    };
+    onScroll();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
+
+  useEffect(() => {
+    const onResize = () => {
+      if (window.innerWidth > 1024) {
+        setMobileMenuOpen(false);
+      }
+    };
+    window.addEventListener('resize', onResize, { passive: true });
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  useEffect(() => {
+    const onClickOutside = (e) => {
+      if (profileRef.current && !profileRef.current.contains(e.target)) {
+        setProfileOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onClickOutside);
+    return () => document.removeEventListener('mousedown', onClickOutside);
+  }, []);
+
+  const handleSection = (e, sectionId) => {
+    if (e) e.preventDefault();
+    setMobileMenuOpen(false);
+    setProfileOpen(false);
+    if (sectionId === 'menu') {
+      window.dispatchEvent(new CustomEvent('bb_menu_reset'));
+    }
+    if (onScrollToSection) {
+      onScrollToSection(sectionId);
+    } else if (sectionId === 'top') {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    } else {
+      document.getElementById(sectionId)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  };
+
+  const handleRoute = (path) => {
+    setMobileMenuOpen(false);
+    setProfileOpen(false);
+    navigate(path);
+  };
+
+  const handleLogout = () => {
+    logout();
+    setProfileOpen(false);
+    setMobileMenuOpen(false);
+    navigate('/');
+  };
+
+  const isStaff = user?.role && ['owner', 'manager', 'waiter', 'chef'].includes(user.role);
+  const isRider = user?.role && ['delivery', 'rider'].includes(user.role);
+
+  return (
+    <header
+      className={`bb-nav ${
+        scrolled || forceVisible || mobileMenuOpen || profileOpen ? 'is-visible' : 'is-dormant'
+      }`}
+    >
+      <div className="bb-nav-inner">
+        <a
+          href="#top"
+          className="bb-brand"
+          onClick={(e) => {
+            e.preventDefault();
+            setMobileMenuOpen(false);
+            if (window.location.pathname !== '/') {
+              navigate(homeHref);
+            } else {
+              handleSection(e, 'top');
+            }
+          }}
+        >
+          <span className="bb-brand-mark" aria-hidden="true" />
+          <span className="bb-brand-text">BIRYANI BOX</span>
+        </a>
+
+        <nav className="bb-nav-links" aria-label="Primary Navigation">
+          <a href="#menu" onClick={(e) => handleSection(e, 'menu')}>
+            Menu
+          </a>
+          <span className="bb-nav-dot" aria-hidden="true">·</span>
+          <a href="#ingredients" onClick={(e) => handleSection(e, 'ingredients')}>
+            Ingredients
+          </a>
+          <span className="bb-nav-dot" aria-hidden="true">·</span>
+          <a href="#craft" onClick={(e) => handleSection(e, 'craft')}>
+            Our Craft
+          </a>
+          <span className="bb-nav-dot" aria-hidden="true">·</span>
+          <button type="button" className="bb-nav-link-btn" onClick={() => handleRoute('/reservations')}>
+            Reservations
+          </button>
+          <span className="bb-nav-dot" aria-hidden="true">·</span>
+          <button type="button" className="bb-nav-link-btn" onClick={() => handleRoute('/gift-cards')}>
+            Gift Cards
+          </button>
+          <span className="bb-nav-dot" aria-hidden="true">·</span>
+          <button type="button" className="bb-nav-link-btn" onClick={() => handleRoute('/catering')}>
+            Catering
+          </button>
+          <span className="bb-nav-dot" aria-hidden="true">·</span>
+          <a href="#contact" onClick={(e) => handleSection(e, 'contact')}>
+            Contact
+          </a>
+        </nav>
+
+        <div className="bb-nav-actions">
+          <button
+            type="button"
+            className="bb-bag-pill"
+            onClick={() => handleRoute('/cart')}
+            aria-label={`View cart with ${totalItems} items`}
+          >
+            <ShoppingBag size={14} strokeWidth={1.75} />
+            <span>{totalItems}</span>
+          </button>
+
+          {user ? (
+            <div className="bb-profile-wrap" ref={profileRef}>
+              <button
+                type="button"
+                className="bb-bag-pill"
+                onClick={() => setProfileOpen((prev) => !prev)}
+                aria-expanded={profileOpen}
+              >
+                <User size={13} strokeWidth={1.75} />
+                <span>{user.name?.split(' ')[0] || 'Account'}</span>
+                <ChevronDown size={13} strokeWidth={1.75} />
+              </button>
+
+              {profileOpen && (
+                <div className="bb-profile-dropdown" role="menu">
+                  <button type="button" onClick={() => handleRoute('/profile')}>
+                    <User size={14} />
+                    <span>Profile Hub</span>
+                  </button>
+                  {isStaff && (
+                    <button type="button" onClick={() => handleRoute('/dashboard')}>
+                      <LayoutDashboard size={14} />
+                      <span>Staff Dashboard</span>
+                    </button>
+                  )}
+                  {isRider && (
+                    <button type="button" onClick={() => handleRoute('/rider')}>
+                      <LayoutDashboard size={14} />
+                      <span>Rider Portal</span>
+                    </button>
+                  )}
+                  <button type="button" className="is-danger" onClick={handleLogout}>
+                    <LogOut size={14} />
+                    <span>Sign Out</span>
+                  </button>
+                </div>
+              )}
+            </div>
+          ) : (
+            <button
+              type="button"
+              className="bb-bag-pill"
+              onClick={() => handleRoute('/auth')}
+            >
+              <User size={13} strokeWidth={1.75} />
+              <span>Sign In</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            className="bb-nav-order"
+            onClick={() => {
+              setMobileMenuOpen(false);
+              if (totalItems > 0) {
+                navigate('/cart');
+              } else {
+                handleSection(null, 'menu');
+              }
+            }}
+          >
+            Order Now
+          </button>
+
+          <button
+            type="button"
+            className="bb-mobile-toggle"
+            aria-label={mobileMenuOpen ? 'Close navigation menu' : 'Open navigation menu'}
+            aria-expanded={mobileMenuOpen}
+            onClick={() => setMobileMenuOpen((prev) => !prev)}
+          >
+            {mobileMenuOpen ? <X size={18} strokeWidth={1.8} /> : <Menu size={18} strokeWidth={1.8} />}
+          </button>
+        </div>
+      </div>
+
+      {mobileMenuOpen && (
+        <nav className="bb-mobile-drawer" aria-label="Mobile Navigation">
+          <a href="#menu" onClick={(e) => handleSection(e, 'menu')}>
+            Menu
+          </a>
+          <a href="#ingredients" onClick={(e) => handleSection(e, 'ingredients')}>
+            Ingredients
+          </a>
+          <a href="#craft" onClick={(e) => handleSection(e, 'craft')}>
+            Our Craft
+          </a>
+          <button type="button" onClick={() => handleRoute('/reservations')}>
+            Reservations
+          </button>
+          <button type="button" onClick={() => handleRoute('/gift-cards')}>
+            Gift Cards
+          </button>
+          <button type="button" onClick={() => handleRoute('/catering')}>
+            Catering
+          </button>
+          <a href="#qr-access" onClick={(e) => handleSection(e, 'qr-access')}>
+            Scan QR
+          </a>
+          <a href="#contact" onClick={(e) => handleSection(e, 'contact')}>
+            Contact
+          </a>
+          {user ? (
+            <>
+              <button type="button" onClick={() => handleRoute('/profile')}>
+                Profile Hub
+              </button>
+              {isStaff && (
+                <button type="button" onClick={() => handleRoute('/dashboard')}>
+                  Staff Dashboard
+                </button>
+              )}
+              {isRider && (
+                <button type="button" onClick={() => handleRoute('/rider')}>
+                  Rider Portal
+                </button>
+              )}
+              <button type="button" className="is-danger" onClick={handleLogout}>
+                Sign Out
+              </button>
+            </>
+          ) : (
+            <button type="button" onClick={() => handleRoute('/auth')}>
+              Sign In
+            </button>
+          )}
+        </nav>
+      )}
+    </header>
+  );
+}

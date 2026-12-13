@@ -1,0 +1,5 @@
+- All external calls go through the shared `call(path, {method, body})` helper which attaches Basic auth, sets a 12s timeout, and normalizes non-OK responses into errors carrying `statusCode`, `code`, and `provider`.
+- Cryptographic comparisons use the local `safeEqualHex` constant-time helper rather than `===` when comparing HMAC digests.
+- Configuration is read lazily via small accessor functions (`keyId`, `keySecret`, `hookSecret`) that trim and coerce env values, with `isConfigured`/`isWebhookConfigured` guards used before every sensitive call.
+- Route handlers wrap their bodies in try/catch and forward errors to `next(err)` (except the webhook handler, which returns 500 explicitly so Razorpay retries).
+- Mutations that touch both `payment` and `order` tables are performed inside `prisma.$transaction([...])` to keep the two rows consistent.

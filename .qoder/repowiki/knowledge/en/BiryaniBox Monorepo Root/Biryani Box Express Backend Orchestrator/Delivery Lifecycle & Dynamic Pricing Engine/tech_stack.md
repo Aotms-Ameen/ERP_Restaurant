@@ -1,0 +1,1 @@
+Node.js + Express with Prisma ORM against Postgres; Google Distance Matrix API via raw `https` GET when `GOOGLE_MAPS_API_KEY` is set, otherwise Haversine straight-line distance with a 1.25× road factor; Nominatim OpenStreetMap used as a server-side geocoding proxy to bypass browser User-Agent restrictions.

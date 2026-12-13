@@ -1,0 +1,1 @@
+Express routers + Prisma ORM against a relational database; `multer` for file uploads and `csv-parser` for CSV import/export; Supabase Storage for dish image hosting.

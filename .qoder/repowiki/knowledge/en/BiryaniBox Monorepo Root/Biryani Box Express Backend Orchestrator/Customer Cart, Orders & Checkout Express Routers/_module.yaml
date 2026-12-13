@@ -1,0 +1,15 @@
+schema_version: 1
+module_path: biryani_box_backend/orders_cart_checkout
+title: Customer Cart, Orders & Checkout Express Routers
+scope:
+    - biryanibox-backend/routes/orders.js
+    - biryanibox-backend/routes/cart.js
+    - biryanibox-backend/routes/checkout.js
+source_files: []
+depends_on: []
+related_to:
+    - path: biryani_box_backend/auth_users
+    - path: biryani_box_backend/catering_giftcards_loyalty
+    - path: biryani_box_backend/deliveries_pricing
+    - path: biryani_box_backend/menu_recipes_ingredients
+    - path: biryani_box_backend/payments_razorpay

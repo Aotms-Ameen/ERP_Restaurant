@@ -1,0 +1,1 @@
+Express routes and shared helpers for user registration with OTP verification, login/logout, password reset, Google sign-in, and role-based staff CRUD over the Prisma User model.

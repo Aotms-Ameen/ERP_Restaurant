@@ -1,0 +1,1 @@
+Email flow requires either `RESEND_API_KEY` or the trio `SMTP_HOST`/`SMTP_USER`/`SMTP_PASS`; without any provider, production throws while development logs the OTP to stdout. Privileged role self-signup is gated by `ALLOW_PRIVILEGED_SIGNUP=true`. JWT lifetime comes from `JWT_SECRET` and `JWT_EXPIRE` env vars consumed by `signToken`.

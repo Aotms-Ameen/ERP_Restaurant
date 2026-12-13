@@ -1,0 +1,6 @@
+- Every route handler wraps its body in try/catch and forwards errors to Express's error handler via `next(err)`.
+- Response bodies follow a `{ success: true/false, data?, message? }` envelope, with numeric totals rounded via `+x.toFixed(2)` before returning.
+- Prisma relations are projected explicitly (e.g. `STAFF_NAME`, `MENU_SUMMARY`) and flattened with `foldRelations({ fk: 'alias' })` rather than relying on implicit populate.
+- Order identifiers returned to clients are normalized through `withId()` so both legacy ObjectIds and Prisma cuids surface as `_id`.
+- Role-based access is enforced inline with `req.user.role` checks plus `authorize(...)` middleware, and waiter zones are derived by querying `restaurantTable` rows assigned to the current user.
+- Order number generation uses the local `nextOrderNumber()` helper producing `'BOX-' + Date.now()` since Prisma has no schema hooks.

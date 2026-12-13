@@ -1,0 +1,1 @@
+Vite + React marketing site for AOTMS biryani brand, featuring a scrollytelling hero, ingredient/craft sections, browsable menu with cart, QR access entry, and checkout drawer.

@@ -1,0 +1,1 @@
+- Each child directory owns its own `package.json`, dependencies, and build tooling rather than sharing a monorepo framework.

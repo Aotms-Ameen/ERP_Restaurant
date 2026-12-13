@@ -1,0 +1,1 @@
+Express route modules exposing REST endpoints for kitchen stations, chef profiles, order assignments, shifts, and leave requests backed by Prisma on Postgres.

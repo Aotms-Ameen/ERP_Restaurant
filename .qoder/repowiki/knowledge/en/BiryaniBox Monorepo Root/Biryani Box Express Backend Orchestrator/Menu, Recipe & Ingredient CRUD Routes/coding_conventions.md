@@ -1,0 +1,5 @@
+- Each route handler wraps its body in try/catch and forwards errors via `next(err)` so a global error handler can respond uniformly.
+- Write endpoints whitelist request fields through a local `pick*Fields` / `buildRows` helper before passing data to Prisma, rejecting unknown keys.
+- Read responses are wrapped with `withId` / `withIds` (and `foldRelations` for relations) to emit the legacy `{ success, data }` JSON envelope with `_id` strings.
+- Mutating routes attach `protect, authorize(...)` middleware; read-only list/detail routes only require `protect`.
+- 404 handling checks for Prisma `P2025` code or a null find result and returns `{ success: false, message: '... not found' }`.

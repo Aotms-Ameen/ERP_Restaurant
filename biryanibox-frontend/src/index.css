@@ -1,0 +1,444 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Playfair+Display:ital,wght@0,400;0,500;0,600;0,700;1,400&display=swap');
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* ─── Design Tokens (CSS Variables) ─────────────────────────────── */
+:root {
+  --primary: #f59e0b;
+  --primary-hover: #d97706;
+  --secondary: #1a1a1a;
+  --secondary-light: #2a2a2a;
+  --accent: #ffb800;
+  --text-main: #fdfdfd;
+  --text-muted: #a0a0a0;
+  --text-dark: #1a1a1a;
+  --bg-main: #1a1a1a;
+  --bg-offset: #222222;
+  --white: #ffffff;
+
+  --font-heading: 'Playfair Display', serif;
+  --font-body: 'Inter', sans-serif;
+
+  --space-xs: 0.5rem;
+  --space-sm: 1rem;
+  --space-md: 2rem;
+  --space-lg: 4rem;
+  --space-xl: 8rem;
+
+  --radius-sm: 4px;
+  --radius-md: 8px;
+  --radius-lg: 16px;
+
+  --transition-fast: 0.2s ease;
+  --transition-normal: 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+/* ─── Base Resets ────────────────────────────────────────────────── */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  font-family: var(--font-body);
+  background-color: var(--bg-main);
+  color: var(--text-main);
+  line-height: 1.6;
+  overflow-x: hidden;
+  -webkit-font-smoothing: antialiased;
+}
+
+h1,
+h2,
+h3,
+h4,
+h5,
+h6 {
+  font-family: var(--font-heading);
+  line-height: 1.2;
+}
+
+a {
+  text-decoration: none;
+  color: #fff;
+  transition: var(--transition-fast);
+}
+
+button {
+  cursor: pointer;
+  border: none;
+  background: none;
+  font-family: inherit;
+}
+
+img {
+  max-width: 100%;
+  display: block;
+}
+
+/* ─── Layout ─────────────────────────────────────────────────────── */
+.container {
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: 0 var(--space-md);
+  position: relative;
+}
+
+.section-padding {
+  padding: var(--space-lg) 0;
+}
+
+@media (max-width: 768px) {
+  .section-padding {
+    padding: var(--space-md) 0;
+  }
+}
+
+/* ─── Component Styles ───────────────────────────────────────────── */
+.btn-primary {
+  background-color: var(--primary);
+  color: var(--white);
+  padding: 0.75rem 2rem;
+  border-radius: var(--radius-sm);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 1px;
+  transition: var(--transition-normal);
+  display: inline-block;
+}
+
+.btn-primary:hover {
+  background-color: var(--primary-hover);
+  transform: translateY(-2px);
+  box-shadow: 0 10px 20px rgba(245, 158, 11, 0.3);
+}
+
+.glass {
+  background: rgba(26, 26, 26, 0.85);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+}
+
+/* ─── Animations ─────────────────────────────────────────────────── */
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(20px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-fade-in {
+  animation: fadeIn 0.8s ease forwards;
+}
+
+.floating-animation {
+  animation: float 6s ease-in-out infinite;
+}
+
+@keyframes float {
+  0% {
+    transform: translateY(0px) rotate(0deg);
+  }
+  50% {
+    transform: translateY(-20px) rotate(2deg);
+  }
+  100% {
+    transform: translateY(0px) rotate(0deg);
+  }
+}
+
+@media (max-width: 768px) {
+  .floating-animation {
+    animation: none;
+  }
+}
+
+/* ─── Scrollbar Hide ─────────────────────────────────────────────── */
+.scrollbar-hide::-webkit-scrollbar {
+  display: none;
+}
+.scrollbar-hide {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* ─── Custom Scrollbar (themed) ──────────────────────────────────── */
+::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+::-webkit-scrollbar-track {
+  background: #111;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--primary);
+  border-radius: 10px;
+  opacity: 0.6;
+}
+::-webkit-scrollbar-thumb:hover {
+  opacity: 1;
+  background: var(--primary-hover);
+}
+
+/* ─── Enhanced btn-primary with glow ────────────────────────────── */
+.btn-primary {
+  background: linear-gradient(135deg, var(--primary) 0%, var(--primary-hover) 100%);
+  color: var(--white);
+  padding: 0.75rem 2rem;
+  border-radius: 14px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 1.5px;
+  transition: var(--transition-normal);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 4px 20px rgba(245, 158, 11, 0.25);
+  position: relative;
+  overflow: hidden;
+}
+.btn-primary::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(135deg, rgba(255,255,255,0.15) 0%, transparent 60%);
+  opacity: 0;
+  transition: opacity 0.3s ease;
+}
+.btn-primary:hover::before {
+  opacity: 1;
+}
+.btn-primary:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 8px 32px rgba(245, 158, 11, 0.45);
+}
+.btn-primary:active {
+  transform: translateY(0);
+}
+
+/* ─── Amber Glow utility ─────────────────────────────────────────── */
+.glow-amber {
+  box-shadow: 0 0 20px rgba(245, 158, 11, 0.3), 0 0 60px rgba(245, 158, 11, 0.08);
+}
+.glow-amber-sm {
+  box-shadow: 0 2px 12px rgba(245, 158, 11, 0.25);
+}
+.text-glow {
+  text-shadow: 0 0 24px rgba(245, 158, 11, 0.5);
+}
+
+/* ─── Card hover lift ────────────────────────────────────────────── */
+.card-lift {
+  transition: transform 0.25s cubic-bezier(0.4, 0, 0.2, 1),
+              box-shadow 0.25s cubic-bezier(0.4, 0, 0.2, 1),
+              border-color 0.25s ease;
+}
+.card-lift:hover {
+  transform: translateY(-3px);
+  box-shadow: 0 12px 40px rgba(0,0,0,0.4), 0 0 0 1px rgba(245,158,11,0.15);
+}
+
+/* ─── Date input — fix calendar icon visibility ───────────────────── */
+.date-input-styled {
+  color-scheme: dark;
+  position: relative;
+}
+/* Hide the native browser calendar picker icon — we use our own Lucide icon */
+.date-input-styled::-webkit-calendar-picker-indicator {
+  opacity: 0;
+  width: 0;
+  height: 0;
+  padding: 0;
+  margin: 0;
+  position: absolute;
+  right: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  cursor: pointer;
+  /* Make it still clickable even though invisible */
+  width: 20px;
+  height: 20px;
+  opacity: 0;
+}
+/* Keep the input text visible */
+.date-input-styled::-webkit-datetime-edit {
+  color: white;
+  padding-left: 0;
+}
+.date-input-styled::-webkit-datetime-edit-fields-wrapper {
+  color: rgba(255,255,255,0.8);
+}
+.date-input-styled::-webkit-datetime-edit-text {
+  color: rgba(255,255,255,0.4);
+}
+.date-input-styled::-webkit-datetime-edit-month-field,
+.date-input-styled::-webkit-datetime-edit-day-field,
+.date-input-styled::-webkit-datetime-edit-year-field {
+  color: white;
+}
+.date-input-styled::-webkit-datetime-edit-month-field:focus,
+.date-input-styled::-webkit-datetime-edit-day-field:focus,
+.date-input-styled::-webkit-datetime-edit-year-field:focus {
+  background-color: rgba(245, 158, 11, 0.25);
+  border-radius: 3px;
+  color: white;
+  outline: none;
+}
+
+/* ─── Input focus ring (golden) ──────────────────────────────────── */
+input:focus, textarea:focus, select:focus {
+  outline: none;
+  box-shadow: 0 0 0 2px rgba(245, 158, 11, 0.2);
+}
+
+/* ─── Spice gradient text ────────────────────────────────────────── */
+.gradient-text {
+  background: linear-gradient(135deg, #f59e0b 0%, #fbbf24 50%, #f97316 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  background-clip: text;
+}
+
+/* ─── Animated gradient border ───────────────────────────────────── */
+@keyframes borderGlow {
+  0%, 100% { box-shadow: 0 0 12px rgba(245,158,11,0.3); }
+  50%       { box-shadow: 0 0 24px rgba(245,158,11,0.6); }
+}
+.border-glow-animated {
+  animation: borderGlow 3s ease-in-out infinite;
+}
+
+/* ─── Grain texture overlay for depth ───────────────────────────── */
+.grain-overlay::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noise'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23noise)' opacity='0.04'/%3E%3C/svg%3E");
+  pointer-events: none;
+  border-radius: inherit;
+  opacity: 0.4;
+}
+
+/* ─── Section divider with spice dots ───────────────────────────── */
+.spice-divider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 2rem 0;
+}
+.spice-divider::before, .spice-divider::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(245,158,11,0.3), transparent);
+}
+
+/* ─── Shimmer loading effect ─────────────────────────────────────── */
+@keyframes shimmer {
+  0%   { background-position: -200% center; }
+  100% { background-position: 200% center; }
+}
+.shimmer {
+  background: linear-gradient(90deg,
+    rgba(255,255,255,0.03) 0%,
+    rgba(245,158,11,0.08) 50%,
+    rgba(255,255,255,0.03) 100%);
+  background-size: 200% auto;
+  animation: shimmer 2.5s linear infinite;
+}
+
+/* ─── Order tracker step pulse ───────────────────────────────────── */
+@keyframes stepPulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(245,158,11,0.6); }
+  50%       { box-shadow: 0 0 0 8px rgba(245,158,11,0); }
+}
+.step-pulse {
+  animation: stepPulse 2s ease-in-out infinite;
+}
+
+/* ─── Glass card variant ─────────────────────────────────────────── */
+.glass-card {
+  background: rgba(255, 255, 255, 0.03);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  border-radius: 20px;
+}
+
+/* ─── Responsive tweaks ──────────────────────────────────────────── */
+@media (max-width: 768px) {
+  .btn-primary {
+    border-radius: 12px;
+  }
+}
+
+/* ─── Press feedback: a physical little twist on every click ─────── */
+/* Uses the individual `rotate` / `scale` properties, never `transform`,
+   so a button that already lifts on hover (translateY) keeps doing so. */
+@keyframes bbPressTwist {
+  0%   { rotate: 0deg;    scale: 1; }
+  30%  { rotate: -2.4deg; scale: 0.955; }
+  62%  { rotate: 1.2deg;  scale: 1.012; }
+  100% { rotate: 0deg;    scale: 1; }
+}
+
+.bb-press {
+  animation: bbPressTwist 0.36s cubic-bezier(0.34, 1.56, 0.64, 1);
+  transform-origin: 50% 60%;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bb-press {
+    animation: none !important;
+  }
+}
+
+/* ─── Route fallback while a lazy chunk downloads ───────────────── */
+.route-fallback {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 18px;
+  background:
+    radial-gradient(circle at 50% 35%, rgba(245, 158, 11, 0.10), transparent 60%),
+    var(--bg-main);
+  color: var(--text-main);
+}
+.route-fallback__ring {
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  border: 2px solid rgba(245, 158, 11, 0.18);
+  border-top-color: var(--primary);
+  animation: routeRing 0.9s linear infinite;
+}
+@keyframes routeRing {
+  to { transform: rotate(360deg); }
+}
+.route-fallback__label {
+  font-size: 12px;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+@media (prefers-reduced-motion: reduce) {
+  .route-fallback__ring {
+    animation-duration: 3s;
+  }
+}

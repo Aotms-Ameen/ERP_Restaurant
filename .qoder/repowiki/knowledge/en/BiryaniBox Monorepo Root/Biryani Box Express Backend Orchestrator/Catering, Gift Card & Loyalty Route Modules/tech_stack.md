@@ -1,0 +1,1 @@
+Node.js + Express routers, Prisma ORM against Postgres (Phase 6 migration), Resend email API driven by `RESEND_API_KEY`/`RESEND_FROM` env vars, `crypto.randomBytes` for BB-XXXX-XXXX-XXXX gift card codes, JSON Web Tokens parsed inline for optional sender attribution on gift card purchase.

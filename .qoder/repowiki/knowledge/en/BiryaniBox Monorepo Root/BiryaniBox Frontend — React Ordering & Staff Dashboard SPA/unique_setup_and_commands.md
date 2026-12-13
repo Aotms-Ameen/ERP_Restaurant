@@ -1,0 +1,1 @@
+Development server runs via `npm run dev` (Vite); production build via `npm run build` then `npm run preview`. The backend base URL is read from `import.meta.env.VITE_API_URL` (default `http://localhost:5000/api`) so `.env` must set it when pointing at a non-local server.

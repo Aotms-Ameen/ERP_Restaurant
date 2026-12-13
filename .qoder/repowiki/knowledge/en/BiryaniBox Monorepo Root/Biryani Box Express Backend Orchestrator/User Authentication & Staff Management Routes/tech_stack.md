@@ -1,0 +1,1 @@
+Express Router + Prisma client for Postgres; bcryptjs for password hashing; jsonwebtoken for session tokens; nodemailer + Resend SDK for dual-provider email delivery; crypto for timing-safe OTP comparison and SHA-256 reset tokens.

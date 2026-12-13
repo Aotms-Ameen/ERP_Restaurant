@@ -1,0 +1,1 @@
+Node.js + Express routers, Prisma ORM targeting Postgres, bcrypt-style password hashing via `../services/userService.hashPassword`.

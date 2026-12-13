@@ -1,0 +1,1553 @@
+// WhatsApp Automation — the admin-panel half of the standalone whatsappaotms
+// product, re-expressed on this platform's routing (Express router + the
+// dashboard's `?tab=automation&sub=…` deep links).
+//
+// The restaurant is a single workspace, so the account, business profile and
+// assistant settings are singletons; contacts, conversations, templates,
+// campaigns, bots and team rows are ordinary CRUD. The Meta webhook is public
+// and mounted with a raw body parser in server.js so the signature can be
+// verified over the exact bytes Meta signed.
+
+const express = require('express');
+const crypto = require('crypto');
+const router = express.Router();
+
+const prisma = require('../config/prisma');
+const { protect, authorize } = require('../middleware/auth');
+const { withId, withIds } = require('../utils/serialize');
+const wa = require('../services/whatsappService');
+const secretBox = require('../utils/secretBox');
+
+const admin = [protect, authorize('owner', 'manager')];
+const isNotFound = (err) => err && err.code === 'P2025';
+const isDuplicate = (err) => err && err.code === 'P2002';
+
+/**
+ * Tokens never leave the server — the card only reports whether one exists.
+ *
+ * The verify token is the one exception: Meta's panel asks the operator to
+ * paste it, so it is returned in full. The access token leaves four characters
+ * (enough to tell two tokens apart, useless as a credential) and the app secret
+ * leaves nothing at all.
+ */
+const accountView = (row) => {
+  if (!row) return null;
+  const {
+    access_token, verify_token, access_token_cipher, verify_token_cipher, app_secret_cipher, ...rest
+  } = row;
+
+  const verifyToken = wa.verifyTokenOf(row);
+  const accessToken = wa.openSecretOrNull(access_token_cipher) || access_token || '';
+  // Derived, never stored: details → webhook → live, or error. `waiting` is a
+  // screen state (the operator pressed Continue), so it stays in the browser.
+  const stage = wa.stageOf(row);
+
+  return withId({
+    ...rest,
+    // An empty row cannot be in error: that column only describes a connection
+    // that exists, so the chip follows the stage instead of a stale value.
+    status: stage === 'details' ? 'disconnected' : row.status,
+    has_access_token: Boolean(accessToken),
+    has_verify_token: Boolean(verifyToken),
+    has_app_secret: Boolean(app_secret_cipher),
+    token_hint: accessToken ? `••••${String(accessToken).slice(-4)}` : '',
+    stage,
+    webhook: {
+      callback_url: publicWebhookUrl(),
+      verify_token: verifyToken || null,
+      verified_at: row.webhook_verified_at || null,
+      last_event_at: row.last_event_at || null,
+      event_count: row.event_count || 0,
+    },
+  });
+};
+
+const ensureProfile = async () => {
+  const row = await prisma.whatsAppProfile.findUnique({ where: { id: 'profile' } });
+  return row || prisma.whatsAppProfile.create({ data: { id: 'profile' } });
+};
+
+const ensureSettings = async () => {
+  const row = await prisma.whatsAppSettings.findUnique({ where: { id: 'settings' } });
+  return row || prisma.whatsAppSettings.create({ data: { id: 'settings' } });
+};
+
+const safeEqual = (a, b) => {
+  const left = Buffer.from(String(a), 'utf8');
+  const right = Buffer.from(String(b), 'utf8');
+  return left.length === right.length && crypto.timingSafeEqual(left, right);
+};
+
+const startOfToday = () => {
+  const now = new Date();
+  return new Date(now.getFullYear(), now.getMonth(), now.getDate());
+};
+
+// Meta allows free-form text only inside the 24 hours the customer's last
+// message opened. Outside it an approved template is the only way in, so the
+// send path refuses rather than spending a Graph round-trip on a certain 400.
+const CUSTOMER_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+// ── Meta webhook (public) ────────────────────────────────────────────────────
+
+/**
+ * The URL Meta must reach for the handshake. Only the deployment knows its own
+ * public origin, so the server reports it rather than letting the browser infer
+ * one from its build-time VITE_API_URL — which is where a stale or localhost
+ * value used to end up pasted into Meta's dashboard.
+ */
+const publicWebhookUrl = () => {
+  const configured = String(process.env.WHATSAPP_WEBHOOK_PUBLIC_URL || '').trim();
+  return configured ? configured.replace(/\/+$/, '') : null;
+};
+
+// GET /api/whatsapp-automation/webhook — Meta's one-time subscription check.
+router.get('/webhook', async (req, res) => {
+  const mode = req.query['hub.mode'];
+  const token = req.query['hub.verify_token'];
+  const challenge = req.query['hub.challenge'];
+
+  if (mode !== 'subscribe' || !token) {
+    return res.status(403).json({ success: false, message: 'Webhook handshake expected mode=subscribe and a token' });
+  }
+
+  try {
+    const account = await prisma.whatsAppAccount.findFirst();
+    // The row's own token wins, because it is the one the screen hands to the
+    // operator. Both deployment names are read: the variable shipped first as
+    // WHATSAPP_VERIFY_TOKEN, and a .env written from the other project uses the
+    // longer WHATSAPP_WEBHOOK_VERIFY_TOKEN. Reading one name only is why a
+    // correct token answered 403 here for both right and wrong values.
+    const expected = wa.verifyTokenOf(account)
+      || process.env.WHATSAPP_WEBHOOK_VERIFY_TOKEN
+      || process.env.WHATSAPP_VERIFY_TOKEN
+      || '';
+
+    if (!expected || !safeEqual(expected, token)) {
+      console.warn('[WhatsApp] Webhook handshake rejected: verify token does not match');
+      return res.status(403).json({ success: false, message: 'Verify token mismatch' });
+    }
+
+    if (account) {
+      // The handshake is the only proof Meta can actually reach this
+      // deployment, so it is what moves the card from "credentials accepted"
+      // to "ready for events" — credentials alone never did.
+      await prisma.whatsAppAccount.update({
+        where: { id: account.id },
+        data: { webhook_verified_at: new Date() },
+      });
+    }
+
+    return res.status(200).send(String(challenge ?? ''));
+  } catch (err) {
+    console.error('[WhatsApp] Webhook handshake failed:', err.message);
+    return res.status(403).json({ success: false, message: 'Handshake failed' });
+  }
+});
+
+/**
+ * Records one inbound message: upserts the contact, reopens (or opens) the
+ * conversation, appends the row and bumps the sidebar counter. Returns the
+ * pieces the auto-reply step needs.
+ */
+const recordInbound = async (value, message) => {
+  const from = wa.normalizePhone(message.from);
+  if (!from) return null;
+
+  // Meta replays a delivery it believes failed, and the same wamid then arrives
+  // twice. The stored row is the record of the first one, so a replay stops
+  // here instead of duplicating the message, the unread badge and the reply.
+  if (message.id) {
+    const seen = await prisma.whatsAppMessage.findFirst({
+      where: { meta_id: String(message.id) },
+      select: { id: true },
+    });
+    if (seen) return null;
+  }
+
+  const profileName = value?.contacts?.[0]?.profile?.name || '';
+
+  const existing = await prisma.whatsAppContact.findUnique({ where: { phone: from } });
+  const contact = existing
+    ? (profileName && profileName !== existing.name
+        ? await prisma.whatsAppContact.update({ where: { id: existing.id }, data: { name: profileName } })
+        : existing)
+    : await prisma.whatsAppContact.create({ data: { phone: from, name: profileName } });
+
+  let conversation = await prisma.whatsAppConversation.findFirst({
+    where: { contact_id: contact.id },
+    orderBy: { last_message_at: 'desc' },
+  });
+
+  if (!conversation) {
+    conversation = await prisma.whatsAppConversation.create({ data: { contact_id: contact.id } });
+  }
+
+  const body = message.text?.body
+    || message.button?.text
+    || message.interactive?.button_reply?.title
+    || message.interactive?.list_reply?.title
+    || `[${message.type || 'message'}]`;
+
+  const row = await prisma.whatsAppMessage.create({
+    data: {
+      conversation_id: conversation.id,
+      direction: 'in',
+      body: String(body).slice(0, 4000),
+      message_type: message.type === 'text' ? 'text' : 'media',
+      status: 'received',
+      meta_id: message.id || null,
+    },
+  });
+
+  await prisma.whatsAppConversation.update({
+    where: { id: conversation.id },
+    data: { unread: { increment: 1 }, status: 'open', last_message_at: new Date() },
+  });
+
+  return { contact, conversation, row, body: String(body), isNewContact: !existing };
+};
+
+/** Bot first (deterministic), assistant second, nothing when both are off. */
+const autoReply = async ({ contact, conversation, body, isNewContact }) => {
+  const settings = await ensureSettings();
+  if (!settings.auto_reply && !settings.ai_enabled) return null;
+
+  const account = await wa.getAccount();
+  // The same gate every other send path uses: a number id and a token that still
+  // opens. Replying into a disconnected account only produces failed rows.
+  if (!wa.canSend(account)) return null;
+
+  let text = null;
+  let type = 'text';
+
+  if (settings.auto_reply) {
+    const bot = isNewContact
+      ? await prisma.whatsAppBot.findFirst({ where: { enabled: true, trigger_type: 'new_contact' } })
+        || await wa.matchBot(body)
+      : await wa.matchBot(body);
+
+    if (bot) {
+      text = bot.reply;
+      await prisma.whatsAppBot.update({ where: { id: bot.id }, data: { hits: { increment: 1 } } });
+    }
+  }
+
+  if (!text && settings.ai_enabled) {
+    const history = await prisma.whatsAppMessage.findMany({
+      where: { conversation_id: conversation.id },
+      orderBy: { created_at: 'desc' },
+      take: 10,
+      select: { direction: true, body: true },
+    });
+    const answer = await wa.aiReply({
+      question: body,
+      settings,
+      history: history.reverse(),
+      businessName: account.business_name,
+    });
+    text = answer.text;
+    type = 'ai';
+  }
+
+  if (!text) return null;
+
+  let metaId = null;
+  let status = 'sent';
+  let error = null;
+  try {
+    metaId = await wa.sendText(account, contact.phone, text);
+  } catch (err) {
+    status = 'failed';
+    error = err.message;
+  }
+
+  await prisma.whatsAppMessage.create({
+    data: { conversation_id: conversation.id, direction: 'out', body: text, message_type: type, status, error, meta_id: metaId },
+  });
+  await prisma.whatsAppConversation.update({
+    where: { id: conversation.id },
+    data: { last_message_at: new Date() },
+  });
+
+  return { text, status };
+};
+
+/** Meta names the account in every delivery: the WABA on the entry, the phone
+ *  number id inside each change. Both are collected because a receipt may carry
+ *  only one of them. */
+const identityFromPayload = (payload) => {
+  const phoneIds = new Set();
+  const wabaIds = new Set();
+  for (const entry of Array.isArray(payload?.entry) ? payload.entry : []) {
+    if (entry?.id) wabaIds.add(String(entry.id));
+    for (const change of entry?.changes || []) {
+      const id = change?.value?.metadata?.phone_number_id;
+      if (id) phoneIds.add(String(id));
+    }
+  }
+  return { phoneIds: [...phoneIds], wabaIds: [...wabaIds] };
+};
+
+/**
+ * The table holds one account per deployment, so a payload naming one is
+ * authoritative and a payload with no ids at all still belongs to that row. Two
+ * rows and no match is ambiguous, and a guess would decide which secret
+ * verifies the delivery — so it is refused instead.
+ */
+const resolveAccount = async ({ phoneIds, wabaIds }) => {
+  const or = [];
+  if (phoneIds.length) or.push({ phone_number_id: { in: phoneIds } });
+  if (wabaIds.length) or.push({ waba_id: { in: wabaIds } });
+  if (or.length) {
+    const matched = await prisma.whatsAppAccount.findFirst({ where: { OR: or } });
+    if (matched) return matched;
+  }
+  const rows = await prisma.whatsAppAccount.findMany({ take: 2 });
+  return rows.length === 1 ? rows[0] : null;
+};
+
+/** Hex digests are compared as bytes; a malformed header is a rejection rather
+ *  than an exception, because timingSafeEqual throws on a length mismatch. */
+const safeEqualHex = (a, b) => {
+  if (!/^[a-f0-9]+$/i.test(String(a)) || !/^[a-f0-9]+$/i.test(String(b))) return false;
+  const left = Buffer.from(String(a), 'hex');
+  const right = Buffer.from(String(b), 'hex');
+  return left.length === right.length && crypto.timingSafeEqual(left, right);
+};
+
+/** One line per account, not per delivery: a missing secret would otherwise
+ *  repeat this warning for every message Meta sends. */
+const warnedSecrets = new Set();
+const noteMissingSecret = (account) => {
+  const key = account?.id || 'account';
+  if (warnedSecrets.has(key)) return;
+  warnedSecrets.add(key);
+  console.warn('[WhatsApp] Inbound delivery rejected: no Meta App Secret is stored for this account — save it on the WhatsApp screen');
+};
+
+// POST /api/whatsapp-automation/webhook — inbound messages and receipts.
+//
+// The signature is checked against the secret stored for the account the
+// payload names, and before anything is written: an unauthenticated delivery
+// must not be able to create contacts, conversations or auto-replies.
+// Verification is never optional — an account without a usable secret is
+// rejected rather than waved through, and no platform-wide META_APP_SECRET is
+// consulted.
+router.post('/webhook', async (req, res) => {
+  const raw = Buffer.isBuffer(req.body) ? req.body : Buffer.from(JSON.stringify(req.body || {}));
+
+  let payload;
+  try {
+    payload = JSON.parse(raw.toString('utf8') || '{}');
+  } catch {
+    return res.status(400).json({ success: false, message: 'Invalid webhook payload' });
+  }
+
+  let account;
+  try {
+    account = await resolveAccount(identityFromPayload(payload));
+  } catch (err) {
+    // Nothing has been written yet, so a retry is both safe and what we want.
+    console.error('[WhatsApp] Webhook account lookup failed:', err.message);
+    return res.status(500).json({ success: false, message: 'Webhook could not be processed' });
+  }
+
+  if (!account) {
+    return res.status(403).json({ success: false, message: 'Unknown WhatsApp account', code: 'ACCOUNT_UNKNOWN' });
+  }
+
+  if (!account.app_secret_cipher) {
+    noteMissingSecret(account);
+    return res.status(403).json({ success: false, message: 'No Meta App Secret is stored for this account', code: 'APP_SECRET_MISSING' });
+  }
+
+  let appSecret;
+  try {
+    appSecret = secretBox.open(account.app_secret_cipher);
+  } catch (err) {
+    // Rotating WHATSAPP_ENCRYPTION_KEY lands here: the stored value is intact
+    // but no longer readable, and the fix is to save the secret again.
+    console.error('[WhatsApp] Stored app secret cannot be opened:', err.message);
+    return res.status(403).json({ success: false, message: 'The stored Meta App Secret cannot be decrypted', code: 'APP_SECRET_UNREADABLE' });
+  }
+
+  const [scheme, digest] = String(req.get('x-hub-signature-256') || '').split('=');
+  const expected = crypto.createHmac('sha256', appSecret).update(raw).digest('hex');
+  if (scheme !== 'sha256' || !digest || !safeEqualHex(digest, expected)) {
+    console.warn('[WhatsApp] Webhook delivery signature rejected');
+    return res.status(403).json({ success: false, message: 'Signature mismatch', code: 'SIGNATURE_INVALID' });
+  }
+
+  // Delivery proof, stamped before anything is parsed: a payload shape this
+  // deployment does not recognise is still evidence that Meta can reach it.
+  await wa.noteEvent(account.id);
+
+  try {
+    const entries = Array.isArray(payload.entry) ? payload.entry : [];
+
+    for (const entry of entries) {
+      for (const change of entry.changes || []) {
+        const value = change.value || {};
+
+        // Delivery / read / failed receipts for rows we sent.
+        for (const status of value.statuses || []) {
+          if (!status.id) continue;
+          const next = ['sent', 'delivered', 'read', 'failed'].includes(status.status) ? status.status : 'sent';
+          await prisma.whatsAppMessage.updateMany({
+            where: { meta_id: status.id },
+            data: { status: next, ...(status.errors?.[0]?.title ? { error: status.errors[0].title } : {}) },
+          });
+        }
+
+        for (const message of value.messages || []) {
+          const recorded = await recordInbound(value, message);
+          if (!recorded) continue;
+
+          try {
+            await autoReply(recorded);
+          } catch (err) {
+            // A reply failure must not make Meta retry a message already stored.
+            console.error('[WhatsApp] Auto-reply failed:', err.message);
+          }
+        }
+      }
+    }
+
+    return res.status(200).json({ success: true });
+  } catch (err) {
+    // The delivery was authentic, so a non-2xx would make Meta replay the whole
+    // batch and duplicate rows already written; the log carries the failure.
+    console.error('[WhatsApp] Webhook delivery could not be stored:', err.message);
+    return res.status(200).json({ success: false, message: 'Ignored' });
+  }
+});
+
+// ── Overview ────────────────────────────────────────────────────────────────
+
+router.get('/overview', ...admin, async (req, res, next) => {
+  try {
+    const today = startOfToday();
+    const [account, settings, contacts, openConversations, unread, templates, campaigns, bots, team, inboundToday, outboundToday, recent] = await Promise.all([
+      wa.getAccount(),
+      ensureSettings(),
+      prisma.whatsAppContact.count(),
+      prisma.whatsAppConversation.count({ where: { status: 'open' } }),
+      prisma.whatsAppConversation.aggregate({ _sum: { unread: true } }),
+      prisma.whatsAppTemplate.count(),
+      prisma.whatsAppCampaign.count(),
+      prisma.whatsAppBot.count({ where: { enabled: true } }),
+      prisma.whatsAppTeamMember.count(),
+      prisma.whatsAppMessage.count({ where: { direction: 'in', created_at: { gte: today } } }),
+      prisma.whatsAppMessage.count({ where: { direction: 'out', created_at: { gte: today } } }),
+      prisma.whatsAppConversation.findMany({
+        orderBy: { last_message_at: 'desc' },
+        take: 5,
+        include: { contact: true, messages: { orderBy: { created_at: 'desc' }, take: 1 } },
+      }),
+    ]);
+
+    res.json({
+      success: true,
+      data: {
+        account: accountView(account),
+        ai_configured: wa.aiConfigured(),
+        // Surfaced so the Overview checklist knows whether the assistant has
+        // anything real to answer from, without a second round trip.
+        ai_facts: Boolean(String(settings.knowledge || '').trim()),
+        ai_enabled: Boolean(settings.ai_enabled),
+        // Read from the raw row: the Overview checklist needs this before the
+        // account is shaped into accountView.
+        app_secret_configured: Boolean(account?.app_secret_cipher),
+        webhook_url: publicWebhookUrl(),
+        stats: {
+          contacts,
+          open_conversations: openConversations,
+          unread: unread._sum.unread || 0,
+          templates,
+          campaigns,
+          active_bots: bots,
+          team_members: team,
+          inbound_today: inboundToday,
+          outbound_today: outboundToday,
+        },
+        recent_conversations: withIds(recent.map((row) => {
+          const { messages, ...rest } = row;
+          return { ...rest, last_message: messages[0] || null };
+        })),
+      },
+    });
+  } catch (err) { next(err); }
+});
+
+// ── Account (connection) ────────────────────────────────────────────────────
+
+/** The single read the wizard needs: the stored row, its stage and the URL. */
+router.get('/connection', ...admin, async (req, res, next) => {
+  try {
+    const account = await wa.getAccount();
+    res.json({
+      success: true,
+      data: {
+        account: accountView(account),
+        stage: wa.stageOf(account),
+        callback_url: publicWebhookUrl(),
+      },
+    });
+  } catch (err) { next(err); }
+});
+
+router.get('/account', ...admin, async (req, res, next) => {
+  try {
+    res.json({ success: true, data: accountView(await wa.getAccount()), webhook_url: publicWebhookUrl() });
+  } catch (err) { next(err); }
+});
+
+/**
+ * The connection step: prove every field against Meta, then store. Nothing is
+ * written unless all eight checks pass, so the screen can never show a number
+ * as connected while Meta is still refusing the token — which is how the old
+ * "save credentials, then verify" pair ended up persisting values that never
+ * delivered a message.
+ */
+router.post('/account/connect', ...admin, async (req, res, next) => {
+  try {
+    const account = await wa.getAccount();
+    const verdict = await wa.connectAccount(account, req.body || {});
+
+    if (!verdict.ok) {
+      // A failed verdict is information, not an exception: the screen lists the
+      // checks so the operator can see which field Meta refused.
+      return res.status(400).json({
+        success: false,
+        code: 'CHECKS_FAILED',
+        message: verdict.summary,
+        checks: verdict.checks,
+      });
+    }
+
+    res.json({
+      success: true,
+      message: verdict.summary,
+      data: {
+        ok: true,
+        summary: verdict.summary,
+        checks: verdict.checks,
+        account: accountView(verdict.account),
+      },
+    });
+  } catch (err) {
+    if (err instanceof wa.WhatsappError) {
+      return res.status(err.code === 'INVALID_INPUT' ? 400 : 502).json({
+        success: false,
+        code: err.code,
+        message: err.message,
+        errors: err.errors,
+        checks: err.checks,
+      });
+    }
+    next(err);
+  }
+});
+
+/**
+ * Everything except the credentials. The access token and the verify token are
+ * issued by Meta and only meaningful once Graph has accepted them, so they move
+ * through POST /account/connect alone.
+ */
+router.put('/account', ...admin, async (req, res, next) => {
+  try {
+    const { phone_number_id, waba_id, business_name, meta_app_id, app_secret, graph_version } = req.body;
+
+    const refused = ['access_token', 'verify_token'].filter((field) => String(req.body[field] ?? '').trim());
+    if (refused.length) {
+      return res.status(400).json({
+        success: false,
+        code: 'USE_CONNECT',
+        message: 'Access and verify tokens are proven against Meta by Connect, so they cannot be saved here.',
+        fields: refused,
+      });
+    }
+
+    const account = await wa.getAccount();
+    const data = {};
+    if (phone_number_id !== undefined) data.phone_number_id = String(phone_number_id).trim() || null;
+    if (waba_id !== undefined) data.waba_id = String(waba_id).trim() || null;
+    if (business_name !== undefined) data.business_name = String(business_name).trim();
+
+    if (meta_app_id !== undefined) {
+      const value = String(meta_app_id).trim();
+      if (value && !/^\d{6,25}$/.test(value)) {
+        return res.status(400).json({ success: false, message: 'The Meta App ID is the numeric id shown above the App Secret' });
+      }
+      data.meta_app_id = value || null;
+    }
+
+    if (graph_version !== undefined) {
+      const value = String(graph_version).trim();
+      if (value && !/^v\d{1,2}\.\d$/.test(value)) {
+        return res.status(400).json({ success: false, message: 'The Graph version looks like v23.0' });
+      }
+      if (value) data.graph_version = value;
+    }
+
+    // A blank secret means "keep the stored one" — the UI never renders it.
+    // The format check is wider than Meta's current 32 hex characters on
+    // purpose: a differently shaped secret must be tried before it is refused.
+    if (app_secret !== undefined && String(app_secret).trim()) {
+      const plain = String(app_secret).trim();
+      if (!/^[A-Za-z0-9_-]{16,128}$/.test(plain)) {
+        return res.status(400).json({ success: false, message: 'A Meta App Secret is 16–128 letters, digits, dashes or underscores' });
+      }
+      try {
+        data.app_secret_cipher = wa.sealSecret(plain);
+      } catch (err) {
+        return res.status(503).json({
+          success: false,
+          message: 'WHATSAPP_ENCRYPTION_KEY is not set on this server, so the app secret cannot be stored',
+          code: 'ENCRYPTION_KEY_MISSING',
+        });
+      }
+    }
+
+    // Facts read from Meta belong to the number they were read from, so a new
+    // number id retires them rather than letting the card show the old one.
+    if (data.phone_number_id !== undefined && data.phone_number_id !== account.phone_number_id) {
+      Object.assign(data, {
+        display_phone_number: null,
+        verified_name: null,
+        quality_rating: null,
+        verified_at: null,
+        last_check_at: null,
+        failure_reason: null,
+      });
+    }
+
+    // This route never invents or clears a connection: status only moves through
+    // Connect, Disconnect and the live re-check, and the wizard's stage is
+    // derived from the row. Emptying the number is the one retirement here.
+    const nextPhone = data.phone_number_id !== undefined ? data.phone_number_id : account.phone_number_id;
+    if (!nextPhone) data.status = 'disconnected';
+
+    const updated = await prisma.whatsAppAccount.update({ where: { id: account.id }, data });
+    res.json({ success: true, data: accountView(updated) });
+  } catch (err) { next(err); }
+});
+
+/**
+ * Re-asks Graph about the stored credentials. Delegates to the service so the
+ * verdict, the TTL and the error sentence all land in one place.
+ */
+router.post('/account/verify', ...admin, async (req, res, next) => {
+  try {
+    const account = await wa.getAccount();
+    const verdict = await wa.status(account, { force: true });
+    const fresh = await wa.getAccount();
+
+    if (verdict.state === 'error') {
+      return res.status(502).json({
+        success: false,
+        code: 'META_REJECTED',
+        message: verdict.reason || 'Meta no longer accepts these credentials',
+        data: { ...verdict, stage: wa.stageOf(fresh), account: accountView(fresh) },
+      });
+    }
+
+    res.json({ success: true, data: { ...verdict, stage: wa.stageOf(fresh), account: accountView(fresh) } });
+  } catch (err) { next(err); }
+});
+
+router.post('/account/disconnect', ...admin, async (req, res, next) => {
+  try {
+    const account = await wa.getAccount();
+    const updated = await prisma.whatsAppAccount.update({
+      where: { id: account.id },
+      data: {
+        access_token: null,
+        access_token_cipher: null,
+        verify_token: null,
+        verify_token_cipher: null,
+        // The app secret belongs to the Meta app rather than this number, so it
+        // stays: reconnecting must not need it typed in again.
+        status: 'disconnected',
+        last_error: null,
+        failure_reason: null,
+        // The handshake is proof of a connection that no longer exists.
+        webhook_verified_at: null,
+        last_event_at: null,
+        event_count: 0,
+        token_expires_at: null,
+        display_phone_number: null,
+        verified_name: null,
+        quality_rating: null,
+      },
+    });
+    res.json({ success: true, data: accountView(updated) });
+  } catch (err) { next(err); }
+});
+
+/**
+ * Issues a new verify token. The old one stops matching immediately, so the
+ * handshake proof is cleared too — the screen goes back to "paste this into
+ * Meta" rather than claiming a connection it cannot prove.
+ */
+router.post('/verify-token/rotate', ...admin, async (req, res, next) => {
+  try {
+    const account = await wa.getAccount();
+    const { verifyToken, row } = await wa.rotateVerifyToken(account);
+    res.json({
+      success: true,
+      data: { rotated: true, verify_token: verifyToken, account: accountView(row) },
+    });
+  } catch (err) { next(err); }
+});
+
+/** Re-runs `subscribed_apps` without touching the credentials. */
+router.post('/account/subscribe', ...admin, async (req, res, next) => {
+  try {
+    const account = await wa.getAccount();
+    await wa.subscribeAccount(account);
+    res.json({
+      success: true,
+      message: 'This app is subscribed to the WhatsApp account, so deliveries will arrive',
+    });
+  } catch (err) {
+    if (err instanceof wa.WhatsappError) {
+      return res.status(502).json({ success: false, message: err.message, code: err.code });
+    }
+    next(err);
+  }
+});
+
+/** Cached liveness — what the sidebar chip and the live card read. */
+router.get('/status', ...admin, async (req, res, next) => {
+  try {
+    const account = await wa.getAccount();
+    const verdict = await wa.status(account);
+    res.json({ success: true, data: { ...verdict, stage: wa.stageOf(account) } });
+  } catch (err) { next(err); }
+});
+
+/** The same re-check, forced past the cache. */
+router.post('/check', ...admin, async (req, res, next) => {
+  try {
+    const account = await wa.getAccount();
+    const verdict = await wa.status(account, { force: true });
+    const fresh = await wa.getAccount();
+    res.json({ success: true, data: { ...verdict, stage: wa.stageOf(fresh), account: accountView(fresh) } });
+  } catch (err) { next(err); }
+});
+
+/**
+ * Repeats Meta's own handshake against the public callback URL.
+ *
+ * Meta answers a failed validation with one opaque sentence, which cannot say
+ * whether the URL is unreachable, the token drifted, or the path is wrong. This
+ * asks the same question from inside the server and reports the status code and
+ * whether the challenge came back — the three failures become distinguishable.
+ */
+router.post('/check/webhook', ...admin, async (req, res, next) => {
+  try {
+    const url = publicWebhookUrl();
+    if (!url) {
+      return res.status(409).json({
+        success: false,
+        code: 'URL_NOT_SET',
+        message: 'WHATSAPP_WEBHOOK_PUBLIC_URL is not set on this server, so Meta has no address to call.',
+      });
+    }
+
+    const account = await wa.getAccount();
+    // Exactly the order the GET handler uses, so the probe cannot pass while
+    // Meta's real handshake would fail.
+    const token = wa.verifyTokenOf(account)
+      || process.env.WHATSAPP_WEBHOOK_VERIFY_TOKEN
+      || process.env.WHATSAPP_VERIFY_TOKEN
+      || '';
+
+    if (!token) {
+      return res.status(409).json({
+        success: false,
+        code: 'NO_TOKEN',
+        message: 'No verify token exists yet — issue one, then paste it into Meta.',
+      });
+    }
+
+    const challenge = `probe-${crypto.randomBytes(6).toString('hex')}`;
+    const target = `${url}?hub.mode=subscribe&hub.verify_token=${encodeURIComponent(token)}&hub.challenge=${challenge}`;
+
+    let answer;
+    try {
+      answer = await fetch(target, { method: 'GET', signal: AbortSignal.timeout(12000) });
+    } catch (err) {
+      return res.status(502).json({
+        success: false,
+        code: 'UNREACHABLE',
+        message: `The callback URL could not be reached from this server (${err.message}). Meta will fail the same way — check the domain and that the deployment is up.`,
+        data: { url },
+      });
+    }
+
+    const echoed = (await answer.text().catch(() => '')).trim() === challenge;
+    const ok = answer.status === 200 && echoed;
+
+    res.json({
+      success: true,
+      data: {
+        ok,
+        status: answer.status,
+        echoed,
+        url,
+        message: ok
+          ? 'The callback URL echoes the challenge with this verify token, so Meta will validate this pair.'
+          : answer.status === 403
+            ? 'The URL answered 403: the token Meta was given is not the one this server accepts. Copy the verify token from this screen into Meta.'
+            : `The URL answered ${answer.status} without echoing the challenge, so Meta cannot validate it.`,
+      },
+    });
+  } catch (err) { next(err); }
+});
+
+// ── Business profile ────────────────────────────────────────────────────────
+
+router.get('/profile', ...admin, async (req, res, next) => {
+  try { res.json({ success: true, data: withId(await ensureProfile()) }); } catch (err) { next(err); }
+});
+
+router.put('/profile', ...admin, async (req, res, next) => {
+  try {
+    await ensureProfile();
+    const { display_name, about, address, hours, website } = req.body;
+    const data = {};
+    if (display_name !== undefined) data.display_name = String(display_name).slice(0, 120);
+    if (about !== undefined) data.about = String(about).slice(0, 500);
+    if (address !== undefined) data.address = String(address).slice(0, 300);
+    if (hours !== undefined) data.hours = String(hours).slice(0, 300);
+    if (website !== undefined) data.website = String(website).slice(0, 300);
+
+    const saved = await prisma.whatsAppProfile.update({ where: { id: 'profile' }, data });
+
+    // Pushing to Meta is best-effort: the row is the source of truth here and a
+    // missing connection must not lose what the operator just typed.
+    let synced = false;
+    let syncError = null;
+    const account = await wa.getAccount();
+    if (wa.canSend(account)) {
+      try {
+        await wa.pushProfile(account, saved);
+        synced = true;
+      } catch (err) {
+        syncError = err.message;
+      }
+    }
+
+    res.json({ success: true, data: { ...withId(saved), synced, sync_error: syncError } });
+  } catch (err) { next(err); }
+});
+
+// ── Assistant settings ──────────────────────────────────────────────────────
+
+router.get('/settings', ...admin, async (req, res, next) => {
+  try {
+    const settings = await ensureSettings();
+    res.json({ success: true, data: { ...withId(settings), ai_configured: wa.aiConfigured(), provider: wa.aiVendor()?.name || null } });
+  } catch (err) { next(err); }
+});
+
+router.put('/settings', ...admin, async (req, res, next) => {
+  try {
+    await ensureSettings();
+    const { ai_enabled, auto_reply, business_hours_only, ai_tone, greeting, knowledge } = req.body;
+    const data = {};
+    if (ai_enabled !== undefined) data.ai_enabled = Boolean(ai_enabled);
+    if (auto_reply !== undefined) data.auto_reply = Boolean(auto_reply);
+    if (business_hours_only !== undefined) data.business_hours_only = Boolean(business_hours_only);
+    if (ai_tone !== undefined) data.ai_tone = String(ai_tone).slice(0, 40);
+    if (greeting !== undefined) data.greeting = String(greeting).slice(0, 500);
+    if (knowledge !== undefined) data.knowledge = String(knowledge).slice(0, 8000);
+
+    const saved = await prisma.whatsAppSettings.update({ where: { id: 'settings' }, data });
+    res.json({ success: true, data: { ...withId(saved), ai_configured: wa.aiConfigured() } });
+  } catch (err) { next(err); }
+});
+
+/** The AI screen needs its own read: switches plus what the model will be told. */
+router.get('/ai', ...admin, async (req, res, next) => {
+  try {
+    const [settings, account, aiMessages] = await Promise.all([
+      ensureSettings(),
+      wa.getAccount(),
+      prisma.whatsAppMessage.count({ where: { message_type: 'ai', direction: 'out' } }),
+    ]);
+    res.json({
+      success: true,
+      data: {
+        settings: withId(settings),
+        configured: wa.aiConfigured(),
+        provider: wa.aiVendor()?.name || null,
+        business_name: account.business_name || '',
+        ai_messages_sent: aiMessages,
+        knowledge_chars: (settings.knowledge || '').length,
+      },
+    });
+  } catch (err) { next(err); }
+});
+
+/** Asks the assistant without sending — this is the screen's "try it" button. */
+router.post('/ai/test', ...admin, async (req, res, next) => {
+  try {
+    const question = String(req.body?.question || '').trim();
+    if (!question) return res.status(400).json({ success: false, message: 'Ask a question first' });
+
+    const [settings, account] = await Promise.all([ensureSettings(), wa.getAccount()]);
+    const answer = await wa.aiReply({ question, settings, businessName: account.business_name });
+    res.json({
+      success: true,
+      data: {
+        reply: answer.text,
+        provider: answer.provider,
+        configured: answer.configured,
+        degraded: !answer.ok,
+        detail: answer.detail || null,
+      },
+    });
+  } catch (err) { next(err); }
+});
+
+// ── Templates ───────────────────────────────────────────────────────────────
+
+router.get('/templates', ...admin, async (req, res, next) => {
+  try {
+    const rows = await prisma.whatsAppTemplate.findMany({ orderBy: { created_at: 'desc' } });
+    res.json({ success: true, data: withIds(rows) });
+  } catch (err) { next(err); }
+});
+
+/** Shares the field list between POST and PUT so both accept the same body. */
+const templateData = (body) => {
+  const data = {};
+  if (body.name !== undefined) data.name = String(body.name).trim();
+  if (body.category !== undefined) data.category = String(body.category).toUpperCase();
+  if (body.language !== undefined) data.language = String(body.language).trim() || 'en';
+  if (body.header !== undefined) data.header = String(body.header).slice(0, 300);
+  if (body.body !== undefined) data.body = String(body.body);
+  if (body.footer !== undefined) data.footer = String(body.footer).slice(0, 300);
+  if (body.variables !== undefined) data.variables = Array.isArray(body.variables) ? body.variables.map(String) : [];
+  if (body.status !== undefined) data.status = String(body.status);
+  return data;
+};
+
+router.post('/templates', ...admin, async (req, res, next) => {
+  try {
+    const data = templateData(req.body);
+    if (!data.name) return res.status(400).json({ success: false, message: 'Template name is required' });
+    if (!data.body) return res.status(400).json({ success: false, message: 'Template body is required' });
+
+    try {
+      const created = await prisma.whatsAppTemplate.create({ data });
+      return res.status(201).json({ success: true, data: withId(created) });
+    } catch (err) {
+      if (isDuplicate(err)) return res.status(409).json({ success: false, message: 'A template with that name and language already exists' });
+      throw err;
+    }
+  } catch (err) { next(err); }
+});
+
+router.put('/templates/:id', ...admin, async (req, res, next) => {
+  try {
+    let updated;
+    try {
+      updated = await prisma.whatsAppTemplate.update({ where: { id: req.params.id }, data: templateData(req.body) });
+    } catch (err) {
+      if (isNotFound(err)) return res.status(404).json({ success: false, message: 'Template not found' });
+      if (isDuplicate(err)) return res.status(409).json({ success: false, message: 'A template with that name and language already exists' });
+      throw err;
+    }
+    res.json({ success: true, data: withId(updated) });
+  } catch (err) { next(err); }
+});
+
+router.delete('/templates/:id', ...admin, async (req, res, next) => {
+  try {
+    await prisma.whatsAppTemplate.deleteMany({ where: { id: req.params.id } });
+    res.json({ success: true, message: 'Template deleted' });
+  } catch (err) { next(err); }
+});
+
+// ── Campaigns ───────────────────────────────────────────────────────────────
+
+router.get('/campaigns', ...admin, async (req, res, next) => {
+  try {
+    const rows = await prisma.whatsAppCampaign.findMany({
+      orderBy: { created_at: 'desc' },
+      include: { template: true },
+    });
+    res.json({
+      success: true,
+      data: withIds(rows.map(({ template, ...rest }) => ({ ...rest, template_name: template?.name || null }))),
+    });
+  } catch (err) { next(err); }
+});
+
+const campaignData = (body) => {
+  const data = {};
+  if (body.name !== undefined) data.name = String(body.name).trim();
+  if (body.template_id !== undefined) data.template_id = body.template_id ? String(body.template_id) : null;
+  if (body.audience_tag !== undefined) data.audience_tag = String(body.audience_tag).trim();
+  if (body.scheduled_at !== undefined) data.scheduled_at = body.scheduled_at ? new Date(body.scheduled_at) : null;
+  if (body.status !== undefined) data.status = String(body.status);
+  return data;
+};
+
+router.post('/campaigns', ...admin, async (req, res, next) => {
+  try {
+    const data = campaignData(req.body);
+    if (!data.name) return res.status(400).json({ success: false, message: 'Campaign name is required' });
+    const created = await prisma.whatsAppCampaign.create({ data });
+    res.status(201).json({ success: true, data: withId(created) });
+  } catch (err) { next(err); }
+});
+
+router.put('/campaigns/:id', ...admin, async (req, res, next) => {
+  try {
+    let updated;
+    try {
+      updated = await prisma.whatsAppCampaign.update({ where: { id: req.params.id }, data: campaignData(req.body) });
+    } catch (err) {
+      if (isNotFound(err)) return res.status(404).json({ success: false, message: 'Campaign not found' });
+      throw err;
+    }
+    res.json({ success: true, data: withId(updated) });
+  } catch (err) { next(err); }
+});
+
+router.delete('/campaigns/:id', ...admin, async (req, res, next) => {
+  try {
+    await prisma.whatsAppCampaign.deleteMany({ where: { id: req.params.id } });
+    res.json({ success: true, message: 'Campaign deleted' });
+  } catch (err) { next(err); }
+});
+
+/**
+ * Sends the campaign's template to its audience now.
+ *
+ * The audience is every contact, or the contacts carrying `audience_tag`.
+ * Counts are written back from what Meta actually answered — a campaign that
+ * fails half way reports that, rather than a cheerful "sent".
+ */
+router.post('/campaigns/:id/send', ...admin, async (req, res, next) => {
+  try {
+    const campaign = await prisma.whatsAppCampaign.findUnique({
+      where: { id: req.params.id },
+      include: { template: true },
+    });
+    if (!campaign) return res.status(404).json({ success: false, message: 'Campaign not found' });
+    if (!campaign.template) return res.status(400).json({ success: false, message: 'Attach a template before sending' });
+
+    const account = await wa.getAccount();
+    if (!wa.canSend(account)) {
+      return res.status(409).json({ success: false, message: 'Connect WhatsApp before sending a campaign', code: 'WHATSAPP_NOT_CONNECTED' });
+    }
+
+    const audience = await prisma.whatsAppContact.findMany({
+      where: campaign.audience_tag ? { tags: { has: campaign.audience_tag } } : {},
+      take: 500,
+    });
+    if (audience.length === 0) {
+      return res.status(400).json({ success: false, message: 'No contacts match this campaign audience' });
+    }
+
+    // Meta rejects a template send whose parameter count disagrees with the
+    // template body, so the values follow `template.variables` order and then
+    // the placeholder count — never a single hardcoded name.
+    const paramsFor = (template, contact) => {
+      const placeholders = String(template.body || '').match(/\{\{\s*\d+\s*\}\}/g) || [];
+      const names = Array.isArray(template.variables) ? template.variables : [];
+      const size = Math.max(placeholders.length, names.length);
+      if (!size) return [];
+      return Array.from({ length: size }, (_, index) => {
+        const name = String(names[index] || '').toLowerCase();
+        if (name === 'phone' || name === 'mobile') return contact.phone || '';
+        // Anything the campaign cannot source from the contact row still needs
+        // a value Meta will accept; the contact's name is the safest stand-in.
+        return contact.name || 'there';
+      });
+    };
+
+    await prisma.whatsAppCampaign.update({ where: { id: campaign.id }, data: { status: 'sending' } });
+
+    let delivered = 0;
+    let failed = 0;
+    let firstError = null;
+
+    for (const contact of audience) {
+      try {
+        await wa.sendTemplate(account, contact.phone, campaign.template, paramsFor(campaign.template, contact));
+        delivered += 1;
+      } catch (err) {
+        failed += 1;
+        if (!firstError) firstError = err.message;
+      }
+    }
+
+    const updated = await prisma.whatsAppCampaign.update({
+      where: { id: campaign.id },
+      data: {
+        status: failed && !delivered ? 'failed' : 'sent',
+        recipients: audience.length,
+        delivered,
+        failed,
+      },
+    });
+
+    res.json({
+      success: true,
+      data: { ...withId(updated), error: firstError },
+      message: `${delivered} of ${audience.length} delivered${failed ? `, ${failed} failed` : ''}`,
+    });
+  } catch (err) { next(err); }
+});
+
+// ── Chat bots ───────────────────────────────────────────────────────────────
+
+router.get('/bots', ...admin, async (req, res, next) => {
+  try {
+    const rows = await prisma.whatsAppBot.findMany({ orderBy: { created_at: 'desc' } });
+    res.json({ success: true, data: withIds(rows) });
+  } catch (err) { next(err); }
+});
+
+const botData = (body) => {
+  const data = {};
+  if (body.name !== undefined) data.name = String(body.name).trim();
+  if (body.keyword !== undefined) data.keyword = String(body.keyword).trim();
+  if (body.trigger_type !== undefined) data.trigger_type = String(body.trigger_type);
+  if (body.reply !== undefined) data.reply = String(body.reply);
+  if (body.enabled !== undefined) data.enabled = Boolean(body.enabled);
+  return data;
+};
+
+router.post('/bots', ...admin, async (req, res, next) => {
+  try {
+    const data = botData(req.body);
+    if (!data.name) return res.status(400).json({ success: false, message: 'Bot name is required' });
+    if (!data.reply) return res.status(400).json({ success: false, message: 'Bot reply is required' });
+    const created = await prisma.whatsAppBot.create({ data });
+    res.status(201).json({ success: true, data: withId(created) });
+  } catch (err) { next(err); }
+});
+
+router.put('/bots/:id', ...admin, async (req, res, next) => {
+  try {
+    let updated;
+    try {
+      updated = await prisma.whatsAppBot.update({ where: { id: req.params.id }, data: botData(req.body) });
+    } catch (err) {
+      if (isNotFound(err)) return res.status(404).json({ success: false, message: 'Bot not found' });
+      throw err;
+    }
+    res.json({ success: true, data: withId(updated) });
+  } catch (err) { next(err); }
+});
+
+router.delete('/bots/:id', ...admin, async (req, res, next) => {
+  try {
+    await prisma.whatsAppBot.deleteMany({ where: { id: req.params.id } });
+    res.json({ success: true, message: 'Bot deleted' });
+  } catch (err) { next(err); }
+});
+
+// ── Contacts ────────────────────────────────────────────────────────────────
+
+router.get('/contacts', ...admin, async (req, res, next) => {
+  try {
+    const search = String(req.query.search || '').trim();
+    const rows = await prisma.whatsAppContact.findMany({
+      where: search
+        ? { OR: [{ name: { contains: search, mode: 'insensitive' } }, { phone: { contains: search } }] }
+        : {},
+      orderBy: { created_at: 'desc' },
+      take: 300,
+      include: { _count: { select: { conversations: true } } },
+    });
+    res.json({ success: true, data: withIds(rows) });
+  } catch (err) { next(err); }
+});
+
+router.post('/contacts', ...admin, async (req, res, next) => {
+  try {
+    const phone = wa.normalizePhone(req.body?.phone);
+    if (!phone) return res.status(400).json({ success: false, message: 'A phone number is required' });
+    try {
+      const created = await prisma.whatsAppContact.create({
+        data: {
+          phone,
+          name: String(req.body?.name || '').trim(),
+          email: req.body?.email ? String(req.body.email).trim() : null,
+          tags: Array.isArray(req.body?.tags) ? req.body.tags.map(String) : [],
+          notes: String(req.body?.notes || ''),
+        },
+      });
+      res.status(201).json({ success: true, data: withId(created) });
+    } catch (err) {
+      if (isDuplicate(err)) return res.status(409).json({ success: false, message: 'That phone number is already saved' });
+      throw err;
+    }
+  } catch (err) { next(err); }
+});
+
+router.put('/contacts/:id', ...admin, async (req, res, next) => {
+  try {
+    const data = {};
+    if (req.body?.phone !== undefined) data.phone = wa.normalizePhone(req.body.phone);
+    if (req.body?.name !== undefined) data.name = String(req.body.name).trim();
+    if (req.body?.email !== undefined) data.email = req.body.email ? String(req.body.email).trim() : null;
+    if (req.body?.tags !== undefined) data.tags = Array.isArray(req.body.tags) ? req.body.tags.map(String) : [];
+    if (req.body?.notes !== undefined) data.notes = String(req.body.notes);
+
+    let updated;
+    try {
+      updated = await prisma.whatsAppContact.update({ where: { id: req.params.id }, data });
+    } catch (err) {
+      if (isNotFound(err)) return res.status(404).json({ success: false, message: 'Contact not found' });
+      if (isDuplicate(err)) return res.status(409).json({ success: false, message: 'That phone number is already saved' });
+      throw err;
+    }
+    res.json({ success: true, data: withId(updated) });
+  } catch (err) { next(err); }
+});
+
+router.delete('/contacts/:id', ...admin, async (req, res, next) => {
+  try {
+    await prisma.whatsAppContact.deleteMany({ where: { id: req.params.id } });
+    res.json({ success: true, message: 'Contact deleted' });
+  } catch (err) { next(err); }
+});
+
+// ── Inbox ───────────────────────────────────────────────────────────────────
+
+router.get('/inbox', ...admin, async (req, res, next) => {
+  try {
+    const status = String(req.query.status || '').trim();
+    const rows = await prisma.whatsAppConversation.findMany({
+      where: status ? { status } : {},
+      orderBy: { last_message_at: 'desc' },
+      take: 200,
+      include: { contact: true, messages: { orderBy: { created_at: 'desc' }, take: 1 } },
+    });
+    res.json({
+      success: true,
+      data: withIds(rows.map(({ messages, ...rest }) => ({ ...rest, last_message: messages[0] || null }))),
+    });
+  } catch (err) { next(err); }
+});
+
+router.get('/inbox/:id', ...admin, async (req, res, next) => {
+  try {
+    const conversation = await prisma.whatsAppConversation.findUnique({
+      where: { id: req.params.id },
+      include: { contact: true, messages: { orderBy: { created_at: 'asc' }, take: 300 } },
+    });
+    if (!conversation) return res.status(404).json({ success: false, message: 'Conversation not found' });
+    res.json({ success: true, data: withId(conversation) });
+  } catch (err) { next(err); }
+});
+
+/** Clears the unread badge; called when the thread opens. */
+router.post('/inbox/:id/read', ...admin, async (req, res, next) => {
+  try {
+    await prisma.whatsAppConversation.updateMany({ where: { id: req.params.id }, data: { unread: 0 } });
+    res.json({ success: true });
+  } catch (err) { next(err); }
+});
+
+router.patch('/inbox/:id', ...admin, async (req, res, next) => {
+  try {
+    const data = {};
+    if (req.body?.status !== undefined) data.status = ['open', 'closed'].includes(req.body.status) ? req.body.status : 'open';
+    if (req.body?.unread !== undefined) data.unread = Math.max(0, Number(req.body.unread) || 0);
+    const updated = await prisma.whatsAppConversation.update({ where: { id: req.params.id }, data });
+    res.json({ success: true, data: withId(updated) });
+  } catch (err) {
+    if (isNotFound(err)) return res.status(404).json({ success: false, message: 'Conversation not found' });
+    next(err);
+  }
+});
+
+/** One send path for both the manual reply and the assistant draft. */
+const sendReply = async ({ conversationId, text, type }) => {
+  const conversation = await prisma.whatsAppConversation.findUnique({
+    where: { id: conversationId },
+    include: { contact: true },
+  });
+  if (!conversation) {
+    const err = new Error('Conversation not found');
+    err.status = 404;
+    throw err;
+  }
+
+  const account = await wa.getAccount();
+  let metaId = null;
+  let status = 'sent';
+  let error = null;
+
+  // Free-form text is only allowed inside the window the customer's last message
+  // opened. Outside it the refusal is recorded on the row rather than thrown, so
+  // the thread shows the reason and what to do instead.
+  const lastInbound = await prisma.whatsAppMessage.findFirst({
+    where: { conversation_id: conversation.id, direction: 'in' },
+    orderBy: { created_at: 'desc' },
+    select: { created_at: true },
+  });
+  const windowOpen = Boolean(lastInbound)
+    && Date.now() - new Date(lastInbound.created_at).getTime() < CUSTOMER_WINDOW_MS;
+
+  if (!windowOpen) {
+    status = 'failed';
+    error = 'Outside the 24-hour window — send an approved template instead.';
+  } else {
+    try {
+      metaId = await wa.sendText(account, conversation.contact.phone, text);
+    } catch (err) {
+      status = 'failed';
+      error = err.message;
+    }
+  }
+
+  const row = await prisma.whatsAppMessage.create({
+    data: { conversation_id: conversation.id, direction: 'out', body: text, message_type: type, status, error, meta_id: metaId },
+  });
+  await prisma.whatsAppConversation.update({ where: { id: conversation.id }, data: { last_message_at: new Date() } });
+
+  return { message: row, delivered: status === 'sent', error };
+};
+
+router.post('/inbox/:id/reply', ...admin, async (req, res, next) => {
+  try {
+    const text = String(req.body?.text || '').trim();
+    if (!text) return res.status(400).json({ success: false, message: 'A reply needs text' });
+
+    try {
+      const result = await sendReply({ conversationId: req.params.id, text, type: 'text' });
+      res.status(201).json({ success: true, data: { ...withId(result.message), delivered: result.delivered, error: result.error } });
+    } catch (err) {
+      if (err.status === 404) return res.status(404).json({ success: false, message: err.message });
+      throw err;
+    }
+  } catch (err) { next(err); }
+});
+
+router.post('/inbox/:id/ai-reply', ...admin, async (req, res, next) => {
+  try {
+    const conversation = await prisma.whatsAppConversation.findUnique({
+      where: { id: req.params.id },
+      include: { contact: true },
+    });
+    if (!conversation) return res.status(404).json({ success: false, message: 'Conversation not found' });
+
+    const [settings, account, history] = await Promise.all([
+      ensureSettings(),
+      wa.getAccount(),
+      prisma.whatsAppMessage.findMany({
+        where: { conversation_id: conversation.id },
+        orderBy: { created_at: 'desc' },
+        take: 10,
+        select: { direction: true, body: true },
+      }),
+    ]);
+
+    const lastInbound = history.find((row) => row.direction === 'in');
+    const answer = await wa.aiReply({
+      question: req.body?.question || lastInbound?.body || '',
+      settings,
+      history: history.reverse(),
+      businessName: account.business_name,
+    });
+
+    const result = await sendReply({ conversationId: conversation.id, text: answer.text, type: 'ai' });
+    res.status(201).json({
+      success: true,
+      data: {
+        ...withId(result.message),
+        delivered: result.delivered,
+        error: result.error,
+        provider: answer.provider,
+        configured: answer.configured,
+        degraded: !answer.ok,
+      },
+    });
+  } catch (err) { next(err); }
+});
+
+// ── Analytics ───────────────────────────────────────────────────────────────
+
+router.get('/analytics', ...admin, async (req, res, next) => {
+  try {
+    const days = Math.min(90, Math.max(7, Number(req.query.days) || 30));
+    const since = new Date(Date.now() - (days - 1) * 86400000);
+    since.setHours(0, 0, 0, 0);
+
+    const [messages, campaigns, bots, conversations, templates, contacts] = await Promise.all([
+      prisma.whatsAppMessage.findMany({
+        where: { created_at: { gte: since } },
+        select: { direction: true, status: true, message_type: true, created_at: true },
+      }),
+      prisma.whatsAppCampaign.findMany({ select: { status: true, recipients: true, delivered: true, failed: true } }),
+      prisma.whatsAppBot.findMany({ select: { name: true, hits: true }, orderBy: { hits: 'desc' }, take: 5 }),
+      prisma.whatsAppConversation.findMany({ select: { status: true, unread: true } }),
+      prisma.whatsAppTemplate.groupBy({ by: ['status'], _count: { _all: true } }),
+      prisma.whatsAppContact.count(),
+    ]);
+
+    const dayKey = (date) => date.toISOString().slice(0, 10);
+    const series = [];
+    for (let index = days - 1; index >= 0; index -= 1) {
+      const date = new Date(Date.now() - index * 86400000);
+      series.push({ day: dayKey(date), inbound: 0, outbound: 0 });
+    }
+    const byDay = new Map(series.map((point) => [point.day, point]));
+
+    const statusCounts = {};
+    const typeCounts = {};
+    let inbound = 0;
+    let outbound = 0;
+
+    for (const row of messages) {
+      const bucket = byDay.get(dayKey(row.created_at));
+      if (row.direction === 'in') {
+        inbound += 1;
+        if (bucket) bucket.inbound += 1;
+      } else {
+        outbound += 1;
+        if (bucket) bucket.outbound += 1;
+        statusCounts[row.status] = (statusCounts[row.status] || 0) + 1;
+      }
+      typeCounts[row.message_type] = (typeCounts[row.message_type] || 0) + 1;
+    }
+
+    const delivered = (statusCounts.delivered || 0) + (statusCounts.read || 0);
+    const campaignTotals = campaigns.reduce((acc, row) => ({
+      recipients: acc.recipients + row.recipients,
+      delivered: acc.delivered + row.delivered,
+      failed: acc.failed + row.failed,
+    }), { recipients: 0, delivered: 0, failed: 0 });
+
+    res.json({
+      success: true,
+      data: {
+        window_days: days,
+        totals: {
+          inbound,
+          outbound,
+          contacts,
+          open_conversations: conversations.filter((row) => row.status === 'open').length,
+          unread: conversations.reduce((total, row) => total + row.unread, 0),
+          delivered,
+          delivery_rate: outbound ? Math.round((delivered / outbound) * 100) : 0,
+        },
+        series,
+        status_breakdown: statusCounts,
+        type_breakdown: typeCounts,
+        campaigns: {
+          total: campaigns.length,
+          draft: campaigns.filter((row) => row.status === 'draft').length,
+          sent: campaigns.filter((row) => row.status === 'sent').length,
+          ...campaignTotals,
+        },
+        templates_by_status: templates.map((row) => ({ status: row.status, count: row._count._all })),
+        top_bots: bots.filter((row) => row.hits > 0),
+        ai_configured: wa.aiConfigured(),
+      },
+    });
+  } catch (err) { next(err); }
+});
+
+// ── Team & permissions ──────────────────────────────────────────────────────
+
+router.get('/team', ...admin, async (req, res, next) => {
+  try {
+    const members = await prisma.whatsAppTeamMember.findMany({ orderBy: { created_at: 'asc' } });
+    if (members.length === 0) return res.json({ success: true, data: [] });
+
+    const users = await prisma.user.findMany({
+      where: { id: { in: members.map((row) => row.user_id) } },
+      select: { id: true, name: true, email: true, role: true, is_active: true },
+    });
+    const byId = new Map(users.map((user) => [user.id, user]));
+
+    res.json({
+      success: true,
+      data: withIds(members.map((member) => {
+        const user = byId.get(member.user_id);
+        return {
+          ...member,
+          name: user?.name || 'Removed staff',
+          email: user?.email || '',
+          erp_role: user?.role || null,
+          is_active: user?.is_active ?? false,
+        };
+      })),
+    });
+  } catch (err) { next(err); }
+});
+
+/** Staff selectable for the team list — everyone active who is not added yet. */
+router.get('/team/candidates', ...admin, async (req, res, next) => {
+  try {
+    const added = await prisma.whatsAppTeamMember.findMany({ select: { user_id: true } });
+    const users = await prisma.user.findMany({
+      where: {
+        is_active: true,
+        role: { in: ['owner', 'manager', 'waiter', 'chef', 'delivery'] },
+        id: { notIn: added.map((row) => row.user_id) },
+      },
+      select: { id: true, name: true, email: true, role: true },
+      orderBy: { name: 'asc' },
+    });
+    res.json({ success: true, data: withIds(users) });
+  } catch (err) { next(err); }
+});
+
+router.post('/team', ...admin, async (req, res, next) => {
+  try {
+    const userId = String(req.body?.user_id || '').trim();
+    const role = ['admin', 'agent', 'viewer'].includes(req.body?.role) ? req.body.role : 'agent';
+    if (!userId) return res.status(400).json({ success: false, message: 'Pick a staff member' });
+
+    const user = await prisma.user.findUnique({ where: { id: userId }, select: { id: true, name: true, email: true, role: true } });
+    if (!user) return res.status(404).json({ success: false, message: 'Staff member not found' });
+
+    try {
+      const created = await prisma.whatsAppTeamMember.create({ data: { user_id: userId, role } });
+      res.status(201).json({ success: true, data: withId({ ...created, name: user.name, email: user.email, erp_role: user.role }) });
+    } catch (err) {
+      if (isDuplicate(err)) return res.status(409).json({ success: false, message: 'That staff member is already on the WhatsApp team' });
+      throw err;
+    }
+  } catch (err) { next(err); }
+});
+
+router.put('/team/:id', ...admin, async (req, res, next) => {
+  try {
+    if (!['admin', 'agent', 'viewer'].includes(req.body?.role)) {
+      return res.status(400).json({ success: false, message: 'Role must be admin, agent or viewer' });
+    }
+    let updated;
+    try {
+      updated = await prisma.whatsAppTeamMember.update({ where: { id: req.params.id }, data: { role: req.body.role } });
+    } catch (err) {
+      if (isNotFound(err)) return res.status(404).json({ success: false, message: 'Team member not found' });
+      throw err;
+    }
+    res.json({ success: true, data: withId(updated) });
+  } catch (err) { next(err); }
+});
+
+router.delete('/team/:id', ...admin, async (req, res, next) => {
+  try {
+    await prisma.whatsAppTeamMember.deleteMany({ where: { id: req.params.id } });
+    res.json({ success: true, message: 'Removed from the WhatsApp team' });
+  } catch (err) { next(err); }
+});
+
+module.exports = router;

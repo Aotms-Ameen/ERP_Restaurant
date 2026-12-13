@@ -1,0 +1,1 @@
+Single-process Express server that wires per-domain route modules, a shared Prisma-on-Supabase client, global middleware, and two cron-like background jobs into one /api/* REST surface.

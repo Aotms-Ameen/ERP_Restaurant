@@ -1,0 +1,1 @@
+Requires `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, and optionally `RAZORPAY_WEBHOOK_SECRET` environment variables. The webhook endpoint must be mounted with `express.raw()` before `express.json()` (documented in the route comment) so the HMAC is computed over the exact byte payload Razorpay sends.

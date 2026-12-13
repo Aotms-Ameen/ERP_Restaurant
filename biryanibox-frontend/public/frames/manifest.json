@@ -1,0 +1,15 @@
+{
+  "background": "#FBF7EF",
+  "desktop": {
+    "count": 145,
+    "width": 1200,
+    "height": 720,
+    "path": "/frames/desktop"
+  },
+  "mobile": {
+    "count": 73,
+    "width": 720,
+    "height": 432,
+    "path": "/frames/mobile"
+  }
+}

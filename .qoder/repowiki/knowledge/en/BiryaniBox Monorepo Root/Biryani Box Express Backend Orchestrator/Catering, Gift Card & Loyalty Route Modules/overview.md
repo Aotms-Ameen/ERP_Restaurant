@@ -1,0 +1,1 @@
+Express Router modules exposing REST endpoints for catering order management, gift card issuance/redeem/validate, and loyalty points earning/redeeming/referral backed by Prisma on Postgres.

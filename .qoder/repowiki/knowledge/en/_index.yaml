@@ -1,0 +1,146 @@
+# 知识卡导出索引文件
+schema_version: 1
+locale: en-US
+branch: main
+nodes_managed: true
+exported_at: "2026-12-07T06:50:41Z"
+modules:
+    "":
+        dir_name: BiryaniBox Monorepo Root
+        title: BiryaniBox Monorepo Root
+        scope:
+            - .gitignore
+            - package.json
+            - package-lock.json
+        source_files: []
+        children:
+            - aotms_marketing_site
+            - biryani_box_backend
+            - biryani_box_frontend
+        depends_on: []
+        related_to: []
+    aotms_marketing_site:
+        dir_name: AOTMS Marketing Site — Biryani Brand Landing & Order Page
+        title: AOTMS Marketing Site — Biryani Brand Landing & Order Page
+        scope:
+            - AOTMS/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    biryani_box_backend:
+        dir_name: Biryani Box Express Backend Orchestrator
+        title: Biryani Box Express Backend Orchestrator
+        scope:
+            - biryanibox-backend/
+        source_files: []
+        children:
+            - biryani_box_backend/auth_users
+            - biryani_box_backend/catering_giftcards_loyalty
+            - biryani_box_backend/deliveries_pricing
+            - biryani_box_backend/kitchen_chefs_shifts
+            - biryani_box_backend/menu_recipes_ingredients
+            - biryani_box_backend/orders_cart_checkout
+            - biryani_box_backend/payments_razorpay
+        depends_on: []
+        related_to:
+            - path: biryani_box_frontend
+    biryani_box_backend/auth_users:
+        dir_name: User Authentication & Staff Management Routes
+        title: User Authentication & Staff Management Routes
+        scope:
+            - biryanibox-backend/routes/auth.js
+            - biryanibox-backend/routes/users.js
+            - biryanibox-backend/services/userService.js
+        source_files: []
+        children: []
+        depends_on: []
+        related_to:
+            - path: biryani_box_backend/orders_cart_checkout
+    biryani_box_backend/catering_giftcards_loyalty:
+        dir_name: Catering, Gift Card & Loyalty Route Modules
+        title: Catering, Gift Card & Loyalty Route Modules
+        scope:
+            - biryanibox-backend/routes/catering.js
+            - biryanibox-backend/routes/giftCards.js
+            - biryanibox-backend/routes/loyalty.js
+        source_files: []
+        children: []
+        depends_on: []
+        related_to:
+            - path: biryani_box_backend/orders_cart_checkout
+    biryani_box_backend/deliveries_pricing:
+        dir_name: Delivery Lifecycle & Dynamic Pricing Engine
+        title: Delivery Lifecycle & Dynamic Pricing Engine
+        scope:
+            - biryanibox-backend/routes/deliveries.js
+            - biryanibox-backend/routes/deliveryPricing.js
+            - biryanibox-backend/services/deliveryPricingService.js
+        source_files: []
+        children: []
+        depends_on: []
+        related_to:
+            - path: biryani_box_backend/kitchen_chefs_shifts
+            - path: biryani_box_backend/orders_cart_checkout
+    biryani_box_backend/kitchen_chefs_shifts:
+        dir_name: Kitchen Operations, Chef & Shift Management Routes
+        title: Kitchen Operations, Chef & Shift Management Routes
+        scope:
+            - biryanibox-backend/routes/kitchen.js
+            - biryanibox-backend/routes/chefs.js
+            - biryanibox-backend/routes/shifts.js
+            - biryanibox-backend/routes/leaves.js
+        source_files: []
+        children: []
+        depends_on: []
+        related_to:
+            - path: biryani_box_backend/deliveries_pricing
+    biryani_box_backend/menu_recipes_ingredients:
+        dir_name: Menu, Recipe & Ingredient CRUD Routes
+        title: Menu, Recipe & Ingredient CRUD Routes
+        scope:
+            - biryanibox-backend/routes/menu.js
+            - biryanibox-backend/routes/recipes.js
+            - biryanibox-backend/routes/ingredients.js
+        source_files: []
+        children: []
+        depends_on: []
+        related_to:
+            - path: biryani_box_backend/orders_cart_checkout
+    biryani_box_backend/orders_cart_checkout:
+        dir_name: Customer Cart, Orders & Checkout Express Routers
+        title: Customer Cart, Orders & Checkout Express Routers
+        scope:
+            - biryanibox-backend/routes/orders.js
+            - biryanibox-backend/routes/cart.js
+            - biryanibox-backend/routes/checkout.js
+        source_files: []
+        children: []
+        depends_on: []
+        related_to:
+            - path: biryani_box_backend/auth_users
+            - path: biryani_box_backend/catering_giftcards_loyalty
+            - path: biryani_box_backend/deliveries_pricing
+            - path: biryani_box_backend/menu_recipes_ingredients
+            - path: biryani_box_backend/payments_razorpay
+    biryani_box_backend/payments_razorpay:
+        dir_name: Razorpay Payment Integration
+        title: Razorpay Payment Integration
+        scope:
+            - biryanibox-backend/routes/payments.js
+            - biryanibox-backend/services/razorpayService.js
+        source_files: []
+        children: []
+        depends_on: []
+        related_to:
+            - path: biryani_box_backend/orders_cart_checkout
+    biryani_box_frontend:
+        dir_name: BiryaniBox Frontend — React Ordering & Staff Dashboard SPA
+        title: BiryaniBox Frontend — React Ordering & Staff Dashboard SPA
+        scope:
+            - biryanibox-frontend/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to:
+            - path: biryani_box_backend

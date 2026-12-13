@@ -1,0 +1,6 @@
+- Route handlers wrap body in try/catch and forward errors to Express via `next(err)` rather than returning error responses directly.
+- Responses are normalized through `withId` / `withIds` / `foldRelations` from `../utils/serialize` so ObjectId fields stay as strings and relations are flattened.
+- Admin-only routes use the `protect` then `authorize('owner','manager')` middleware chain; customer-facing write endpoints like POST catering and POST gift-cards omit authorization.
+- Prisma not-found errors are caught by checking `err.code === 'P2025'` via the local `isNotFound` helper and converted to `{ success: false, message: '...' }` 404 JSON.
+- Client-supplied order IDs are passed through a `safeOrderId` helper that looks up the real FK and returns `null` if the referenced order was purged, instead of failing the insert.
+- Email sending is gated on `process.env.RESEND_API_KEY`; when unset the helpers log to console instead of throwing, making the feature opt-in.

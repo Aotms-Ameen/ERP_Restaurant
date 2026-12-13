@@ -1,0 +1,11 @@
+schema_version: 1
+module_path: biryani_box_backend/catering_giftcards_loyalty
+title: Catering, Gift Card & Loyalty Route Modules
+scope:
+    - biryanibox-backend/routes/catering.js
+    - biryanibox-backend/routes/giftCards.js
+    - biryanibox-backend/routes/loyalty.js
+source_files: []
+depends_on: []
+related_to:
+    - path: biryani_box_backend/orders_cart_checkout

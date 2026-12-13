@@ -1,0 +1,5 @@
+- Route handlers wrap async bodies in try/catch and forward errors via `next(err)` so a single global error handler can respond.
+- Responses follow a uniform `{ success, data?, message? }` envelope, with numeric fields coerced via `Number()` / `parseFloat()` before being passed to Prisma.
+- Role-based access control is applied per-route using the shared `protect` and `authorize(...)` middleware rather than ad-hoc role checks inside handlers.
+- Prisma relations are fetched with explicit `select`/`include` projection objects (e.g. `ORDER_SUMMARY`, `DRIVER_SUMMARY`) instead of spreading full rows, then normalized through `shape()` / `foldRelations`.
+- Configuration rows are loaded lazily with a seed-on-miss pattern: `getPricingConfig()` creates a default row if none is active and handles unique-key races by reactivating the existing row.

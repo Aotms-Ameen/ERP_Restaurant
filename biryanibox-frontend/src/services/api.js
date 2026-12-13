@@ -1,0 +1,593 @@
+// VITE_API_URL is typed by hand in each hosting dashboard, and it arrives with a
+// trailing slash, without one, or with the /api segment missing entirely. Normalise
+// every shape to one canonical base, then join with exactly one slash: a doubled or
+// truncated prefix matches no Express route, so the request 404s and the login page
+// reports it as "invalid credentials".
+const configuredBase = (import.meta.env.VITE_API_URL || 'http://localhost:5000/api').trim().replace(/\/+$/, '');
+const BASE = /\/api(\/|$)/.test(configuredBase) ? configuredBase : `${configuredBase}/api`;
+const joinUrl = (path) => `${BASE}/${String(path || '').replace(/^\/+/, '')}`;
+
+// Safe localStorage helpers — never throw when browser tracking prevention blocks storage
+const safeLS = {
+  get:    (k)      => { try { return localStorage.getItem(k); }      catch { return null; } },
+  set:    (k, v)   => { try { localStorage.setItem(k, v); }          catch {} },
+  remove: (k)      => { try { localStorage.removeItem(k); }          catch {} },
+};
+
+const getToken = () => safeLS.get('bb_token');
+
+const headers = (extra = {}, isFormData = false) => ({
+  // For FormData the browser must own Content-Type so it can append the multipart
+  // boundary — setting it by hand makes the upload unparseable.
+  ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
+  ...(getToken() ? { Authorization: `Bearer ${getToken()}` } : {}),
+  ...extra,
+});
+
+// Global 401 interceptor — clears stale/expired token immediately
+const clearAuthOnUnauthorized = () => {
+  safeLS.remove('bb_token');
+  safeLS.remove('bb_user');
+  window.dispatchEvent(new Event('bb:unauthorized'));
+};
+
+const request = async (path, options = {}) => {
+  let res;
+  try {
+    res = await fetch(joinUrl(path), {
+      ...options,
+      headers: headers(options.headers, options.body instanceof FormData),
+    });
+  } catch (networkErr) {
+    throw new Error('Network error — is the server running?');
+  }
+
+  // 401 = token expired or invalid — clear it to stop cascade errors
+  if (res.status === 401) {
+    if (path.includes('/auth/login') || path.includes('/auth/staff-login') || path.includes('/auth/google')) {
+      // For login routes: read the actual error message from the response
+      let errData;
+      try { errData = await res.json(); } catch { errData = {}; }
+      throw new Error(errData.message || 'Invalid credentials. Please check your email and password.');
+    }
+    if (!path.includes('/auth/register')) {
+      clearAuthOnUnauthorized();
+    }
+    throw new Error('401');
+  }
+
+  // 404 on cart endpoints — silently return empty data instead of crashing
+  if (res.status === 404 && path.startsWith('/cart')) {
+    return { success: false, data: [], message: 'Not found' };
+  }
+
+  let data;
+  try { data = await res.json(); }
+  catch { throw new Error('Invalid response from server'); }
+
+  if (!res.ok) {
+    const err = new Error(data.message || 'Request failed');
+    // Carry the machine-readable code through so callers can react to a specific
+    // failure (e.g. a cart line that is no longer on the menu) without matching
+    // on message text.
+    err.code = data.code;
+    err.data = data;
+    throw err;
+  }
+  return data;
+};
+
+// ── AUTH ──────────────────────────────────────────────────────────
+export const authAPI = {
+  login:          (body)         => request('/auth/login',          { method: 'POST', body: JSON.stringify(body) }),
+  // Google Identity Services posts its signed ID token here; the server verifies
+  // it with Google and answers with the same { token, user } shape as login.
+  googleLogin:    (body)         => request('/auth/google',         { method: 'POST', body: JSON.stringify(body) }),
+  register:       (body)         => request('/auth/register',       { method: 'POST', body: JSON.stringify(body) }),
+  sendOTP:        (email, name)  => request('/auth/send-otp',       { method: 'POST', body: JSON.stringify({ email, name }) }),
+  verifyOTP:      (body)         => request('/auth/verify-otp',     { method: 'POST', body: JSON.stringify(body) }),
+  // Two-step registration: step 1 emails the code, step 2 verifies and signs in
+  sendRegisterOTP:   (body)      => request('/auth/send-otp',       { method: 'POST', body: JSON.stringify(body) }),
+  verifyRegisterOTP: (body)      => request('/auth/verify-otp',     { method: 'POST', body: JSON.stringify(body) }),
+  me:             ()             => request('/auth/me'),
+  logout:         ()             => request('/auth/logout',         { method: 'POST' }),
+  forgotPassword:    (email)         => request('/auth/forgot-password',     { method: 'POST', body: JSON.stringify({ email }) }),
+  // OTP-based forgot password (used in Edit Profile)
+  forgotPasswordOTP: (email)         => request('/auth/forgot-password-otp',  { method: 'POST', body: JSON.stringify({ email }) }),
+  resetPasswordOTP:  (body)          => request('/auth/reset-password-otp',   { method: 'POST', body: JSON.stringify(body) }),
+};
+
+// ── MENU ──────────────────────────────────────────────────────────
+export const menuAPI = {
+  getAll:             (params = '') => request(`/menu${params}`),
+  getOne:             (id)         => request(`/menu/${id}`),
+  create:             (body)       => request('/menu',              { method: 'POST',  body: JSON.stringify(body) }),
+  update:             (id, body)   => request(`/menu/${id}`,        { method: 'PUT',   body: JSON.stringify(body) }),
+  toggleAvailability: (id)         => request(`/menu/${id}/availability`, { method: 'PATCH' }),
+  updateStock:        (id, stock)  => request(`/menu/${id}/stock`,  { method: 'PATCH', body: JSON.stringify({ stock }) }),
+  delete:             (id)         => request(`/menu/${id}`,        { method: 'DELETE' }),
+  // Multipart upload → Supabase Storage; resolves to { url, path }.
+  uploadImage:        (file)       => {
+    const body = new FormData();
+    body.append('image', file);
+    return request('/menu/upload-image', { method: 'POST', body });
+  },
+};
+
+// ── INGREDIENTS ───────────────────────────────────────────────────
+export const ingredientsAPI = {
+  getAll:          (params = '') => request(`/ingredients${params}`),
+  create:          (body)        => request('/ingredients',              { method: 'POST', body: JSON.stringify(body) }),
+  update:          (id, body)    => request(`/ingredients/${id}`,        { method: 'PUT',  body: JSON.stringify(body) }),
+  updateStock:     (id, stock)   => request(`/ingredients/${id}/stock`,  { method: 'PATCH', body: JSON.stringify({ stock }) }),
+  delete:          (id)          => request(`/ingredients/${id}`,        { method: 'DELETE' }),
+  reorderForecast: ()            => request('/ingredients/reorder-forecast'),
+  exportCSV:       ()            => joinUrl('/ingredients/export'),
+};
+
+// ── ORDERS ────────────────────────────────────────────────────────
+export const ordersAPI = {
+  liveOrder:     (customerId)        => request(`/orders/live/${customerId}`),
+  getAll:        (params = '')       => request(`/orders${params}`),
+  getOne:        (id)                => request(`/orders/${id}`),
+  create:        (body)              => request('/orders',               { method: 'POST',  body: JSON.stringify(body) }),
+  // Table-QR ordering without an account (guest check-in)
+  createGuest:   (body)              => request('/orders/guest',         { method: 'POST',  body: JSON.stringify(body) }),
+  // Public tracker used by guest orders (no token required)
+  track:         (id)                => request(`/orders/track/${id}`),
+  // Customer self-service: cancels inside the 2-minute window. The response
+  // carries restore_items so the UI can put the lines back in the cart.
+  cancel:        (id, body = {})     => request(`/orders/${id}/cancel`,  { method: 'POST',  body: JSON.stringify(body) }),
+  updateStatus:  (id, status)        => request(`/orders/${id}/status`,  { method: 'PATCH', body: JSON.stringify({ status }) }),
+  // Chef prep-time nudge while cooking — body: { delta: -10|10 } or { minutes }
+  setEstimate:   (id, body)          => request(`/orders/${id}/estimate`, { method: 'PATCH', body: JSON.stringify(body) }),
+  confirmOrder:  (id, action)        => request(`/orders/${id}/confirm`, { method: 'PATCH', body: JSON.stringify({ action }) }),
+  rate:          (id, body)          => request(`/orders/${id}/rating`,  { method: 'PATCH', body: JSON.stringify(body) }),
+  delete:        (id)                => request(`/orders/${id}`,         { method: 'DELETE' }),
+  financials:    ()                  => request('/orders/financials'),
+  history:       (customerId)        => request(`/orders/history/${customerId}`),
+  waiterOrders: (waiterId, period) => request(`/orders/my-waiter-orders/${waiterId}?period=${period}`),
+  chefOrders:    (chefId, period)    => request(`/orders/my-chef-orders/${chefId}?period=${period}`),
+  getByCustomer: (customerId, params = '') => request(`/orders?customer_id=${customerId}${params}`),
+};
+
+// ── USERS / STAFF / CUSTOMERS ─────────────────────────────────────
+export const usersAPI = {
+  getAll:          (params = '') => request(`/users${params}`),
+  getOne:          (id)          => request(`/users/${id}`),
+  create:          (body)        => request('/users',              { method: 'POST',  body: JSON.stringify(body) }),
+  update:          (id, body)    => request(`/users/${id}`,        { method: 'PUT',   body: JSON.stringify(body) }),
+  updateMe:        (body)        => request('/users/me',           { method: 'PATCH', body: JSON.stringify(body) }),
+  changeMyPassword:(body)        => request('/users/me/password',  { method: 'PATCH', body: JSON.stringify(body) }),
+  toggleStatus:    (id, is_active, disabled_reason) =>
+    request(`/users/${id}/status`, { method: 'PATCH', body: JSON.stringify({ is_active, disabled_reason }) }),
+  delete:          (id)          => request(`/users/${id}`,        { method: 'DELETE' }),
+  changePassword:  (id, body)    => request(`/users/${id}/password`,  { method: 'PATCH', body: JSON.stringify(body) }),
+  getLoyalty:      (id)          => request(`/users/${id}/loyalty`),
+  updateLoyalty:   (id, body)    => request(`/users/${id}/loyalty`,   { method: 'PATCH', body: JSON.stringify(body) }),
+  getCustomers:    (params = '') => request(`/users?role=customer${params}`),
+  addRewardCoupon: (id, body)    => request(`/users/${id}/reward-coupon`, { method: 'POST', body: JSON.stringify(body) }),
+  useRewardCoupon: (id, code)    => request(`/users/${id}/use-coupon`,    { method: 'POST', body: JSON.stringify({ code }) }),
+};
+
+// ── CART ──────────────────────────────────────────────────────────
+export const cartAPI = {
+  get:    ()                          => request('/cart'),
+  add:    (menu_item_id, quantity = 1) => request('/cart/items',             { method: 'POST',   body: JSON.stringify({ menu_item_id, quantity }) }),
+  update: (menuItemId, quantity)      => request(`/cart/items/${menuItemId}`, { method: 'PUT',    body: JSON.stringify({ quantity }) }),
+  remove: (menuItemId)                => request(`/cart/items/${menuItemId}`, { method: 'DELETE' }),
+  clear:  ()                          => request('/cart',                     { method: 'DELETE' }),
+};
+
+// ── CHECKOUT ──────────────────────────────────────────────────────
+export const checkoutAPI = {
+  validate: ()        => request('/checkout/validate', { method: 'POST' }),
+  process:  (body)    => request('/checkout',          { method: 'POST', body: JSON.stringify(body) }),
+  invoice:  (orderId) => request(`/checkout/invoice/${orderId}`),
+};
+
+// ── PAYMENTS ──────────────────────────────────────────────────────────
+// The order row is created first; these calls then hand it to Razorpay. The
+// amount is always read from the order server-side, never sent from here.
+export const paymentsAPI = {
+  create:  (orderId)     => request('/payments/create', { method: 'POST', body: JSON.stringify({ order_id: orderId }) }),
+  verify:  (body)        => request('/payments/verify', { method: 'POST', body: JSON.stringify(body) }),
+  status:  (orderId)     => request(`/payments/order/${orderId}`),
+};
+
+// ── RESERVATIONS ──────────────────────────────────────────────────
+export const reservationsAPI = {
+  getAll:       (params = '') => request(`/reservations${params}`),
+  checkConflict: (table, date, time, excludeId = '') =>
+    request(`/reservations/check-conflict?table_assigned=${encodeURIComponent(table)}&date=${encodeURIComponent(date)}&time=${encodeURIComponent(time)}&exclude_id=${excludeId}`),
+  publicSearch: (name, phone, email) =>
+    request(`/reservations/public/search?name=${encodeURIComponent(name || '')}&phone=${encodeURIComponent(phone || '')}&email=${encodeURIComponent(email || '')}`),
+  getOne:       (id)         => request(`/reservations/${id}`),
+  create:       (body)       => request('/reservations',              { method: 'POST',  body: JSON.stringify(body) }),
+  update:       (id, body)   => request(`/reservations/${id}`,        { method: 'PUT',   body: JSON.stringify(body) }),
+  patch:        (id, body)   => request(`/reservations/${id}`,        { method: 'PATCH', body: JSON.stringify(body) }),
+  confirm:      (id, body)   => request(`/reservations/${id}/confirm`,{ method: 'PATCH', body: JSON.stringify(body) }),
+  updateStatus: (id, status) => request(`/reservations/${id}/status`, { method: 'PATCH', body: JSON.stringify({ status }) }),
+  delete:       (id)         => request(`/reservations/${id}`,        { method: 'DELETE' }),
+};
+
+// ── TABLES ────────────────────────────────────────────────────────
+export const tablesAPI = {
+  getAll:              ()                       => request('/tables'),
+  getAvailable:        ()                       => request('/tables/available'),
+  getMyTables:         ()                       => request('/tables/my-tables'),
+  getOne:              (id)                     => request(`/tables/${id}`),
+  create:              (body)                   => request('/tables',                        { method: 'POST',  body: JSON.stringify(body) }),
+  update:              (id, body)               => request(`/tables/${id}`,                  { method: 'PUT',   body: JSON.stringify(body) }),
+  setStatus:           (id, status)             => request(`/tables/${id}/status`,           { method: 'PATCH', body: JSON.stringify({ status }) }),
+  assignWaiter:       (id, waiter_id)         => request(`/tables/${id}/assign-waiter`,   { method: 'PATCH', body: JSON.stringify({ waiter_id }) }),
+  assignBulk:          (assignments)            => request('/tables/assign-waiters-bulk',   { method: 'POST',  body: JSON.stringify({ assignments }) }),
+  assignWaiterTables: (table_ids, waiter_id)  => request('/tables/assign-waiter-tables',  { method: 'PATCH', body: JSON.stringify({ table_ids, waiter_id }) }),
+  // Table QR tokens — minted by staff, checked publicly by a scanning guest
+  qrTokens:            ()                      => request('/tables/qr-tokens'),
+  validateQrToken:     (token)                 => request(`/tables/qr/${encodeURIComponent(token)}`),
+  mintQrToken:         (id, body = {})         => request(`/tables/${id}/qr-token`,           { method: 'POST',   body: JSON.stringify(body) }),
+  revokeQrToken:       (id)                    => request(`/tables/${id}/qr-token`,           { method: 'DELETE' }),
+  delete:              (id)                     => request(`/tables/${id}`,                  { method: 'DELETE' }),
+};
+
+// ── SHIFTS ────────────────────────────────────────────────────────
+export const shiftsAPI = {
+  getAll:      (params = '') => request(`/shifts${params}`),
+  getActive:   ()            => request('/shifts/active'),
+  getMyActive: ()            => request('/shifts/my-active'),
+  checkIn:     (notes = '')  => request('/shifts/checkin',        { method: 'POST',  body: JSON.stringify({ notes }) }),
+  checkOut:    (id, notes='')=> request(`/shifts/${id}/checkout`, { method: 'PATCH', body: JSON.stringify({ notes }) }),
+  create:      (body)        => request('/shifts',                 { method: 'POST',  body: JSON.stringify(body) }),
+  delete:      (id)          => request(`/shifts/${id}`,           { method: 'DELETE' }),
+};
+
+// ── ANNOUNCEMENTS ─────────────────────────────────────────────────
+export const announcementsAPI = {
+  getAll:     ()         => request('/announcements'),
+  getPublic:  ()         => request('/announcements'),
+  getAllAdmin: ()         => request('/announcements/all'),
+  create:     (body)     => request('/announcements',       { method: 'POST',   body: JSON.stringify(body) }),
+  update:     (id, body) => request(`/announcements/${id}`, { method: 'PUT',    body: JSON.stringify(body) }),
+  delete:     (id)       => request(`/announcements/${id}`, { method: 'DELETE' }),
+};
+
+// ── FEEDBACK ──────────────────────────────────────────────────────
+export const feedbackAPI = {
+  getAll:      (params = '') => request(`/feedback${params}`),
+  create:      (body)        => request('/feedback',               { method: 'POST',  body: JSON.stringify(body) }),
+  markRead:    (id)          => request(`/feedback/${id}/read`,    { method: 'PATCH' }),
+  markAllRead: ()            => request('/feedback/mark-all-read', { method: 'PATCH' }),
+  reply:       (id, reply_message, replied_by) => request(`/feedback/${id}/reply`, { method: 'POST', body: JSON.stringify({ reply_message, replied_by }) }),
+  delete:      (id)          => request(`/feedback/${id}`,         { method: 'DELETE' }),
+};
+
+// ── CONTACT ───────────────────────────────────────────────────────
+export const contactAPI = {
+  send:      (body)          => request('/contact',                 { method: 'POST',   body: JSON.stringify(body) }),
+  getAll:    (params = '')   => request(`/contact${params}`),
+  setStatus: (id, status)    => request(`/contact/${id}/status`,     { method: 'PATCH',  body: JSON.stringify({ status }) }),
+  delete:    (id)            => request(`/contact/${id}`,            { method: 'DELETE' }),
+};
+
+// ── NOTIFICATIONS ─────────────────────────────────────────────────
+export const notificationsAPI = {
+  getAll:      ()   => request('/notifications'),
+  markRead:    (id) => request(`/notifications/${id}/read`, { method: 'PATCH' }),
+  markAllRead: ()   => request('/notifications/read-all',   { method: 'PATCH' }),
+  delete:      (id) => request(`/notifications/${id}`,      { method: 'DELETE' }),
+};
+
+// ── CATERING ──────────────────────────────────────────────────────
+// Single export — includes both admin ops and the 1-day reminder trigger
+export const cateringAPI = {
+  getAll:        ()          => request('/catering'),
+  getOne:        (id)        => request(`/catering/${id}`),
+  create:        (body)      => request('/catering',         { method: 'POST',  body: JSON.stringify(body) }),
+  update:        (id, body)  => request(`/catering/${id}`,   { method: 'PUT',   body: JSON.stringify(body) }),
+  delete:        (id)        => request(`/catering/${id}`,   { method: 'DELETE' }),
+  updateStatus:  (id, status) => request(`/catering/${id}/status`,           { method: 'PATCH', body: JSON.stringify({ status }) }),
+  sendQuotation: (id, body)   => request(`/catering/${id}/send-quotation`,   { method: 'PATCH', body: JSON.stringify(body) }),
+  // Sends notifications + emails to owner/manager/customer for events happening tomorrow
+  sendReminders: ()           => request('/catering/send-reminders'),
+};
+
+// ── GIFT CARDS ────────────────────────────────────────────────────
+export const giftCardsAPI = {
+  getAll:    ()      => request('/gift-cards'),
+  myCards:   ()      => request('/gift-cards/my'),
+  sentCards: ()      => request('/gift-cards/sent'),
+  validate:  (code)  => request(`/gift-cards/validate/${code}`),
+  purchase:  (body)  => request('/gift-cards',        { method: 'POST', body: JSON.stringify(body) }),
+  // body: { code, amount_to_use? (partial use — balance carries over), order_id? }
+  redeem:    (body)  => request('/gift-cards/redeem', { method: 'POST', body: JSON.stringify(body) }),
+  getOne:    (id)    => request(`/gift-cards/${id}`),
+};
+
+// ── ADDRESSES ─────────────────────────────────────────────────────
+export const addressesAPI = {
+  getAll:     ()           => request('/addresses'),
+  create:     (body)       => request('/addresses',               { method: 'POST',  body: JSON.stringify(body) }),
+  setDefault: (id)         => request(`/addresses/${id}/default`, { method: 'PATCH' }),
+  update:     (id, body)   => request(`/addresses/${id}`,         { method: 'PUT',   body: JSON.stringify(body) }),
+  delete:     (id)         => request(`/addresses/${id}`,         { method: 'DELETE' }),
+};
+
+// ── LOYALTY ───────────────────────────────────────────────────────
+export const loyaltyAPI = {
+  get:                 (userId) => request(`/loyalty/${userId}`),
+  getTransactions:     (userId) => request(`/loyalty/${userId}`),
+  transactions:        (userId) => request(`/loyalty/${userId}/transactions`),
+  getUserTransactions: (userId) => request(`/loyalty/${userId}/transactions`),
+  earn:                (body)   => request('/loyalty/earn',     { method: 'POST', body: JSON.stringify(body) }),
+  redeem:              (body)   => request('/loyalty/redeem',   { method: 'POST', body: JSON.stringify(body) }),
+  referral:            (body)   => request('/loyalty/referral', { method: 'POST', body: JSON.stringify(body) }),
+  rules:               ()       => request('/loyalty/rules'),
+};
+
+// ── LEAVES ────────────────────────────────────────────────────────
+export const leavesAPI = {
+  getAll:       (params = '') => request(`/leaves${params}`),
+  apply:        (body)        => request('/leaves',               { method: 'POST',  body: JSON.stringify(body) }),
+  updateStatus: (id, body)    => request(`/leaves/${id}/status`,  { method: 'PATCH', body: JSON.stringify(body) }),
+  delete:       (id)          => request(`/leaves/${id}`,         { method: 'DELETE' }),
+};
+
+// ── BUDGET ────────────────────────────────────────────────────────
+export const budgetAPI = {
+  getAll:      (params = '') => request(`/budget${params}`),
+  getSummary:  (params = '') => request(`/budget/summary${params}`),
+  create:      (body)        => request('/budget',        { method: 'POST',   body: JSON.stringify(body) }),
+  update:      (id, body)    => request(`/budget/${id}`,  { method: 'PUT',    body: JSON.stringify(body) }),
+  delete:      (id)          => request(`/budget/${id}`,  { method: 'DELETE' }),
+  bulkImport:  (rows)        => request('/budget/bulk',   { method: 'POST',   body: JSON.stringify({ rows }) }),
+};
+
+// ── WASTE LOGS ────────────────────────────────────────────────────
+export const wasteAPI = {
+  getAll: (params = '') => request(`/waste${params}`),
+  create: (body)        => request('/waste',       { method: 'POST',   body: JSON.stringify(body) }),
+  delete: (id)          => request(`/waste/${id}`, { method: 'DELETE' }),
+};
+
+// ── DELIVERIES ────────────────────────────────────────────────────
+export const deliveryAPI = {
+  getAll:       (params = '') => request(`/deliveries${params}`),
+  getAvailable: ()            => request('/deliveries/available'),
+  getMyActive:    ()            => request('/deliveries/my-active'),
+  getStats:       ()            => request('/deliveries/stats'),
+  getCompleted:   ()            => request('/deliveries/completed'),
+  getMySkipped:   ()            => request('/deliveries/my-skipped'),
+  getLiveLocations: ()          => request('/deliveries/live-locations'),
+  updateLocation: (id, lat, lng, address) => request(`/deliveries/${id}/location`, { method: 'PATCH', body: JSON.stringify({ lat, lng, address }) }),
+  getById:      (id)          => request(`/deliveries/${id}`),
+  accept:       (id)          => request(`/deliveries/${id}/accept`,   { method: 'POST',  body: '{}' }),
+  skip:         (id)          => request(`/deliveries/${id}/skip`,     { method: 'POST',  body: '{}' }),
+  reject:       (id)          => request(`/deliveries/${id}/skip`,     { method: 'POST',  body: '{}' }),
+  dispatch:     (id)          => request(`/deliveries/${id}/dispatch`, { method: 'PATCH', body: '{}' }),
+  geocode:      (q)           => request(`/deliveries/geocode?q=${encodeURIComponent(q)}`),
+  updateStatus: (id, status, location = '') =>
+    request(`/deliveries/${id}/status`, { method: 'PATCH', body: JSON.stringify({ status, current_location: location }) }),
+  assign: (id, driver_id) =>
+    request(`/deliveries/${id}/assign`, { method: 'PATCH', body: JSON.stringify({ driver_id }) }),
+  create: (body) => request('/deliveries', { method: 'POST', body: JSON.stringify(body) }),
+};
+
+
+// ── DASHBOARD (Command Hub) ───────────────────────────────────────────────
+export const dashboardAPI = {
+  // Main command-hub endpoint: period = day|week|month|year|custom
+  // Optionally: from=YYYY-MM-DD&to=YYYY-MM-DD for custom, calendar_date=YYYY-MM-DD
+  commandHub:       (params = '') => request(`/dashboard/command-hub${params}`),
+  overview:         ()            => request('/dashboard/overview'),
+  financials:       ()            => request('/dashboard/financials'),
+  revenue:          (period)      => request(`/dashboard/revenue?period=${period}`),
+  topItems:         ()            => request('/dashboard/top-items'),
+  staffPerformance: ()            => request('/dashboard/staff-performance'),
+  inventoryAlerts:  ()            => request('/dashboard/inventory-alerts'),
+};
+
+// ── NORMALIZE HELPERS ─────────────────────────────────────────────
+const normalizeOrderItem = (item) => ({
+  _id:          item._id,
+  menu_item_id: item.menu_item_id?._id || item.menu_item_id,
+  name:         item.name || item.menu_item_id?.name || 'Unknown Item',
+  category:     item.category || item.menu_item_id?.category || '',
+  image_url:    item.image_url || item.menu_item_id?.image_url || '',
+  quantity:     item.quantity,
+  unit_price:   item.unit_price,
+  price:        item.price || item.unit_price,
+});
+
+export const normalizeOrder = (order) => ({
+  id:                        order._id,
+  _id:                       order._id,
+  order_number:              order.order_number,
+  items:                     (order.items || []).map(normalizeOrderItem),
+  total:                     order.total,
+  table:                     order.table_number,
+  table_number:              order.table_number,
+  order_type:                order.order_type || 'dine_in',
+  waiter:                   order.waiter_id?.name || order.waiter_id || '',
+  waiter_id:                order.waiter_id,
+  chef:                      order.chef_id?.name || order.chef_id || '',
+  chef_id:                   order.chef_id,
+  // Track who served/dispatched — set on 'served' (dine-in) and 'dispatched' (pickup/delivery)
+  served_by:                 order.served_by || null,
+  customerName:              order.customer_id?.name || 'Walk-in Guest',
+  // Guest contact captured by the checkout contact form (used by the order detail card)
+  customer_name:             order.customer_name || order.customer_id?.name || '',
+  customer_phone:            order.customer_phone || order.customer_id?.phone || '',
+  customer_email:            order.customer_email || order.customer_id?.email || '',
+  status:                    order.status,
+  spiceness:                 order.spiceness || 'medium',
+  timestamp:                 order.created_at,
+  created_at:                order.created_at,
+  cooking_started_at:        order.cooking_started_at,
+  cooking_completed_at:      order.cooking_completed_at,
+  cooking_duration_minutes:  order.cooking_duration_minutes,
+  estimated_cooking_minutes: order.estimated_cooking_minutes || 20,
+  served_at:                 order.served_at,
+  paid_at:                   order.paid_at,
+  rating:                    order.rating || 0,
+  feedback:                  order.feedback || '',
+  // Money breakdown for the order detail card
+  subtotal:                  order.subtotal || 0,
+  coupon_discount:           order.coupon_discount || 0,
+  gift_card_discount:        order.gift_card_discount || 0,
+  tier_discount:             order.tier_discount || 0,
+  delivery_fee:              order.delivery_fee || 0,
+  // Delivery / pickup customer requirements
+  delivery_address:          order.delivery_address || '',
+  delivery_notes:            order.delivery_notes   || '',
+  knock_bell:                order.knock_bell,
+  pickup_extra_items:        order.pickup_extra_items || '',
+  // Free-text kitchen request typed by the customer (or the waiter at the POS)
+  special_instructions:      order.special_instructions || '',
+  // Delivery record (attached by orders list route for delivery/pickup/takeaway orders)
+  delivery:                  order.delivery || null,
+  isNew:                     false,
+});
+
+export const normalizeIngredient = (ing) => ({
+  id:          ing._id,
+  _id:         ing._id,
+  name:        ing.name,
+  unit:        ing.unit,
+  stock:       ing.stock,
+  minStock:    ing.min_stock,
+  min_stock:   ing.min_stock,
+  unitCost:    ing.unit_cost,
+  unit_cost:   ing.unit_cost,
+  category:    ing.category || 'other',
+  date_added:  ing.date_added,
+  needsReorder: ing.stock < ing.min_stock,
+});
+
+// ── SHIFTS extended helpers ───────────────────────────────────────
+export const shiftsAPI_ext = {
+  checkin:       () => request('/shifts/checkin',       { method: 'POST', body: '{}' }),
+  checkout:      () => request('/shifts/checkout',      { method: 'POST', body: '{}' }),
+  checkinStatus: () => request('/shifts/checkin-status'),
+};
+
+// ── DELIVERY PRICING ──────────────────────────────────────────────
+export const deliveryPricingAPI = {
+  /**
+   * Calculate delivery fee for a given destination + cart value.
+   * @param {string|{lat:number,lng:number}} destination  Address or coordinates
+   * @param {number} orderValue  Current cart subtotal (₹)
+   * @returns Promise<{distance, distanceKm, duration, deliveryFee, freeDelivery, breakdown}>
+   */
+  calculate: (destination, orderValue = 0) =>
+    request('/delivery-pricing/calculate', {
+      method: 'POST',
+      body: JSON.stringify({ destination, orderValue }),
+    }),
+
+  /** Get current pricing config (base_price, per_km_rate, etc.) */
+  getConfig: () => request('/delivery-pricing/config'),
+
+  /** Update pricing config — owner/manager only */
+  updateConfig: (body) =>
+    request('/delivery-pricing/config', { method: 'PUT', body: JSON.stringify(body) }),
+};
+
+// ── WHATSAPP AUTOMATION ───────────────────────────────────────────
+// Owner/manager only. The Meta webhook is server-side; nothing here calls Meta
+// directly — a send the server could not deliver comes back as `delivered:false`
+// with `error` set instead of throwing.
+const WA = '/whatsapp-automation';
+const waPost = (path, body) => request(`${WA}${path}`, { method: 'POST', body: JSON.stringify(body || {}) });
+const waPut  = (path, body) => request(`${WA}${path}`, { method: 'PUT',  body: JSON.stringify(body || {}) });
+const waPatch = (path, body) => request(`${WA}${path}`, { method: 'PATCH', body: JSON.stringify(body || {}) });
+const waDel  = (path) => request(`${WA}${path}`, { method: 'DELETE' });
+
+export const whatsappAutomationAPI = {
+  overview:        () => request(`${WA}/overview`),
+
+  // Connection
+  //
+  // `connect` is the only writer of credentials: it proves each field against
+  // Meta and stores nothing unless every check passes. It resolves with
+  // `{ ok, summary, checks, account }` whether or not the checks passed — a
+  // failed verdict also arrives as a thrown error (code `CHECKS_FAILED` or
+  // `INVALID_INPUT`) carrying `checks`/`errors` in `err.data`.
+  connection:      () => request(`${WA}/connection`),
+  connect:         (body) => waPost('/account/connect', body),
+  getAccount:      () => request(`${WA}/account`),
+  updateAccount:   (body) => waPut('/account', body),
+  verifyAccount:   () => waPost('/account/verify'),
+  disconnect:      () => waPost('/account/disconnect'),
+  rotateVerifyToken: () => waPost('/verify-token/rotate'),
+  subscribe:       () => waPost('/account/subscribe'),
+  status:          () => request(`${WA}/status`),
+  check:           () => waPost('/check'),
+  // Repeats Meta's handshake from the server and reports what came back, so a
+  // failed "couldn't be validated" has a cause instead of a guess.
+  checkWebhook:    () => waPost('/check/webhook'),
+
+  // Business profile
+  getProfile:      () => request(`${WA}/profile`),
+  updateProfile:   (body) => waPut('/profile', body),
+
+  // Assistant settings
+  getSettings:     () => request(`${WA}/settings`),
+  updateSettings:  (body) => waPut('/settings', body),
+  getAi:           () => request(`${WA}/ai`),
+  testAi:          (question) => waPost('/ai/test', { question }),
+
+  // Templates
+  templates: {
+    list:   () => request(`${WA}/templates`),
+    create: (body) => waPost('/templates', body),
+    update: (id, body) => waPut(`/templates/${id}`, body),
+    remove: (id) => waDel(`/templates/${id}`),
+  },
+
+  // Campaigns
+  campaigns: {
+    list:   () => request(`${WA}/campaigns`),
+    create: (body) => waPost('/campaigns', body),
+    update: (id, body) => waPut(`/campaigns/${id}`, body),
+    remove: (id) => waDel(`/campaigns/${id}`),
+    send:   (id) => waPost(`/campaigns/${id}/send`),
+  },
+
+  // Chat bots
+  bots: {
+    list:   () => request(`${WA}/bots`),
+    create: (body) => waPost('/bots', body),
+    update: (id, body) => waPut(`/bots/${id}`, body),
+    remove: (id) => waDel(`/bots/${id}`),
+  },
+
+  // Contacts
+  contacts: {
+    list:   (search = '') => request(`${WA}/contacts${search ? `?search=${encodeURIComponent(search)}` : ''}`),
+    create: (body) => waPost('/contacts', body),
+    update: (id, body) => waPut(`/contacts/${id}`, body),
+    remove: (id) => waDel(`/contacts/${id}`),
+  },
+
+  // Inbox
+  inbox: {
+    list:     (status = '') => request(`${WA}/inbox${status ? `?status=${status}` : ''}`),
+    get:      (id) => request(`${WA}/inbox/${id}`),
+    reply:    (id, text) => waPost(`/inbox/${id}/reply`, { text }),
+    aiReply:  (id) => waPost(`/inbox/${id}/ai-reply`),
+    markRead: (id) => waPost(`/inbox/${id}/read`),
+    update:   (id, body) => waPatch(`/inbox/${id}`, body),
+  },
+
+  analytics: (days = 30) => request(`${WA}/analytics?days=${days}`),
+
+  // Team & permissions
+  team: {
+    list:       () => request(`${WA}/team`),
+    candidates: () => request(`${WA}/team/candidates`),
+    add:        (body) => waPost('/team', body),
+    updateRole: (id, role) => waPut(`/team/${id}`, { role }),
+    remove:     (id) => waDel(`/team/${id}`),
+  },
+};

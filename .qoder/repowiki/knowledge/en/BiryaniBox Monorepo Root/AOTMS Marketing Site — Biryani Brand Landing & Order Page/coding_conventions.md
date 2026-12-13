@@ -1,0 +1,4 @@
+- Static site data (menu items, scroll beats, craft pillars, ingredients) is exported as plain JS objects/arrays from `src/data/biryaniData.js` rather than fetched at runtime.
+- Cart state is held in `App.jsx` using `useState` with a JSON string persisted to `localStorage` under both `aotms_cart` and the legacy `biryani_box_cart` key.
+- Build-time Node scripts live under `scripts/`, use ES modules (`import fs/path/sharp/qrcode`), write outputs into `public/` subdirectories, and are invoked via npm scripts defined in `package.json`.
+- Image assets are generated as WebP via `sharp` with explicit quality/effort settings and written to version-controlled `public/` directories instead of being committed as source frames.

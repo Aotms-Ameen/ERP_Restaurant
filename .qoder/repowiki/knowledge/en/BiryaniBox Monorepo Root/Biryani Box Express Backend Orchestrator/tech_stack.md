@@ -1,0 +1,1 @@
+Express + Prisma ORM over Supabase Postgres; Resend for transactional email; dotenv for configuration; cors, express.json/urlencoded as shared request parsing; Razorpay webhook verified via raw body.

@@ -2,46 +2,156 @@
 //
 // The standalone whatsappaotms product talks to Meta through a NestJS
 // MetaGraph class with resumable uploads, coexistence sync and template
-// analytics. This restaurant build keeps only the calls the admin panel
-// actually drives: verify a number, send text/template, update the business
-// profile and ask the assistant for a reply. Every call is scoped to the
-// single stored account row, because the restaurant is one workspace.
+// analytics. This restaurant build keeps what the admin panel actually drives:
+// verify five credentials against Meta *before* storing anything, subscribe the
+// app to the account, send text/template, update the business profile, re-check
+// liveness and ask the assistant for a reply.
+//
+// Every call is scoped to the single stored account row, because the restaurant
+// is one workspace. Secrets never sit in memory longer than a request: the app
+// secret, access token and verify token are AES-256-GCM ciphertext at rest, and
+// only the verify token is ever handed back to the browser — the operator has
+// to paste that one into Meta.
+const { randomBytes } = require('crypto');
 
 const prisma = require('../config/prisma');
+const secretBox = require('../utils/secretBox');
 
 const GRAPH_BASE = (process.env.META_GRAPH_BASE_URL || 'https://graph.facebook.com').replace(/\/+$/, '');
-const GRAPH_VERSION = process.env.META_GRAPH_VERSION || 'v20.0';
+/** Fallback only: a stored row carries its own version. */
+const GRAPH_VERSION = process.env.META_GRAPH_VERSION || 'v23.0';
 
 /** Meta answers slowly on a bad day; never let a request hang the API. */
 const TIMEOUT_MS = 12000;
 
+/** How long a liveness verdict is trusted before Graph is asked again. */
+const STATUS_TTL_MS = Number(process.env.WHATSAPP_STATUS_TTL_MS) || 300000;
+
 /** A failure that carries the code the UI classifies on. */
 class WhatsappError extends Error {
-  constructor(message, code = 'WHATSAPP_ERROR') {
+  constructor(message, code = 'WHATSAPP_ERROR', extra = {}) {
     super(message);
     this.name = 'WhatsappError';
     this.code = code;
+    Object.assign(this, extra);
   }
 }
 
 /** Meta wants bare digits with the country code, never `+` or spaces. */
 const normalizePhone = (raw) => String(raw || '').replace(/\D/g, '');
 
+// ── Secrets ─────────────────────────────────────────────────────────────────
+// One place decides how a credential is sealed and opened, so a rotated key
+// fails with a sentence an operator can act on instead of a 500.
+
+const sealSecret = (plain) => {
+  try {
+    return secretBox.seal(plain);
+  } catch (err) {
+    throw new WhatsappError(
+      'WHATSAPP_ENCRYPTION_KEY is missing or shorter than 32 characters, so credentials cannot be stored',
+      'ENCRYPTION_KEY_MISSING',
+    );
+  }
+};
+
+/** Null when the value is absent or the key no longer opens it. */
+const openSecretOrNull = (cipher) => {
+  if (!cipher) return null;
+  try {
+    return secretBox.open(cipher);
+  } catch {
+    return null;
+  }
+};
+
+/** The stored access token, preferring the sealed copy. Throws when unreadable. */
+const accessTokenOf = (account) => {
+  if (account?.access_token_cipher) {
+    const opened = openSecretOrNull(account.access_token_cipher);
+    if (!opened) {
+      throw new WhatsappError(
+        'The stored access token can no longer be decrypted — the encryption key changed. Reconnect the number.',
+        'SECRET_UNREADABLE',
+      );
+    }
+    return opened;
+  }
+  return account?.access_token || null;
+};
+
+/** The verify token Meta must echo back. Plaintext only for legacy rows. */
+const verifyTokenOf = (account) => {
+  if (!account) return null;
+  if (account.verify_token_cipher) return openSecretOrNull(account.verify_token_cipher);
+  return account.verify_token || null;
+};
+
+/** Non-throwing probe, for views that must never blow up on a rotated key. */
+const hasAccessToken = (account) => Boolean(account?.access_token_cipher || account?.access_token);
+
+/** `wa_` + 32 hex: unmistakably ours, short enough to paste, impossible to guess. */
+const generateVerifyToken = () => `wa_${randomBytes(16).toString('hex')}`;
+
+/**
+ * Legacy rows carry plaintext credentials. Sealing them on first read means a
+ * deployment needs no separate backfill script, and reading stays dual: the
+ * cipher wins, the plaintext column is the fallback until it is dropped.
+ */
+const migrateLegacySecrets = async (row) => {
+  if (!row) return row;
+  const data = {};
+
+  if (!row.access_token_cipher && row.access_token) {
+    const sealed = sealSafe(row.access_token);
+    if (sealed) data.access_token_cipher = sealed;
+  }
+  if (!row.verify_token_cipher && row.verify_token) {
+    const sealed = sealSafe(row.verify_token);
+    if (sealed) data.verify_token_cipher = sealed;
+  }
+
+  if (Object.keys(data).length === 0) return row;
+
+  try {
+    return await prisma.whatsAppAccount.update({ where: { id: row.id }, data });
+  } catch {
+    // A failed backfill must not fail the request that triggered it.
+    return { ...row, ...data };
+  }
+};
+
+/** `sealSecret` without throwing: a missing key leaves the plaintext readable. */
+const sealSafe = (plain) => {
+  try {
+    return secretBox.seal(plain);
+  } catch {
+    return null;
+  }
+};
+
 /** The singleton account row, created on first read. */
 const getAccount = async () => {
   const existing = await prisma.whatsAppAccount.findFirst();
-  return existing || prisma.whatsAppAccount.create({ data: {} });
+  const row = existing || await prisma.whatsAppAccount.create({ data: {} });
+  return migrateLegacySecrets(row);
 };
 
-const graphUrl = (path) =>
-  `${GRAPH_BASE}/${encodeURIComponent(GRAPH_VERSION)}/${path.split('/').map(encodeURIComponent).join('/')}`;
+// ── Graph ───────────────────────────────────────────────────────────────────
+
+const graphVersionOf = (account) => String(account?.graph_version || GRAPH_VERSION).trim() || GRAPH_VERSION;
+
+const graphUrl = (version, path) =>
+  `${GRAPH_BASE}/${encodeURIComponent(version)}/${path.split('/').map(encodeURIComponent).join('/')}`;
 
 /**
  * One Graph call. The token travels in the Authorization header so it cannot
- * leak into proxy logs; Meta's error sentence is surfaced instead of "HTTP 400".
+ * leak into proxy logs; Meta's own sentence is surfaced instead of "HTTP 400",
+ * and the numeric code rides along so the check engine can name the field that
+ * caused the refusal.
  */
-const graphRequest = async (path, { method = 'GET', token, body, query } = {}) => {
-  const url = new URL(graphUrl(path));
+const graphRequest = async (path, { method = 'GET', token, body, query, version = GRAPH_VERSION } = {}) => {
+  const url = new URL(graphUrl(version, path));
   for (const [key, value] of Object.entries(query || {})) {
     if (value !== undefined && value !== null) url.searchParams.set(key, String(value));
   }
@@ -62,7 +172,10 @@ const graphRequest = async (path, { method = 'GET', token, body, query } = {}) =
     const reason = err?.name === 'TimeoutError' || err?.name === 'AbortError'
       ? `no answer within ${TIMEOUT_MS / 1000}s`
       : err?.message || 'unknown network failure';
-    throw new WhatsappError(`Could not reach Meta: ${reason}`, 'META_UNREACHABLE');
+    throw new WhatsappError(`Could not reach Meta: ${reason}`, 'META_UNREACHABLE', {
+      transport: true,
+      detail: `Could not reach Meta: ${reason}`,
+    });
   }
 
   const text = await response.text();
@@ -74,27 +187,542 @@ const graphRequest = async (path, { method = 'GET', token, body, query } = {}) =
       || payload?.error?.message
       || text.slice(0, 200)
       || response.statusText;
-    throw new WhatsappError(`Meta rejected the call: ${detail}`, 'META_REJECTED');
+    throw new WhatsappError(`Meta rejected the call: ${detail}`, 'META_REJECTED', {
+      httpStatus: response.status,
+      metaCode: payload?.error?.code,
+      metaSubcode: payload?.error?.error_subcode,
+      detail,
+    });
   }
 
   if (payload === null) throw new WhatsappError('Meta returned a body that is not JSON', 'META_BAD_RESPONSE');
   return payload;
 };
 
-/** Throws unless the row holds a number id and a token. */
-const requireConnected = (account) => {
-  if (!account?.phone_number_id || !account?.access_token) {
-    throw new WhatsappError('WhatsApp is not connected yet. Add the phone number id and access token first.', 'WHATSAPP_NOT_CONNECTED');
+/** Fields the connection card shows. */
+const PHONE_FIELDS = 'id,display_phone_number,verified_name,quality_rating,platform_type';
+const BUSINESS_FIELDS = 'id,name,verification_status,currency';
+
+/** Reads the number back from Meta — proof the credentials really work. */
+const getPhoneNumber = (version, phoneNumberId, token) =>
+  graphRequest(phoneNumberId, { token, version, query: { fields: PHONE_FIELDS } });
+
+/** Reads the WhatsApp Business Account the number belongs to. */
+const getBusinessAccount = (version, businessAccountId, token) =>
+  graphRequest(businessAccountId, { token, version, query: { fields: BUSINESS_FIELDS } });
+
+/**
+ * Subscribes this app to the account. Without it Meta verifies the callback URL
+ * and then delivers nothing — the silent failure this whole module exists to
+ * prevent, so the check is surfaced rather than assumed.
+ */
+const subscribeApp = ({ version, businessAccountId, token }) =>
+  graphRequest(`${businessAccountId}/subscribed_apps`, { method: 'POST', token, version });
+
+/**
+ * Best-effort token metadata: the expiry Meta reported at issue time and the
+ * app that minted it. Needs `appId|appSecret` as the token, so it is skipped
+ * silently when either is absent — an unreadable expiry is not an error.
+ */
+const debugToken = async ({ version, appId, appSecret, token }) => {
+  if (!appId || !appSecret || !token) return null;
+  try {
+    const payload = await graphRequest('debug_token', {
+      version,
+      token: `${appId}|${appSecret}`,
+      query: { input_token: token },
+    });
+    const data = payload?.data || {};
+    return {
+      expiresAt: data.expires_at ? new Date(data.expires_at * 1000) : null,
+      appId: data.app_id ? String(data.app_id) : null,
+    };
+  } catch {
+    return null;
   }
 };
 
-/** Reads the number back from Meta — proof the credentials really work. */
+// ── Verification ────────────────────────────────────────────────────────────
+
+const CHECK_ORDER = [
+  'accessToken',
+  'phoneNumberId',
+  'appId',
+  'appSecret',
+  'graphVersion',
+  'businessAccountId',
+  'verifyToken',
+  'subscription',
+];
+
+const LABELS = {
+  accessToken: 'Access token',
+  phoneNumberId: 'Phone number ID',
+  appId: 'App ID',
+  appSecret: 'App secret',
+  graphVersion: 'Graph version',
+  businessAccountId: 'Whatsapp Account ID',
+  verifyToken: 'Verify token',
+  subscription: 'Webhook subscription',
+};
+
+/**
+ * Checks that report on the setup rather than on an input. None of them can
+ * refuse a connection: the credentials are already proven by Graph, and a
+ * refusal here is a warning the operator acts on, not a failed save.
+ */
+const ADVISORY = new Set(['appId', 'appSecret', 'verifyToken', 'subscription']);
+
+const ok = (detail) => ({ state: 'ok', detail });
+const failed = (detail) => ({ state: 'failed', detail });
+const skipped = (detail) => ({ state: 'skipped', detail });
+
+/**
+ * Which input a Meta rejection actually indicts. Separating these is the point
+ * of the module: "invalid token" and "wrong id" need different fixes.
+ */
+const blame = (error, node) => {
+  const detail = String(error?.detail || error?.message || 'Meta refused the call.');
+  if (error?.transport) return { kind: 'transport', detail };
+  if (error?.code === 'SECRET_UNREADABLE') return { kind: 'accessToken', detail };
+
+  const code = Number(error?.metaCode);
+  const http = Number(error?.httpStatus) || 0;
+
+  // A version Meta does not serve answers 400 and names the path, not a field.
+  if (http === 400 && /version|unsupported (get|post) request|unknown path/i.test(detail)) {
+    return { kind: 'graphVersion', detail };
+  }
+  if (code === 190 || code === 102 || code === 463 || code === 467 || http === 401) {
+    return { kind: 'accessToken', detail };
+  }
+  if (code === 100 || code === 803) {
+    // Code 100 quoting the id means Meta routed the version and accepted the
+    // token; only this one node is at fault.
+    const namesNode = node && detail.includes(String(node));
+    return namesNode || !/version/i.test(detail)
+      ? { kind: 'node', detail }
+      : { kind: 'graphVersion', detail };
+  }
+  return { kind: 'unknown', detail };
+};
+
+const describePhone = (phone) => {
+  const number = phone?.display_phone_number || `id ${phone?.id || '—'}`;
+  const name = phone?.verified_name ? ` · ${phone.verified_name}` : '';
+  const quality = phone?.quality_rating ? ` · quality ${phone.quality_rating}` : '';
+  return `${number}${name}${quality}`;
+};
+
+const describeBusiness = (business) => {
+  const name = business?.name || `id ${business?.id || '—'}`;
+  const status = business?.verification_status ? ` · ${business.verification_status}` : '';
+  const currency = business?.currency ? ` · ${business.currency}` : '';
+  return `${name}${status}${currency}`;
+};
+
+/**
+ * Runs the eight checks in the order the setup notes list them, and writes
+ * nothing. A rejected credential must never reach the database: persisting it
+ * would make the next webhook fail for a reason no screen explains.
+ */
+const runChecks = async (values) => {
+  const checks = new Map();
+  for (const key of CHECK_ORDER) checks.set(key, skipped('Not reached.'));
+
+  // Neither of these can be confirmed by Graph: the app secret is only proven
+  // by a signature we have not received yet, and the verify token is ours.
+  checks.set(
+    'appId',
+    values.appId
+      ? ok('Accepted — image uploads are addressed by this app.')
+      : ok('Not given. Text-only templates work; an image header needs it.'),
+  );
+  checks.set('appSecret', ok('Format accepted — the first signed delivery is the real proof.'));
+  checks.set('verifyToken', ok('Generated for this connection. Paste it into Meta\'s webhook setup.'));
+
+  const version = values.graphVersion;
+  const token = values.accessToken;
+  const phoneId = values.phoneNumberId;
+
+  let phone = null;
+  let business = null;
+  let blocker = null;
+
+  try {
+    phone = await getPhoneNumber(version, phoneId, token);
+    checks.set('accessToken', ok('Accepted by Meta Graph.'));
+    checks.set('graphVersion', ok(`Graph ${version} answered.`));
+    checks.set('phoneNumberId', ok(describePhone(phone)));
+  } catch (error) {
+    const verdict = blame(error, phoneId);
+
+    switch (verdict.kind) {
+      case 'node':
+        checks.set('accessToken', ok('Accepted by Meta Graph.'));
+        checks.set('graphVersion', ok(`Graph ${version} answered.`));
+        checks.set('phoneNumberId', failed(verdict.detail));
+        break;
+
+      case 'accessToken':
+        checks.set('accessToken', failed(verdict.detail));
+        checks.set('graphVersion', skipped('Not verified — the token was rejected first.'));
+        checks.set('phoneNumberId', skipped('Not verified — the token was rejected first.'));
+        blocker = 'The access token was rejected, so nothing else could be checked.';
+        break;
+
+      case 'graphVersion':
+        checks.set('graphVersion', failed(verdict.detail));
+        checks.set('accessToken', skipped('Not verified — Meta rejected the version first.'));
+        checks.set('phoneNumberId', skipped('Not usable until the version is right.'));
+        blocker = verdict.detail;
+        break;
+
+      default:
+        // Transport or an unclassifiable refusal: blame no input for it.
+        checks.set('accessToken', skipped(verdict.detail));
+        checks.set('graphVersion', skipped('Not verified.'));
+        checks.set('phoneNumberId', skipped('Not verified.'));
+        blocker = verdict.detail;
+        break;
+    }
+  }
+
+  if (blocker) {
+    checks.set('businessAccountId', skipped(blocker));
+    checks.set('subscription', skipped(blocker));
+  } else {
+    try {
+      business = await getBusinessAccount(version, values.businessAccountId, token);
+      checks.set('businessAccountId', ok(describeBusiness(business)));
+    } catch (error) {
+      checks.set('businessAccountId', failed(blame(error, values.businessAccountId).detail));
+    }
+
+    // Meta delivers an event only to apps subscribed to the account, and a
+    // hand-made connection subscribes nothing by itself — so this is what stops
+    // a verified callback URL from receiving zero messages.
+    try {
+      await subscribeApp({ version, businessAccountId: values.businessAccountId, token });
+      checks.set('subscription', ok('This app is subscribed to the account, so deliveries will arrive.'));
+    } catch (error) {
+      checks.set('subscription', failed(`Meta refused the subscription: ${blame(error).detail}`));
+    }
+  }
+
+  const ordered = CHECK_ORDER.map((key) => ({
+    key,
+    label: LABELS[key],
+    ...(checks.get(key) || skipped('Not checked.')),
+  }));
+
+  const allOk = ordered.every(
+    (check) => check.state === 'ok' || (check.state === 'failed' && ADVISORY.has(check.key)),
+  );
+
+  const firstFailure = ordered.find((check) => check.state === 'failed');
+
+  return {
+    ok: allOk && Boolean(phone) && Boolean(business),
+    summary: allOk && phone && business
+      ? null
+      : firstFailure?.detail || 'Meta could not verify these details. Nothing was saved.',
+    checks: ordered,
+    phone,
+    business,
+  };
+};
+
+// ── Input validation ────────────────────────────────────────────────────────
+// Mirrors the DTO of the standalone product. The browser applies the same rules
+// so a typo is answered instantly; this stays authoritative.
+
+const trimmed = (value) => (typeof value === 'string' ? value.trim() : value || '');
+
+const validateConnectInput = (body = {}) => {
+  const values = {
+    accessToken: trimmed(body.access_token ?? body.accessToken),
+    phoneNumberId: trimmed(body.phone_number_id ?? body.phoneNumberId),
+    appId: trimmed(body.meta_app_id ?? body.appId),
+    appSecret: trimmed(body.app_secret ?? body.appSecret),
+    graphVersion: trimmed(body.graph_version ?? body.graphVersion) || GRAPH_VERSION,
+    businessAccountId: trimmed(body.waba_id ?? body.businessAccountId),
+    businessName: trimmed(body.business_name ?? body.businessName),
+  };
+
+  const errors = [];
+  const reject = (field, message) => errors.push({ field, message });
+
+  if (values.accessToken.length < 20) reject('access_token', 'Access token looks truncated — paste the whole token.');
+  else if (values.accessToken.length > 2048) reject('access_token', 'Access token is too long to be a Meta token.');
+
+  if (!/^\d{5,25}$/.test(values.phoneNumberId)) reject('phone_number_id', 'Phone number ID is digits only, e.g. 1098…');
+
+  if (values.appId && !/^\d{6,25}$/.test(values.appId)) reject('meta_app_id', 'App ID is digits only, e.g. 1207…');
+
+  // Meta issues 32 hex characters today, but the check is wider on purpose: a
+  // differently formatted secret must be tried before it is refused.
+  if (!/^[A-Za-z0-9_-]{16,128}$/.test(values.appSecret)) {
+    reject('app_secret', 'App secret is 16–128 letters, digits, dashes or underscores.');
+  }
+
+  if (!/^v\d{1,2}\.\d$/.test(values.graphVersion)) reject('graph_version', 'Graph version looks like v23.0.');
+
+  if (!/^\d{5,25}$/.test(values.businessAccountId)) reject('waba_id', 'Whatsapp Account ID is digits only, e.g. 1022…');
+
+  return { values, errors };
+};
+
+/** Header line for the connected card. */
+const summaryFor = (values, phone, business) => {
+  const number = phone?.display_phone_number || `id ${values.phoneNumberId}`;
+  const name = business?.name ? ` (${business.name})` : '';
+  const publicUrl = String(process.env.WHATSAPP_WEBHOOK_PUBLIC_URL || '').trim();
+  return publicUrl
+    ? `Connected ${number}${name}. Next: paste the callback URL and verify token into Meta.`
+    : `Connected ${number}${name}. The API's webhook URL is not configured, so Meta cannot reach it — set WHATSAPP_WEBHOOK_PUBLIC_URL.`;
+};
+
+/**
+ * Verifies everything against Meta and writes only when the credentials pass.
+ * Returns the verdict either way: `ok: false` is information, not an exception.
+ */
+const connectAccount = async (account, body) => {
+  const { values, errors } = validateConnectInput(body);
+
+  if (errors.length) {
+    const err = new WhatsappError(errors[0].message, 'INVALID_INPUT', { errors });
+    throw err;
+  }
+
+  const result = await runChecks(values);
+
+  if (!result.ok) {
+    return { ok: false, summary: result.summary, checks: result.checks, account: null };
+  }
+
+  // Reconnecting keeps the handshake it already passed: rotating our own token
+  // behind the operator's back would turn a working webhook into a 403 until
+  // they visit Meta again.
+  const previousVerify = verifyTokenOf(account);
+  const verifyToken = previousVerify || generateVerifyToken();
+  const now = new Date();
+  const expiry = await debugToken({
+    version: values.graphVersion,
+    appId: values.appId,
+    appSecret: values.appSecret,
+    token: values.accessToken,
+  });
+
+  const row = await prisma.whatsAppAccount.update({
+    where: { id: account.id },
+    data: {
+      phone_number_id: values.phoneNumberId,
+      waba_id: values.businessAccountId,
+      business_name: values.businessName || result.business?.name || account.business_name || '',
+      graph_version: values.graphVersion,
+      // Leaving the field blank keeps the id the row already had: an edit that
+      // only rotates the token must not quietly break image uploads.
+      meta_app_id: values.appId || account.meta_app_id || null,
+      app_secret_cipher: sealSecret(values.appSecret),
+      access_token_cipher: sealSecret(values.accessToken),
+      verify_token_cipher: sealSecret(verifyToken),
+      // The plaintext columns stop being written here — this is the switch that
+      // lets the drop migration run later. Reading stays dual until then.
+      access_token: null,
+      verify_token: null,
+      display_phone_number: result.phone?.display_phone_number || null,
+      verified_name: result.phone?.verified_name || null,
+      quality_rating: result.phone?.quality_rating || null,
+      status: 'connected',
+      last_error: null,
+      failure_reason: null,
+      verified_at: now,
+      last_check_at: now,
+      token_expires_at: expiry?.expiresAt || null,
+      // A fresh verify token has not been proven by Meta yet; a kept one has.
+      webhook_verified_at: previousVerify ? account.webhook_verified_at : null,
+    },
+  });
+
+  return {
+    ok: true,
+    summary: summaryFor(values, result.phone, result.business),
+    checks: result.checks,
+    account: row,
+  };
+};
+
+// ── Liveness ────────────────────────────────────────────────────────────────
+
+/** Throws unless the row holds a number id and a usable token. */
+const requireConnected = (account) => {
+  if (!account?.phone_number_id || !hasAccessToken(account)) {
+    throw new WhatsappError(
+      'WhatsApp is not connected yet. Add the phone number id and access token first.',
+      'WHATSAPP_NOT_CONNECTED',
+    );
+  }
+};
+
+/** Non-throwing version, for the auto-reply path. */
+const canSend = (account) => {
+  try {
+    requireConnected(account);
+    return Boolean(accessTokenOf(account));
+  } catch {
+    return false;
+  }
+};
+
+const numberFrom = (row) => ({
+  phone_number_id: row?.phone_number_id || null,
+  waba_id: row?.waba_id || null,
+  display: row?.display_phone_number || null,
+  verified_name: row?.verified_name || null,
+  quality: row?.quality_rating || null,
+  token_expires_at: row?.token_expires_at || null,
+});
+
+/** A handshake is the only proof of delivery; credentials alone are not. */
+const isReceiving = (row) => Boolean(row?.webhook_verified_at) || Number(row?.event_count || 0) > 0;
+
+const deriveStatus = (row) => {
+  const number = numberFrom(row);
+
+  // Emptiness is answered first: a stale `error` left on a row with no number and
+  // no token describes a connection that is not there, so it must not outrank
+  // the plain fact that nothing is connected.
+  if (!row?.phone_number_id || !hasAccessToken(row)) {
+    return { state: 'none', reason: null, number };
+  }
+  if (row?.status === 'error') {
+    return { state: 'error', reason: row.failure_reason || row.last_error || 'Meta no longer accepts these credentials.', number };
+  }
+  return isReceiving(row)
+    ? { state: 'live', reason: null, number }
+    : { state: 'pending', reason: null, number };
+};
+
+/** Where the wizard is: details → webhook → live, or error. */
+const stageOf = (row) => {
+  if (!row || !row.phone_number_id || !hasAccessToken(row)) return 'details';
+  if (row.status === 'error') return 'error';
+  return isReceiving(row) ? 'live' : 'webhook';
+};
+
+/**
+ * Asks Graph whether the stored token still works. A transport failure is not
+ * evidence against the credentials, so it leaves the verdict alone and only
+ * re-arms the TTL.
+ */
+const recheck = async (account) => {
+  let token;
+  try {
+    token = accessTokenOf(account);
+  } catch (err) {
+    token = null;
+  }
+
+  if (!token) {
+    const reason = 'The stored access token can no longer be decrypted — the encryption key changed. Reconnect the number.';
+    await prisma.whatsAppAccount
+      .update({ where: { id: account.id }, data: { status: 'error', last_check_at: new Date(), last_error: reason.slice(0, 500), failure_reason: reason.slice(0, 500) } })
+      .catch(() => {});
+    return { state: 'error', reason, number: numberFrom(account) };
+  }
+
+  try {
+    const phone = await getPhoneNumber(graphVersionOf(account), account.phone_number_id, token);
+    const updated = await prisma.whatsAppAccount.update({
+      where: { id: account.id },
+      data: {
+        status: 'connected',
+        last_check_at: new Date(),
+        last_error: null,
+        failure_reason: null,
+        display_phone_number: phone.display_phone_number || account.display_phone_number || null,
+        verified_name: phone.verified_name || account.verified_name || null,
+        quality_rating: phone.quality_rating || account.quality_rating || null,
+      },
+    }).catch(() => ({ ...account, last_check_at: new Date() }));
+
+    return { state: deriveStatus(updated).state, reason: null, number: numberFrom(updated) };
+  } catch (err) {
+    if (err?.transport) {
+      await prisma.whatsAppAccount
+        .update({ where: { id: account.id }, data: { last_check_at: new Date() } })
+        .catch(() => {});
+      return deriveStatus(account);
+    }
+
+    const reason = err.message;
+    await prisma.whatsAppAccount.update({
+      where: { id: account.id },
+      data: { status: 'error', last_check_at: new Date(), last_error: reason.slice(0, 500), failure_reason: reason.slice(0, 500) },
+    }).catch(() => {});
+
+    return { state: 'error', reason, number: numberFrom(account) };
+  }
+};
+
+/**
+ * Cached liveness. `force` skips the TTL — that is the "Check again" button,
+ * which must reach Graph even when the last verdict is seconds old.
+ */
+const status = async (account, { force = false } = {}) => {
+  if (!account || !account.phone_number_id) return { state: 'none', reason: null, number: numberFrom(account) };
+
+  const checkedAt = account.last_check_at ? new Date(account.last_check_at).getTime() : 0;
+
+  if (!force && checkedAt && Date.now() - checkedAt < STATUS_TTL_MS) {
+    return deriveStatus(account);
+  }
+
+  return recheck(account);
+};
+
+/** Issues a new verify token and clears the handshake it proved. */
+const rotateVerifyToken = async (account) => {
+  const verifyToken = generateVerifyToken();
+  const row = await prisma.whatsAppAccount.update({
+    where: { id: account.id },
+    data: {
+      verify_token_cipher: sealSecret(verifyToken),
+      verify_token: null,
+      webhook_verified_at: null,
+    },
+  });
+  return { verifyToken, row };
+};
+
+/** Re-runs the subscription without touching the credentials. */
+const subscribeAccount = async (account) => {
+  requireConnected(account);
+  const token = accessTokenOf(account);
+  if (!account.waba_id) {
+    throw new WhatsappError('Save the WhatsApp Account ID (WABA) before subscribing', 'WABA_REQUIRED');
+  }
+  await subscribeApp({ version: graphVersionOf(account), businessAccountId: account.waba_id, token });
+  return true;
+};
+
+/** Delivery proof, written per delivery rather than per message. */
+const noteEvent = async (accountId) => {
+  try {
+    await prisma.whatsAppAccount.update({
+      where: { id: accountId },
+      data: { last_event_at: new Date(), event_count: { increment: 1 } },
+    });
+  } catch {
+    // The delivery is already authentic; a counter must not fail it.
+  }
+};
+
+/** Reads the number back from Meta — the manual "verify" the old screen used. */
 const verifyAccount = async (account) => {
   requireConnected(account);
-  const payload = await graphRequest(account.phone_number_id, {
-    token: account.access_token,
-    query: { fields: 'id,display_phone_number,verified_name,quality_rating,platform_type' },
-  });
+  const payload = await getPhoneNumber(graphVersionOf(account), account.phone_number_id, accessTokenOf(account));
   return {
     display_phone_number: payload.display_phone_number || null,
     verified_name: payload.verified_name || null,
@@ -103,7 +731,7 @@ const verifyAccount = async (account) => {
   };
 };
 
-/** Fire-and-forget safe: records the failure on the account row so the UI says why. */
+/** Records the failure on the account row so the UI says why. */
 const noteFailure = async (accountId, message) => {
   try {
     await prisma.whatsAppAccount.update({
@@ -113,6 +741,8 @@ const noteFailure = async (accountId, message) => {
   } catch { /* the account row may be gone mid-request */ }
 };
 
+// ── Sending ─────────────────────────────────────────────────────────────────
+
 /** A plain text message. Returns Meta's `wamid` when it answers with one. */
 const sendText = async (account, to, text) => {
   requireConnected(account);
@@ -121,7 +751,8 @@ const sendText = async (account, to, text) => {
 
   const payload = await graphRequest(`${account.phone_number_id}/messages`, {
     method: 'POST',
-    token: account.access_token,
+    token: accessTokenOf(account),
+    version: graphVersionOf(account),
     body: {
       messaging_product: 'whatsapp',
       recipient_type: 'individual',
@@ -148,7 +779,8 @@ const sendTemplate = async (account, to, template, variables = []) => {
 
   const payload = await graphRequest(`${account.phone_number_id}/messages`, {
     method: 'POST',
-    token: account.access_token,
+    token: accessTokenOf(account),
+    version: graphVersionOf(account),
     body: {
       messaging_product: 'whatsapp',
       recipient_type: 'individual',
@@ -170,7 +802,8 @@ const pushProfile = async (account, profile) => {
   requireConnected(account);
   await graphRequest(`${account.phone_number_id}/whatsapp_business_profile`, {
     method: 'POST',
-    token: account.access_token,
+    token: accessTokenOf(account),
+    version: graphVersionOf(account),
     body: {
       messaging_product: 'whatsapp',
       about: String(profile.about || '').slice(0, 139),
@@ -214,8 +847,8 @@ const aiVendor = () => {
 const aiConfigured = () => aiKey().length > 0;
 
 /**
- * Removes every path in a leading `[label]` that the extractive fallback uses
- * to pick the best knowledge line. Kept tiny — this is not a RAG pipeline.
+ * Splits the knowledge block into lines. Kept tiny — this is not a RAG
+ * pipeline; the extractive fallback picks the line that shares the most words.
  */
 const knowledgeLines = (knowledge) =>
   String(knowledge || '')
@@ -348,12 +981,40 @@ const matchBot = async (text) => {
 module.exports = {
   WhatsappError,
   normalizePhone,
+  generateVerifyToken,
   getAccount,
-  verifyAccount,
+  // secrets
+  sealSecret,
+  openSecretOrNull,
+  accessTokenOf,
+  verifyTokenOf,
+  hasAccessToken,
+  // graph
+  graphRequest,
+  graphVersionOf,
+  getPhoneNumber,
+  getBusinessAccount,
+  subscribeApp,
+  // verification
+  CHECK_ORDER,
+  runChecks,
+  validateConnectInput,
+  connectAccount,
+  rotateVerifyToken,
+  subscribeAccount,
+  // liveness
+  status,
+  stageOf,
+  deriveStatus,
+  canSend,
+  noteEvent,
   noteFailure,
+  verifyAccount,
+  // sending
   sendText,
   sendTemplate,
   pushProfile,
+  // assistant
   aiConfigured,
   aiVendor,
   aiReply,

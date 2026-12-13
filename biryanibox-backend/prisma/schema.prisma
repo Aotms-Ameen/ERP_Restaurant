@@ -1117,8 +1117,19 @@ model WhatsAppAccount {
   display_phone_number String?
   verified_name        String?
   quality_rating       String?
+  // Graph version this number answers on, e.g. v23.0. Held per connection so
+  // bumping the deployment default never migrates a working row.
+  graph_version       String   @default("v23.0")
+  // Legacy plaintext columns. Nothing writes them any more: a verified
+  // connection is sealed into the *_cipher columns below. They survive only so
+  // rows created before sealing keep working until the drop migration runs.
   access_token    String?
   verify_token    String?
+  // AES-256-GCM ciphertext (WHATSAPP_ENCRYPTION_KEY). Only a last-four hint,
+  // and the verify token itself — the operator has to paste that into Meta —
+  // ever leave the API.
+  access_token_cipher String?
+  verify_token_cipher String?
   // Meta app identity (App Dashboard → Settings → Basic). The id is public;
   // the secret signs every webhook delivery, so it is sealed with
   // WHATSAPP_ENCRYPTION_KEY before it is stored and only the webhook opens it.
@@ -1128,6 +1139,19 @@ model WhatsAppAccount {
   status          String   @default("disconnected")
   last_error      String?
   verified_at     DateTime?
+  // Stamped by Meta's GET handshake — the line between "credentials accepted"
+  // and "actually receiving events". The screen derives a stage from it rather
+  // than inventing one, so an empty callback URL cannot look live.
+  webhook_verified_at DateTime?
+  last_event_at       DateTime?
+  event_count         Int      @default(0)
+  // Cache marker for the live re-check, so a page load is not a Graph call.
+  last_check_at     DateTime?
+  // When Meta said the business token lapses. Null means never-expiring or not
+  // yet known; the UI then says nothing rather than guessing.
+  token_expires_at  DateTime?
+  // The sentence the connection screen shows when a live re-check fails.
+  failure_reason    String?
 
   created_at DateTime @default(now())
   updated_at DateTime @updatedAt

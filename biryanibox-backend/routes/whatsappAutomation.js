@@ -22,18 +22,43 @@ const admin = [protect, authorize('owner', 'manager')];
 const isNotFound = (err) => err && err.code === 'P2025';
 const isDuplicate = (err) => err && err.code === 'P2002';
 
-/** Tokens never leave the server — the card only reports whether one exists. */
+/**
+ * Tokens never leave the server — the card only reports whether one exists.
+ *
+ * The verify token is the one exception: Meta's panel asks the operator to
+ * paste it, so it is returned in full. The access token leaves four characters
+ * (enough to tell two tokens apart, useless as a credential) and the app secret
+ * leaves nothing at all.
+ */
 const accountView = (row) => {
   if (!row) return null;
-  const { access_token, verify_token, app_secret_cipher, ...rest } = row;
+  const {
+    access_token, verify_token, access_token_cipher, verify_token_cipher, app_secret_cipher, ...rest
+  } = row;
+
+  const verifyToken = wa.verifyTokenOf(row);
+  const accessToken = wa.openSecretOrNull(access_token_cipher) || access_token || '';
+  // Derived, never stored: details → webhook → live, or error. `waiting` is a
+  // screen state (the operator pressed Continue), so it stays in the browser.
+  const stage = wa.stageOf(row);
+
   return withId({
     ...rest,
-    has_access_token: Boolean(access_token),
-    has_verify_token: Boolean(verify_token),
-    // Boolean only. The app secret signs every delivery, so unlike the access
-    // token not even its last four characters are reported back.
+    // An empty row cannot be in error: that column only describes a connection
+    // that exists, so the chip follows the stage instead of a stale value.
+    status: stage === 'details' ? 'disconnected' : row.status,
+    has_access_token: Boolean(accessToken),
+    has_verify_token: Boolean(verifyToken),
     has_app_secret: Boolean(app_secret_cipher),
-    token_hint: access_token ? `••••${String(access_token).slice(-4)}` : '',
+    token_hint: accessToken ? `••••${String(accessToken).slice(-4)}` : '',
+    stage,
+    webhook: {
+      callback_url: publicWebhookUrl(),
+      verify_token: verifyToken || null,
+      verified_at: row.webhook_verified_at || null,
+      last_event_at: row.last_event_at || null,
+      event_count: row.event_count || 0,
+    },
   });
 };
 
@@ -57,6 +82,11 @@ const startOfToday = () => {
   const now = new Date();
   return new Date(now.getFullYear(), now.getMonth(), now.getDate());
 };
+
+// Meta allows free-form text only inside the 24 hours the customer's last
+// message opened. Outside it an approved template is the only way in, so the
+// send path refuses rather than spending a Graph round-trip on a certain 400.
+const CUSTOMER_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 // ── Meta webhook (public) ────────────────────────────────────────────────────
 
@@ -88,7 +118,7 @@ router.get('/webhook', async (req, res) => {
     // WHATSAPP_VERIFY_TOKEN, and a .env written from the other project uses the
     // longer WHATSAPP_WEBHOOK_VERIFY_TOKEN. Reading one name only is why a
     // correct token answered 403 here for both right and wrong values.
-    const expected = account?.verify_token
+    const expected = wa.verifyTokenOf(account)
       || process.env.WHATSAPP_WEBHOOK_VERIFY_TOKEN
       || process.env.WHATSAPP_VERIFY_TOKEN
       || '';
@@ -99,7 +129,13 @@ router.get('/webhook', async (req, res) => {
     }
 
     if (account) {
-      await prisma.whatsAppAccount.update({ where: { id: account.id }, data: { verified_at: new Date() } });
+      // The handshake is the only proof Meta can actually reach this
+      // deployment, so it is what moves the card from "credentials accepted"
+      // to "ready for events" — credentials alone never did.
+      await prisma.whatsAppAccount.update({
+        where: { id: account.id },
+        data: { webhook_verified_at: new Date() },
+      });
     }
 
     return res.status(200).send(String(challenge ?? ''));
@@ -117,6 +153,17 @@ router.get('/webhook', async (req, res) => {
 const recordInbound = async (value, message) => {
   const from = wa.normalizePhone(message.from);
   if (!from) return null;
+
+  // Meta replays a delivery it believes failed, and the same wamid then arrives
+  // twice. The stored row is the record of the first one, so a replay stops
+  // here instead of duplicating the message, the unread badge and the reply.
+  if (message.id) {
+    const seen = await prisma.whatsAppMessage.findFirst({
+      where: { meta_id: String(message.id) },
+      select: { id: true },
+    });
+    if (seen) return null;
+  }
 
   const profileName = value?.contacts?.[0]?.profile?.name || '';
 
@@ -167,7 +214,9 @@ const autoReply = async ({ contact, conversation, body, isNewContact }) => {
   if (!settings.auto_reply && !settings.ai_enabled) return null;
 
   const account = await wa.getAccount();
-  if (!account.phone_number_id || !account.access_token) return null;
+  // The same gate every other send path uses: a number id and a token that still
+  // opens. Replying into a disconnected account only produces failed rows.
+  if (!wa.canSend(account)) return null;
 
   let text = null;
   let type = 'text';
@@ -330,6 +379,10 @@ router.post('/webhook', async (req, res) => {
     return res.status(403).json({ success: false, message: 'Signature mismatch', code: 'SIGNATURE_INVALID' });
   }
 
+  // Delivery proof, stamped before anything is parsed: a payload shape this
+  // deployment does not recognise is still evidence that Meta can reach it.
+  await wa.noteEvent(account.id);
+
   try {
     const entries = Array.isArray(payload.entry) ? payload.entry : [];
 
@@ -429,17 +482,94 @@ router.get('/overview', ...admin, async (req, res, next) => {
 
 // ── Account (connection) ────────────────────────────────────────────────────
 
+/** The single read the wizard needs: the stored row, its stage and the URL. */
+router.get('/connection', ...admin, async (req, res, next) => {
+  try {
+    const account = await wa.getAccount();
+    res.json({
+      success: true,
+      data: {
+        account: accountView(account),
+        stage: wa.stageOf(account),
+        callback_url: publicWebhookUrl(),
+      },
+    });
+  } catch (err) { next(err); }
+});
+
 router.get('/account', ...admin, async (req, res, next) => {
   try {
     res.json({ success: true, data: accountView(await wa.getAccount()), webhook_url: publicWebhookUrl() });
   } catch (err) { next(err); }
 });
 
-router.put('/account', ...admin, async (req, res, next) => {
+/**
+ * The connection step: prove every field against Meta, then store. Nothing is
+ * written unless all eight checks pass, so the screen can never show a number
+ * as connected while Meta is still refusing the token — which is how the old
+ * "save credentials, then verify" pair ended up persisting values that never
+ * delivered a message.
+ */
+router.post('/account/connect', ...admin, async (req, res, next) => {
   try {
     const account = await wa.getAccount();
-    const { phone_number_id, waba_id, business_name, meta_app_id, app_secret, access_token, verify_token } = req.body;
+    const verdict = await wa.connectAccount(account, req.body || {});
 
+    if (!verdict.ok) {
+      // A failed verdict is information, not an exception: the screen lists the
+      // checks so the operator can see which field Meta refused.
+      return res.status(400).json({
+        success: false,
+        code: 'CHECKS_FAILED',
+        message: verdict.summary,
+        checks: verdict.checks,
+      });
+    }
+
+    res.json({
+      success: true,
+      message: verdict.summary,
+      data: {
+        ok: true,
+        summary: verdict.summary,
+        checks: verdict.checks,
+        account: accountView(verdict.account),
+      },
+    });
+  } catch (err) {
+    if (err instanceof wa.WhatsappError) {
+      return res.status(err.code === 'INVALID_INPUT' ? 400 : 502).json({
+        success: false,
+        code: err.code,
+        message: err.message,
+        errors: err.errors,
+        checks: err.checks,
+      });
+    }
+    next(err);
+  }
+});
+
+/**
+ * Everything except the credentials. The access token and the verify token are
+ * issued by Meta and only meaningful once Graph has accepted them, so they move
+ * through POST /account/connect alone.
+ */
+router.put('/account', ...admin, async (req, res, next) => {
+  try {
+    const { phone_number_id, waba_id, business_name, meta_app_id, app_secret, graph_version } = req.body;
+
+    const refused = ['access_token', 'verify_token'].filter((field) => String(req.body[field] ?? '').trim());
+    if (refused.length) {
+      return res.status(400).json({
+        success: false,
+        code: 'USE_CONNECT',
+        message: 'Access and verify tokens are proven against Meta by Connect, so they cannot be saved here.',
+        fields: refused,
+      });
+    }
+
+    const account = await wa.getAccount();
     const data = {};
     if (phone_number_id !== undefined) data.phone_number_id = String(phone_number_id).trim() || null;
     if (waba_id !== undefined) data.waba_id = String(waba_id).trim() || null;
@@ -447,26 +577,30 @@ router.put('/account', ...admin, async (req, res, next) => {
 
     if (meta_app_id !== undefined) {
       const value = String(meta_app_id).trim();
-      if (value && !/^\d{6,32}$/.test(value)) {
+      if (value && !/^\d{6,25}$/.test(value)) {
         return res.status(400).json({ success: false, message: 'The Meta App ID is the numeric id shown above the App Secret' });
       }
       data.meta_app_id = value || null;
     }
 
-    // A blank token field means "keep the stored one" — the UI never renders it.
-    if (access_token !== undefined && String(access_token).trim()) data.access_token = String(access_token).trim();
-    if (verify_token !== undefined && String(verify_token).trim()) data.verify_token = String(verify_token).trim();
+    if (graph_version !== undefined) {
+      const value = String(graph_version).trim();
+      if (value && !/^v\d{1,2}\.\d$/.test(value)) {
+        return res.status(400).json({ success: false, message: 'The Graph version looks like v23.0' });
+      }
+      if (value) data.graph_version = value;
+    }
 
-    // Same "blank keeps it" rule for the app secret, plus a format check: Meta
-    // issues exactly 32 hex characters, and a pasted-wrong value would reject
-    // every delivery later with no clue where the fault is.
+    // A blank secret means "keep the stored one" — the UI never renders it.
+    // The format check is wider than Meta's current 32 hex characters on
+    // purpose: a differently shaped secret must be tried before it is refused.
     if (app_secret !== undefined && String(app_secret).trim()) {
       const plain = String(app_secret).trim();
-      if (!/^[a-f0-9]{32}$/i.test(plain)) {
-        return res.status(400).json({ success: false, message: 'A Meta App Secret is 32 hexadecimal characters' });
+      if (!/^[A-Za-z0-9_-]{16,128}$/.test(plain)) {
+        return res.status(400).json({ success: false, message: 'A Meta App Secret is 16–128 letters, digits, dashes or underscores' });
       }
       try {
-        data.app_secret_cipher = secretBox.seal(plain);
+        data.app_secret_cipher = wa.sealSecret(plain);
       } catch (err) {
         return res.status(503).json({
           success: false,
@@ -476,37 +610,50 @@ router.put('/account', ...admin, async (req, res, next) => {
       }
     }
 
+    // Facts read from Meta belong to the number they were read from, so a new
+    // number id retires them rather than letting the card show the old one.
+    if (data.phone_number_id !== undefined && data.phone_number_id !== account.phone_number_id) {
+      Object.assign(data, {
+        display_phone_number: null,
+        verified_name: null,
+        quality_rating: null,
+        verified_at: null,
+        last_check_at: null,
+        failure_reason: null,
+      });
+    }
+
+    // This route never invents or clears a connection: status only moves through
+    // Connect, Disconnect and the live re-check, and the wizard's stage is
+    // derived from the row. Emptying the number is the one retirement here.
     const nextPhone = data.phone_number_id !== undefined ? data.phone_number_id : account.phone_number_id;
-    const nextToken = data.access_token !== undefined ? data.access_token : account.access_token;
-    data.status = nextPhone && nextToken ? 'pending' : 'disconnected';
-    data.last_error = null;
+    if (!nextPhone) data.status = 'disconnected';
 
     const updated = await prisma.whatsAppAccount.update({ where: { id: account.id }, data });
     res.json({ success: true, data: accountView(updated) });
   } catch (err) { next(err); }
 });
 
+/**
+ * Re-asks Graph about the stored credentials. Delegates to the service so the
+ * verdict, the TTL and the error sentence all land in one place.
+ */
 router.post('/account/verify', ...admin, async (req, res, next) => {
   try {
     const account = await wa.getAccount();
-    try {
-      const facts = await wa.verifyAccount(account);
-      const updated = await prisma.whatsAppAccount.update({
-        where: { id: account.id },
-        data: {
-          status: 'connected',
-          last_error: null,
-          verified_at: new Date(),
-          display_phone_number: facts.display_phone_number,
-          verified_name: facts.verified_name,
-          quality_rating: facts.quality_rating,
-        },
+    const verdict = await wa.status(account, { force: true });
+    const fresh = await wa.getAccount();
+
+    if (verdict.state === 'error') {
+      return res.status(502).json({
+        success: false,
+        code: 'META_REJECTED',
+        message: verdict.reason || 'Meta no longer accepts these credentials',
+        data: { ...verdict, stage: wa.stageOf(fresh), account: accountView(fresh) },
       });
-      return res.json({ success: true, data: accountView(updated) });
-    } catch (err) {
-      await wa.noteFailure(account.id, err.message);
-      return res.status(502).json({ success: false, message: err.message, code: err.code || 'META_REJECTED' });
     }
+
+    res.json({ success: true, data: { ...verdict, stage: wa.stageOf(fresh), account: accountView(fresh) } });
   } catch (err) { next(err); }
 });
 
@@ -517,17 +664,147 @@ router.post('/account/disconnect', ...admin, async (req, res, next) => {
       where: { id: account.id },
       data: {
         access_token: null,
+        access_token_cipher: null,
         verify_token: null,
+        verify_token_cipher: null,
         // The app secret belongs to the Meta app rather than this number, so it
         // stays: reconnecting must not need it typed in again.
         status: 'disconnected',
         last_error: null,
+        failure_reason: null,
+        // The handshake is proof of a connection that no longer exists.
+        webhook_verified_at: null,
+        last_event_at: null,
+        event_count: 0,
+        token_expires_at: null,
         display_phone_number: null,
         verified_name: null,
         quality_rating: null,
       },
     });
     res.json({ success: true, data: accountView(updated) });
+  } catch (err) { next(err); }
+});
+
+/**
+ * Issues a new verify token. The old one stops matching immediately, so the
+ * handshake proof is cleared too — the screen goes back to "paste this into
+ * Meta" rather than claiming a connection it cannot prove.
+ */
+router.post('/verify-token/rotate', ...admin, async (req, res, next) => {
+  try {
+    const account = await wa.getAccount();
+    const { verifyToken, row } = await wa.rotateVerifyToken(account);
+    res.json({
+      success: true,
+      data: { rotated: true, verify_token: verifyToken, account: accountView(row) },
+    });
+  } catch (err) { next(err); }
+});
+
+/** Re-runs `subscribed_apps` without touching the credentials. */
+router.post('/account/subscribe', ...admin, async (req, res, next) => {
+  try {
+    const account = await wa.getAccount();
+    await wa.subscribeAccount(account);
+    res.json({
+      success: true,
+      message: 'This app is subscribed to the WhatsApp account, so deliveries will arrive',
+    });
+  } catch (err) {
+    if (err instanceof wa.WhatsappError) {
+      return res.status(502).json({ success: false, message: err.message, code: err.code });
+    }
+    next(err);
+  }
+});
+
+/** Cached liveness — what the sidebar chip and the live card read. */
+router.get('/status', ...admin, async (req, res, next) => {
+  try {
+    const account = await wa.getAccount();
+    const verdict = await wa.status(account);
+    res.json({ success: true, data: { ...verdict, stage: wa.stageOf(account) } });
+  } catch (err) { next(err); }
+});
+
+/** The same re-check, forced past the cache. */
+router.post('/check', ...admin, async (req, res, next) => {
+  try {
+    const account = await wa.getAccount();
+    const verdict = await wa.status(account, { force: true });
+    const fresh = await wa.getAccount();
+    res.json({ success: true, data: { ...verdict, stage: wa.stageOf(fresh), account: accountView(fresh) } });
+  } catch (err) { next(err); }
+});
+
+/**
+ * Repeats Meta's own handshake against the public callback URL.
+ *
+ * Meta answers a failed validation with one opaque sentence, which cannot say
+ * whether the URL is unreachable, the token drifted, or the path is wrong. This
+ * asks the same question from inside the server and reports the status code and
+ * whether the challenge came back — the three failures become distinguishable.
+ */
+router.post('/check/webhook', ...admin, async (req, res, next) => {
+  try {
+    const url = publicWebhookUrl();
+    if (!url) {
+      return res.status(409).json({
+        success: false,
+        code: 'URL_NOT_SET',
+        message: 'WHATSAPP_WEBHOOK_PUBLIC_URL is not set on this server, so Meta has no address to call.',
+      });
+    }
+
+    const account = await wa.getAccount();
+    // Exactly the order the GET handler uses, so the probe cannot pass while
+    // Meta's real handshake would fail.
+    const token = wa.verifyTokenOf(account)
+      || process.env.WHATSAPP_WEBHOOK_VERIFY_TOKEN
+      || process.env.WHATSAPP_VERIFY_TOKEN
+      || '';
+
+    if (!token) {
+      return res.status(409).json({
+        success: false,
+        code: 'NO_TOKEN',
+        message: 'No verify token exists yet — issue one, then paste it into Meta.',
+      });
+    }
+
+    const challenge = `probe-${crypto.randomBytes(6).toString('hex')}`;
+    const target = `${url}?hub.mode=subscribe&hub.verify_token=${encodeURIComponent(token)}&hub.challenge=${challenge}`;
+
+    let answer;
+    try {
+      answer = await fetch(target, { method: 'GET', signal: AbortSignal.timeout(12000) });
+    } catch (err) {
+      return res.status(502).json({
+        success: false,
+        code: 'UNREACHABLE',
+        message: `The callback URL could not be reached from this server (${err.message}). Meta will fail the same way — check the domain and that the deployment is up.`,
+        data: { url },
+      });
+    }
+
+    const echoed = (await answer.text().catch(() => '')).trim() === challenge;
+    const ok = answer.status === 200 && echoed;
+
+    res.json({
+      success: true,
+      data: {
+        ok,
+        status: answer.status,
+        echoed,
+        url,
+        message: ok
+          ? 'The callback URL echoes the challenge with this verify token, so Meta will validate this pair.'
+          : answer.status === 403
+            ? 'The URL answered 403: the token Meta was given is not the one this server accepts. Copy the verify token from this screen into Meta.'
+            : `The URL answered ${answer.status} without echoing the challenge, so Meta cannot validate it.`,
+      },
+    });
   } catch (err) { next(err); }
 });
 
@@ -555,7 +832,7 @@ router.put('/profile', ...admin, async (req, res, next) => {
     let synced = false;
     let syncError = null;
     const account = await wa.getAccount();
-    if (account.phone_number_id && account.access_token) {
+    if (wa.canSend(account)) {
       try {
         await wa.pushProfile(account, saved);
         synced = true;
@@ -768,7 +1045,7 @@ router.post('/campaigns/:id/send', ...admin, async (req, res, next) => {
     if (!campaign.template) return res.status(400).json({ success: false, message: 'Attach a template before sending' });
 
     const account = await wa.getAccount();
-    if (!account.phone_number_id || !account.access_token) {
+    if (!wa.canSend(account)) {
       return res.status(409).json({ success: false, message: 'Connect WhatsApp before sending a campaign', code: 'WHATSAPP_NOT_CONNECTED' });
     }
 
@@ -1014,11 +1291,27 @@ const sendReply = async ({ conversationId, text, type }) => {
   let status = 'sent';
   let error = null;
 
-  try {
-    metaId = await wa.sendText(account, conversation.contact.phone, text);
-  } catch (err) {
+  // Free-form text is only allowed inside the window the customer's last message
+  // opened. Outside it the refusal is recorded on the row rather than thrown, so
+  // the thread shows the reason and what to do instead.
+  const lastInbound = await prisma.whatsAppMessage.findFirst({
+    where: { conversation_id: conversation.id, direction: 'in' },
+    orderBy: { created_at: 'desc' },
+    select: { created_at: true },
+  });
+  const windowOpen = Boolean(lastInbound)
+    && Date.now() - new Date(lastInbound.created_at).getTime() < CUSTOMER_WINDOW_MS;
+
+  if (!windowOpen) {
     status = 'failed';
-    error = err.message;
+    error = 'Outside the 24-hour window — send an approved template instead.';
+  } else {
+    try {
+      metaId = await wa.sendText(account, conversation.contact.phone, text);
+    } catch (err) {
+      status = 'failed';
+      error = err.message;
+    }
   }
 
   const row = await prisma.whatsAppMessage.create({

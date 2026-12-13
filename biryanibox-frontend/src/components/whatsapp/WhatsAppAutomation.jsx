@@ -7,11 +7,12 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   LayoutDashboard, Inbox as InboxIcon, Megaphone, FileText, Bot, Sparkles, BarChart3,
   MessageCircle, Users, Store, Phone, ShieldCheck, Copy, Check, RefreshCw, ArrowRight, Plug, Eye, EyeOff,
+  AlertCircle, CheckCircle2, MinusCircle, RotateCw, Loader2, Send,
 } from 'lucide-react';
 import { whatsappAutomationAPI } from '../../services/api';
 import {
   Pane, Field, INPUT, TEXTAREA, Status, Empty, Loading, Kpi, useLoader, useAction,
-  Flash, Busy, timeAgo, prettyPhone,
+  Flash, Busy, timeAgo, when, prettyPhone,
 } from './ui';
 import { TemplatesPane, CampaignsPane, ChatBotsPane } from './panes-engagement';
 import { InboxPane, AssistantPane, AnalyticsPane } from './panes-inbox';
@@ -224,42 +225,232 @@ const SecretInput = ({ value, onChange, placeholder }) => {
   );
 };
 
+// ── Connection wizard ───────────────────────────────────────────────────────
+//
+// The server derives three stages from what it has actually proved — details,
+// webhook, live — and the browser owns one more: `waiting`, true only while this
+// tab polls for Meta's handshake. Nothing is invented on the client, so a number
+// cannot look live on a callback URL that was never saved in Meta.
+
+const STEPS = [
+  { id: 'details', label: 'Credentials' },
+  { id: 'webhook', label: 'Webhook' },
+  { id: 'live', label: 'Live' },
+];
+
+const stepIndex = (stage) => (stage === 'live' ? 2 : stage === 'webhook' ? 1 : 0);
+
+const StepRail = ({ stage }) => {
+  const current = stepIndex(stage);
+  return (
+    <div className="gl-row" style={{ gap: 6, flexWrap: 'wrap' }}>
+      {STEPS.map((step, index) => (
+        <span
+          key={step.id}
+          className={`gl-badge ${index === current ? 'gl-badge--accent' : index < current ? 'gl-badge--success' : 'gl-badge--neutral'}`}
+        >
+          {index < current ? <Check size={11} /> : <strong style={{ fontSize: 10 }}>{index + 1}</strong>}
+          {step.label}
+        </span>
+      ))}
+    </div>
+  );
+};
+
+/** One line of the verdict: what it proved, or why it stopped there. */
+const CheckRow = ({ check }) => {
+  const tone = check.state === 'ok'
+    ? 'var(--gl-success)'
+    : check.state === 'failed' ? 'var(--gl-error)' : 'var(--gl-ink-faint)';
+  const Icon = check.state === 'ok' ? CheckCircle2 : check.state === 'failed' ? AlertCircle : MinusCircle;
+
+  return (
+    <div className="gl-row" style={{ gap: 9, alignItems: 'flex-start', padding: '7px 0', borderBottom: '1px solid var(--gl-line)' }}>
+      <Icon size={14} style={{ color: tone, flexShrink: 0, marginTop: 2 }} />
+      <div style={{ minWidth: 0 }}>
+        <span style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--gl-ink-strong)' }}>{check.label}</span>
+        <p className="gl-muted" style={{ fontSize: 11.5, marginTop: 2, wordBreak: 'break-word' }}>{check.detail}</p>
+      </div>
+    </div>
+  );
+};
+
+/** A value the operator must paste into Meta, with the copy that makes it possible. */
+const CopyRow = ({ label, value, hint, copyKey, copied, onCopy }) => (
+  <div className="gl-field">
+    <span className="gl-label">{label}</span>
+    <div className="gl-row" style={{ gap: 8, flexWrap: 'wrap' }}>
+      <code
+        className="gl-mono"
+        style={{
+          flex: 1, minWidth: 220, padding: '8px 10px', borderRadius: 'var(--gl-r-sm)',
+          background: 'var(--gl-surface-sunken)', border: '1px solid var(--gl-line)',
+          fontSize: 11.5, wordBreak: 'break-all',
+        }}
+      >
+        {value || '—'}
+      </code>
+      <button
+        type="button"
+        className="gl-btn gl-btn-secondary gl-btn-sm"
+        onClick={() => onCopy(value, copyKey)}
+        disabled={!value}
+      >
+        {copied === copyKey ? <><Check size={13} /> Copied</> : <><Copy size={13} /> Copy</>}
+      </button>
+    </div>
+    {hint && <span className="gl-help">{hint}</span>}
+  </div>
+);
+
 const WhatsAppPane = ({ account, webhookUrl: configuredUrl, reload, go }) => {
   const { busy, flash, setFlash, run } = useAction();
   const [draft, setDraft] = useState(null);
   const [copied, setCopied] = useState('');
+  const [checks, setChecks] = useState([]);
+  const [verdict, setVerdict] = useState('');
+  const [editing, setEditing] = useState(false);
+  const [showWebhook, setShowWebhook] = useState(false);
+  const [waiting, setWaiting] = useState(false);
+
+  const stage = account?.stage || 'details';
+  const formOpen = editing || stage === 'details' || stage === 'error';
+  // The endpoint is reachable before Connect on purpose: Meta's webhook can be
+  // set up while the credentials are still being collected, and the token
+  // survives the connection, so nobody has to hunt for a value to paste.
+  const webhookOpen = !editing && stage !== 'error'
+    && (stage === 'details' || stage === 'webhook' || showWebhook);
 
   useEffect(() => {
     if (!account) return;
     setDraft({
-      business_name: account.business_name || '',
       phone_number_id: account.phone_number_id || '',
       waba_id: account.waba_id || '',
       meta_app_id: account.meta_app_id || '',
+      graph_version: account.graph_version || 'v23.0',
       app_secret: '',
       access_token: '',
-      verify_token: '',
     });
   }, [account]);
 
-  const save = async () => {
+  // Two minutes of patience, then the operator decides. The handshake is Meta's
+  // call to make; a screen that spins forever hides the fact that it never came.
+  useEffect(() => {
+    if (!waiting) return undefined;
+
+    let cancelled = false;
+    let timer = null;
+    let tries = 0;
+
+    const poll = async () => {
+      if (cancelled) return;
+      tries += 1;
+      try {
+        const answer = await whatsappAutomationAPI.connection();
+        if ((answer?.data?.stage || answer?.stage) === 'live') {
+          setWaiting(false);
+          setFlash({ tone: 'ok', text: "Meta's handshake arrived — this number is live." });
+          reload();
+          return;
+        }
+      } catch {
+        // A failed poll is not evidence against the connection; keep waiting.
+      }
+
+      if (tries >= 30) {
+        setWaiting(false);
+        setFlash({ tone: 'bad', text: 'No handshake after two minutes — check that the callback URL saved in Meta matches this one exactly.' });
+        return;
+      }
+      timer = setTimeout(poll, 4000);
+    };
+
+    timer = setTimeout(poll, 3000);
+    return () => { cancelled = true; if (timer) clearTimeout(timer); };
+  }, [waiting, reload, setFlash]);
+
+  /** Verify-then-store: the server writes nothing unless every check passed. */
+  const connect = async () => {
+    setChecks([]);
+    setVerdict('');
+
+    const result = await run(async () => {
+      try {
+        const answer = await whatsappAutomationAPI.connect({
+          phone_number_id: draft.phone_number_id,
+          waba_id: draft.waba_id,
+          meta_app_id: draft.meta_app_id,
+          app_secret: draft.app_secret,
+          access_token: draft.access_token,
+          graph_version: draft.graph_version,
+        });
+        const data = answer?.data || {};
+        setChecks(data.checks || []);
+        setVerdict(data.summary || '');
+        setFlash({ tone: 'ok', text: data.summary || 'Connected. Next: paste the callback URL and verify token into Meta.' });
+        return answer;
+      } catch (err) {
+        // A failed verdict still carries the checks that produced it, so the
+        // screen points at the field Meta refused instead of a bare message.
+        setChecks(err.data?.checks || []);
+        setVerdict(err.data?.errors?.[0]?.message || err.message || 'That did not work');
+        throw err;
+      }
+    });
+
+    if (result) {
+      // The credentials are sealed on the server; the browser keeps none of them.
+      setDraft((current) => (current ? { ...current, app_secret: '', access_token: '' } : current));
+      setEditing(false);
+      reload();
+    }
+  };
+
+  /** Details only — the tokens never travel through this route. */
+  const saveDetails = async () => {
     const result = await run(
-      () => whatsappAutomationAPI.updateAccount(draft),
-      draft.app_secret.trim()
-        ? 'Credentials saved — the App Secret is stored encrypted'
-        : 'Credentials saved — verify the number next',
+      () => whatsappAutomationAPI.updateAccount({
+        phone_number_id: draft.phone_number_id,
+        waba_id: draft.waba_id,
+        meta_app_id: draft.meta_app_id,
+        graph_version: draft.graph_version,
+        ...(draft.app_secret.trim() ? { app_secret: draft.app_secret } : {}),
+      }),
+      'Details saved',
     );
     if (result) {
-      // Drop the typed secret from component state; the server now reports it
-      // only as "configured".
       setDraft((current) => (current ? { ...current, app_secret: '' } : current));
       reload();
     }
   };
 
-  const verify = async () => {
-    const result = await run(() => whatsappAutomationAPI.verifyAccount());
+  const check = async () => {
+    const result = await run(() => whatsappAutomationAPI.check());
     if (result) reload();
+  };
+
+  /** Asks the server to repeat Meta's handshake and reports the actual answer. */
+  const testWebhook = async () => {
+    const result = await run(() => whatsappAutomationAPI.checkWebhook());
+    if (!result) return;
+    const data = result.data || {};
+    setFlash({ tone: data.ok ? 'ok' : 'bad', text: data.message || 'The endpoint did not answer' });
+  };
+
+  const subscribe = async () => {
+    const result = await run(
+      () => whatsappAutomationAPI.subscribe(),
+      'This app is subscribed to the WhatsApp account — deliveries will arrive',
+    );
+    if (result) reload();
+  };
+
+  const rotate = async () => {
+    const result = await run(
+      () => whatsappAutomationAPI.rotateVerifyToken(),
+      'New verify token issued — paste it into Meta again',
+    );
+    if (result) { setShowWebhook(true); reload(); }
   };
 
   const disconnect = async () => {
@@ -279,7 +470,11 @@ const WhatsAppPane = ({ account, webhookUrl: configuredUrl, reload, go }) => {
 
   if (!draft) return <Loading rows={4} />;
 
-  const url = webhookUrl(configuredUrl);
+  const url = account?.webhook?.callback_url || webhookUrl(configuredUrl);
+  const verifyToken = account?.webhook?.verify_token || '';
+  const handshakeAt = account?.webhook?.verified_at;
+  const lastEventAt = account?.webhook?.last_event_at;
+  const eventCount = account?.webhook?.event_count || 0;
 
   return (
     <Pane
@@ -289,114 +484,259 @@ const WhatsAppPane = ({ account, webhookUrl: configuredUrl, reload, go }) => {
     >
       <Flash flash={flash} onDismiss={() => setFlash(null)} />
 
-      <div className="gl-panel">
-        <div className="gl-panel-head">
-          <div>
-            <span className="gl-eyebrow">Connection</span>
-            <h4 className="gl-h3" style={{ fontSize: 15 }}>Phone number & credentials</h4>
-          </div>
-          <div className="gl-row" style={{ gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
-            {account?.has_app_secret && (
-              <span className="gl-badge gl-badge--success"><ShieldCheck size={11} /> App Secret configured</span>
-            )}
-            <Status value={account?.status || 'disconnected'} />
-          </div>
-        </div>
-
-        <div className="gl-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))' }}>
-          <Field label="Business name">
-            <input className={INPUT} value={draft.business_name} onChange={(e) => setDraft({ ...draft, business_name: e.target.value })} placeholder="Biryani Box" />
-          </Field>
-          <Field label="Phone number ID" help="Meta → WhatsApp → API setup.">
-            <input className={INPUT} value={draft.phone_number_id} onChange={(e) => setDraft({ ...draft, phone_number_id: e.target.value })} placeholder="123456789012345" />
-          </Field>
-          <Field label="WhatsApp Business Account ID">
-            <input className={INPUT} value={draft.waba_id} onChange={(e) => setDraft({ ...draft, waba_id: e.target.value })} placeholder="987654321098765" />
-          </Field>
-        </div>
-
-        <div className="gl-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))' }}>
-          <Field label="Meta App ID" help="App Dashboard → Settings → Basic. The numeric id shown above the secret.">
-            <input
-              className={INPUT}
-              inputMode="numeric"
-              value={draft.meta_app_id}
-              onChange={(e) => setDraft({ ...draft, meta_app_id: e.target.value })}
-              placeholder="1207473174896357"
-            />
-          </Field>
-          <Field
-            label="Meta App Secret"
-            help={account?.has_app_secret
-              ? 'App Secret configured. Leave blank to keep the stored one.'
-              : 'Required: every inbound message is signature-checked against it, and deliveries are rejected until it is saved.'}
-          >
-            <SecretInput
-              value={draft.app_secret}
-              onChange={(e) => setDraft({ ...draft, app_secret: e.target.value })}
-              placeholder={account?.has_app_secret ? '•••••••• (unchanged)' : '32 hex characters'}
-            />
-          </Field>
-        </div>
-
-        <div className="gl-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))' }}>
-          <Field label="Access token" help={account?.has_access_token ? `A token is stored (${account.token_hint}). Leave blank to keep it.` : 'Permanent system-user token from Meta.'}>
-            <input className={INPUT} type="password" autoComplete="off" value={draft.access_token} onChange={(e) => setDraft({ ...draft, access_token: e.target.value })} placeholder={account?.has_access_token ? '•••••••• (unchanged)' : 'EAAG…'} />
-          </Field>
-          <Field label="Webhook verify token" help={account?.has_verify_token ? 'A verify token is stored. Leave blank to keep it.' : 'Any secret you choose; Meta echoes it back during setup.'}>
-            <input className={INPUT} type="password" autoComplete="off" value={draft.verify_token} onChange={(e) => setDraft({ ...draft, verify_token: e.target.value })} placeholder={account?.has_verify_token ? '•••••••• (unchanged)' : 'biryani-box-webhook'} />
-          </Field>
-        </div>
-
-        <div className="gl-row" style={{ gap: 8, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
-          {account?.has_access_token && (
-            <button type="button" className="gl-btn gl-btn-ghost" onClick={disconnect} disabled={busy}>Disconnect</button>
+      <div className="gl-row" style={{ justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
+        <StepRail stage={stage} />
+        <div className="gl-row" style={{ gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+          {account?.has_app_secret && (
+            <span className="gl-badge gl-badge--success"><ShieldCheck size={11} /> App Secret configured</span>
           )}
-          <button type="button" className="gl-btn gl-btn-secondary" onClick={save} disabled={busy}><Busy busy={busy} /> Save credentials</button>
-          <button type="button" className="gl-btn gl-btn-primary" onClick={verify} disabled={busy}>
-            <ShieldCheck size={14} /> Verify with Meta
-          </button>
+          <Status value={account?.status || 'disconnected'} />
         </div>
-
-        {account?.display_phone_number && (
-          <div className="gl-row" style={{ gap: 10, marginTop: 10, flexWrap: 'wrap' }}>
-            <span className="gl-badge gl-badge--success"><Phone size={11} /> {account.display_phone_number}</span>
-            {account.verified_name && <span className="gl-badge gl-badge--neutral">{account.verified_name}</span>}
-            {account.quality_rating && <span className="gl-badge gl-badge--info">Quality: {account.quality_rating}</span>}
-            <span className="gl-help">Verified {timeAgo(account.verified_at)}</span>
-          </div>
-        )}
       </div>
 
-      <div className="gl-panel">
-        <div className="gl-panel-head">
-          <div>
-            <span className="gl-eyebrow">Meta app</span>
-            <h4 className="gl-h3" style={{ fontSize: 15 }}>Callback URL</h4>
-          </div>
-        </div>
-
-        <div className="gl-row" style={{ gap: 8, flexWrap: 'wrap' }}>
-          <code className="gl-mono" style={{ flex: 1, minWidth: 220, padding: '8px 10px', borderRadius: 'var(--gl-r-sm)', background: 'var(--gl-surface-sunken)', border: '1px solid var(--gl-line)', fontSize: 11.5, wordBreak: 'break-all' }}>
-            {url}
-          </code>
-          <button type="button" className="gl-btn gl-btn-secondary gl-btn-sm" onClick={() => copy(url, 'url')}>
-            {copied === 'url' ? <><Check size={13} /> Copied</> : <><Copy size={13} /> Copy</>}
+      {stage === 'error' && account?.failure_reason && (
+        <div
+          className="gl-row"
+          role="alert"
+          style={{
+            gap: 10, padding: '10px 12px', borderRadius: 'var(--gl-r-md)', alignItems: 'flex-start',
+            background: 'var(--gl-error-soft)', border: '1px solid var(--gl-error)',
+          }}
+        >
+          <AlertCircle size={16} style={{ color: 'var(--gl-error)', flexShrink: 0, marginTop: 1 }} />
+          <span style={{ flex: 1, fontSize: 12.5, fontWeight: 600, color: '#b91c1c' }}>{account.failure_reason}</span>
+          <button type="button" className="gl-btn gl-btn-secondary gl-btn-sm" onClick={check} disabled={busy}>
+            <RotateCw size={12} /> Check again
           </button>
         </div>
+      )}
 
-        <p className="gl-help" style={{ marginTop: 8 }}>
-          Paste this into Meta → App → WhatsApp → Configuration → Callback URL, subscribe to the <strong>messages</strong> field,
-          then use the verify token above. Meta needs a public HTTPS address — a localhost URL only works through a tunnel.
-        </p>
+      {formOpen && (
+        <div className="gl-panel">
+          <div className="gl-panel-head">
+            <div>
+              <span className="gl-eyebrow">{stage === 'details' ? 'Step 1' : 'Edit'}</span>
+              <h4 className="gl-h3" style={{ fontSize: 15 }}>Credentials</h4>
+            </div>
+          </div>
 
-        <ol className="gl-muted" style={{ fontSize: 12, marginTop: 8, paddingLeft: 18, lineHeight: 1.9 }}>
-          <li>Save the phone number id, WABA id and access token above.</li>
-          <li>Add the callback URL in Meta and subscribe to <code className="gl-mono">messages</code>.</li>
-          <li>Press <strong>Verify with Meta</strong> — the card turns green when the token works.</li>
-          <li>Send a WhatsApp to your number; it should appear in the <button type="button" className="gl-btn gl-btn-ghost gl-btn-sm" style={{ padding: '0 4px' }} onClick={() => go('inbox')}>Inbox</button>.</li>
-        </ol>
-      </div>
+          <div className="gl-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))' }}>
+            <Field
+              label="Meta access token"
+              help={account?.has_access_token
+                ? `A token is stored (${account.token_hint || 'sealed'}). Paste a new one only to replace it.`
+                : 'Permanent system-user token from Meta → WhatsApp → API setup.'}
+            >
+              <SecretInput
+                value={draft.access_token}
+                onChange={(e) => setDraft({ ...draft, access_token: e.target.value })}
+                placeholder={account?.has_access_token ? '•••••••• (unchanged)' : 'EAAG…'}
+              />
+            </Field>
+            <Field label="Phone number ID" help="Meta → WhatsApp → API setup. Digits only.">
+              <input className={INPUT} inputMode="numeric" value={draft.phone_number_id} onChange={(e) => setDraft({ ...draft, phone_number_id: e.target.value })} placeholder="123456789012345" />
+            </Field>
+            <Field label="WhatsApp account ID" help="The WABA id. Subscribing the app to it is what lets deliveries arrive.">
+              <input className={INPUT} inputMode="numeric" value={draft.waba_id} onChange={(e) => setDraft({ ...draft, waba_id: e.target.value })} placeholder="987654321098765" />
+            </Field>
+          </div>
+
+          <div className="gl-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))' }}>
+            <Field label="App ID" help="App Dashboard → Settings → Basic. The numeric id shown above the secret.">
+              <input
+                className={INPUT}
+                inputMode="numeric"
+                value={draft.meta_app_id}
+                onChange={(e) => setDraft({ ...draft, meta_app_id: e.target.value })}
+                placeholder="1207473174896357"
+              />
+            </Field>
+            <Field
+              label="App secret"
+              help={account?.has_app_secret
+                ? 'App secret configured. Leave blank to keep the stored one.'
+                : 'Every inbound delivery is signature-checked against it, so messages are rejected until it is saved.'}
+            >
+              <SecretInput
+                value={draft.app_secret}
+                onChange={(e) => setDraft({ ...draft, app_secret: e.target.value })}
+                placeholder={account?.has_app_secret ? '•••••••• (unchanged)' : '32 hex characters'}
+              />
+            </Field>
+            <Field label="Graph version" help="The version this number answers on. A later default bump never touches a working connection.">
+              <input className={INPUT} value={draft.graph_version} onChange={(e) => setDraft({ ...draft, graph_version: e.target.value })} placeholder="v23.0" />
+            </Field>
+          </div>
+
+          <p className="gl-help" style={{ marginTop: 8 }}>
+            Nothing is stored until Meta accepts these values: an access token that Graph refuses never reaches the database.
+            The verify token is generated for you on the next step.
+          </p>
+
+          <div className="gl-row" style={{ gap: 8, flexWrap: 'wrap', justifyContent: 'flex-end', marginTop: 10 }}>
+            {editing && (
+              <button type="button" className="gl-btn gl-btn-ghost" onClick={() => setEditing(false)} disabled={busy}>Cancel</button>
+            )}
+            <button type="button" className="gl-btn gl-btn-secondary" onClick={saveDetails} disabled={busy}><Busy busy={busy} /> Save details</button>
+            <button type="button" className="gl-btn gl-btn-primary" onClick={connect} disabled={busy}>
+              <ShieldCheck size={14} /> Connect and verify
+            </button>
+          </div>
+
+          {checks.length > 0 && (
+            <div style={{ marginTop: 14 }}>
+              <span className="gl-eyebrow">Meta's verdict</span>
+              {verdict && <p className="gl-muted" style={{ fontSize: 12, margin: '4px 0 4px' }}>{verdict}</p>}
+              {checks.map((row) => <CheckRow key={row.key} check={row} />)}
+            </div>
+          )}
+        </div>
+      )}
+
+      {webhookOpen && (
+        <div className="gl-panel">
+          <div className="gl-panel-head">
+            <div>
+              <span className="gl-eyebrow">{stage === 'details' ? 'Webhook' : 'Step 2'}</span>
+              <h4 className="gl-h3" style={{ fontSize: 15 }}>Point Meta at this API</h4>
+            </div>
+            <div className="gl-row" style={{ gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+              {handshakeAt
+                ? <span className="gl-badge gl-badge--success"><CheckCircle2 size={11} /> Handshake received</span>
+                : <span className="gl-badge gl-badge--warning"><AlertCircle size={11} /> No handshake yet</span>}
+            </div>
+          </div>
+
+          <CopyRow
+            label="Callback URL"
+            value={url}
+            copyKey="url"
+            copied={copied}
+            onCopy={copy}
+            hint={url
+              ? 'Meta → App → WhatsApp → Configuration → Callback URL. It must be the public HTTPS address, not localhost.'
+              : 'WHATSAPP_WEBHOOK_PUBLIC_URL is not set on the server, so Meta has no address to call.'}
+          />
+
+          {verifyToken ? (
+            <CopyRow
+              label="Verify token"
+              value={verifyToken}
+              copyKey="token"
+              copied={copied}
+              onCopy={copy}
+              hint="Paste this exact value into Meta. If Meta says it cannot validate, the two have drifted apart — issue a new token and paste that one."
+            />
+          ) : (
+            <div className="gl-field">
+              <span className="gl-label">Verify token</span>
+              <div className="gl-row" style={{ gap: 8, flexWrap: 'wrap' }}>
+                <button type="button" className="gl-btn gl-btn-secondary gl-btn-sm" onClick={rotate} disabled={busy}>
+                  <RotateCw size={13} /> Generate verify token
+                </button>
+                <span className="gl-help">None exists yet. Generate one, then paste it into Meta — Meta must be given a value this server will echo back.</span>
+              </div>
+            </div>
+          )}
+
+          <ol className="gl-muted" style={{ fontSize: 12, marginTop: 10, paddingLeft: 18, lineHeight: 1.9 }}>
+            <li>Paste both values into Meta → App → WhatsApp → Configuration.</li>
+            <li>Subscribe to the <code className="gl-mono">messages</code> field.</li>
+            <li>Press <strong>I have saved it</strong> — the handshake happens when Meta next calls this URL.</li>
+            <li>Send a WhatsApp to your number; it appears in the <button type="button" className="gl-btn gl-btn-ghost gl-btn-sm" style={{ padding: '0 4px' }} onClick={() => go('inbox')}>Inbox</button>.</li>
+          </ol>
+
+          <div className="gl-row" style={{ gap: 8, flexWrap: 'wrap', justifyContent: 'space-between', marginTop: 10 }}>
+            <div className="gl-row" style={{ gap: 8, flexWrap: 'wrap' }}>
+              <button type="button" className="gl-btn gl-btn-ghost" onClick={rotate} disabled={busy}>
+                <RotateCw size={13} /> New verify token
+              </button>
+              <button type="button" className="gl-btn gl-btn-ghost" onClick={() => setEditing(true)} disabled={busy}>
+                Edit details
+              </button>
+            </div>
+            <div className="gl-row" style={{ gap: 8, flexWrap: 'wrap' }}>
+              <button type="button" className="gl-btn gl-btn-ghost" onClick={testWebhook} disabled={busy}>
+                <Plug size={13} /> Test endpoint
+              </button>
+              <button type="button" className="gl-btn gl-btn-secondary" onClick={check} disabled={busy}>
+                <ShieldCheck size={13} /> Check credentials
+              </button>
+              <button type="button" className="gl-btn gl-btn-primary" onClick={() => setWaiting(true)} disabled={busy || waiting}>
+                {waiting
+                  ? <><Loader2 size={13} className="animate-spin" /> Waiting for Meta</>
+                  : 'I have saved it — wait for the handshake'}
+              </button>
+            </div>
+          </div>
+
+          {waiting && (
+            <p className="gl-help" style={{ marginTop: 8 }}>
+              Listening for Meta's handshake on this verify token. Nothing else is needed on this screen — the card turns
+              live by itself.
+            </p>
+          )}
+
+          {stage === 'live' && (
+            <div className="gl-row" style={{ justifyContent: 'flex-end', marginTop: 10 }}>
+              <button type="button" className="gl-btn gl-btn-ghost gl-btn-sm" onClick={() => setShowWebhook(false)}>Hide setup</button>
+            </div>
+          )}
+        </div>
+      )}
+
+      {!formOpen && stage === 'live' && (
+        <div className="gl-panel">
+          <div className="gl-panel-head">
+            <div>
+              <span className="gl-eyebrow">Step 3</span>
+              <h4 className="gl-h3" style={{ fontSize: 15 }}>Receiving</h4>
+            </div>
+            <div className="gl-row" style={{ gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+              <Status value={account?.status || 'connected'} />
+            </div>
+          </div>
+
+          <div className="gl-row" style={{ gap: 8, flexWrap: 'wrap' }}>
+            <span className="gl-badge gl-badge--success"><Phone size={11} /> {account?.display_phone_number || account?.phone_number_id}</span>
+            {account?.verified_name && <span className="gl-badge gl-badge--neutral">{account.verified_name}</span>}
+            {account?.quality_rating && <span className="gl-badge gl-badge--info">Quality: {account.quality_rating}</span>}
+            <span className="gl-badge gl-badge--neutral">Graph {account?.graph_version || '—'}</span>
+          </div>
+
+          <div className="gl-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', marginTop: 12 }}>
+            {[
+              ['Handshake', handshakeAt ? timeAgo(handshakeAt) : '—'],
+              ['Last delivery', lastEventAt ? timeAgo(lastEventAt) : 'none yet'],
+              ['Deliveries received', String(eventCount)],
+              ['Token expires', account?.token_expires_at ? when(account.token_expires_at) : 'never / unknown'],
+            ].map(([label, value]) => (
+              <div key={label} className="gl-stack" style={{ gap: 2 }}>
+                <span className="gl-eyebrow">{label}</span>
+                <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--gl-ink-strong)' }}>{value}</span>
+              </div>
+            ))}
+          </div>
+
+          <div className="gl-row" style={{ gap: 8, flexWrap: 'wrap', justifyContent: 'space-between', marginTop: 12 }}>
+            <button type="button" className="gl-btn gl-btn-ghost" onClick={disconnect} disabled={busy}>Disconnect</button>
+            <div className="gl-row" style={{ gap: 8, flexWrap: 'wrap' }}>
+              <button type="button" className="gl-btn gl-btn-ghost" onClick={() => { setWaiting(false); setShowWebhook(true); }}>
+                <Copy size={13} /> Webhook setup
+              </button>
+              <button type="button" className="gl-btn gl-btn-secondary" onClick={subscribe} disabled={busy}>
+                <Send size={13} /> Re-send subscription
+              </button>
+              <button type="button" className="gl-btn gl-btn-secondary" onClick={() => setEditing(true)} disabled={busy}>
+                Edit details
+              </button>
+              <button type="button" className="gl-btn gl-btn-primary" onClick={check} disabled={busy}>
+                <Busy busy={busy} /> Check again
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </Pane>
   );
 };

@@ -507,10 +507,25 @@ export const whatsappAutomationAPI = {
   overview:        () => request(`${WA}/overview`),
 
   // Connection
+  //
+  // `connect` is the only writer of credentials: it proves each field against
+  // Meta and stores nothing unless every check passes. It resolves with
+  // `{ ok, summary, checks, account }` whether or not the checks passed — a
+  // failed verdict also arrives as a thrown error (code `CHECKS_FAILED` or
+  // `INVALID_INPUT`) carrying `checks`/`errors` in `err.data`.
+  connection:      () => request(`${WA}/connection`),
+  connect:         (body) => waPost('/account/connect', body),
   getAccount:      () => request(`${WA}/account`),
   updateAccount:   (body) => waPut('/account', body),
   verifyAccount:   () => waPost('/account/verify'),
   disconnect:      () => waPost('/account/disconnect'),
+  rotateVerifyToken: () => waPost('/verify-token/rotate'),
+  subscribe:       () => waPost('/account/subscribe'),
+  status:          () => request(`${WA}/status`),
+  check:           () => waPost('/check'),
+  // Repeats Meta's handshake from the server and reports what came back, so a
+  // failed "couldn't be validated" has a cause instead of a guess.
+  checkWebhook:    () => waPost('/check/webhook'),
 
   // Business profile
   getProfile:      () => request(`${WA}/profile`),

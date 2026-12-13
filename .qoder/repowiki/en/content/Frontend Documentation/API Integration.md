@@ -13,14 +13,15 @@
 - [menu.js](file://biryanibox-backend/routes/menu.js)
 - [users.js](file://biryanibox-backend/routes/users.js)
 - [vite.config.js](file://biryanibox-frontend/vite.config.js)
+- [media-field.jsx](file://biryanibox-frontend/src/features/chatbots/components/media-field.jsx)
 </cite>
 
 ## Update Summary
 **Changes Made**
-- Enhanced URL handling section to document the new `joinUrl` helper function and sophisticated base URL normalization
-- Updated architecture diagram to show URL processing flow with the joinUrl helper
-- Added detailed troubleshooting guidance for environment variable configuration issues
-- Expanded error handling documentation to include URL-related failures
+- Added documentation for the new leadsAPI module that handles order booking leads without authentication
+- Enhanced error handling documentation to include improved response robustness patterns
+- Updated component examples to show defensive programming practices for handling malformed data
+- Expanded troubleshooting guide with additional scenarios for API response validation
 
 ## Table of Contents
 1. [Introduction](#introduction)
@@ -34,13 +35,13 @@
 9. [Conclusion](#conclusion)
 
 ## Introduction
-This document explains the API service layer that powers HTTP communication between the frontend and backend. It covers centralized client configuration, request/response handling, authentication token management, error strategies, and the service methods for authentication, menu operations, order processing, and user management. It also provides guidance on making API calls from components, handling loading and error states, and implementing optimistic updates.
+This document explains the API service layer that powers HTTP communication between the frontend and backend. It covers centralized client configuration, request/response handling, authentication token management, error strategies, and the service methods for authentication, menu operations, order processing, user management, and lead tracking. It also provides guidance on making API calls from components, handling loading and error states, and implementing optimistic updates.
 
-**Updated** Enhanced URL handling with robust base URL normalization using the `joinUrl` helper function to prevent deployment configuration issues and ensure consistent routing across different environments.
+The API layer has been enhanced with improved response robustness across multiple components, including defensive programming patterns to handle malformed data from backend services gracefully.
 
 ## Project Structure
 The integration spans a thin, centralized frontend client and a modular Express backend:
-- Frontend: A single service module exposes typed helpers per domain (auth, menu, orders, users, etc.). The Auth context manages tokens and user state. Login pages demonstrate usage patterns.
+- Frontend: A single service module exposes typed helpers per domain (auth, menu, orders, users, leads, etc.). The Auth context manages tokens and user state. Login pages demonstrate usage patterns.
 - Backend: An Express server mounts routes under /api/* with middleware for CORS, JSON parsing, JWT-based auth, role checks, and global error handling.
 
 ```mermaid
@@ -50,6 +51,7 @@ A["services/api.js<br/>Centralized client + joinUrl"]
 B["context/AuthContext.jsx<br/>Token & user state"]
 C["pages/Login.jsx<br/>Usage example"]
 D["vite.config.js<br/>Build configuration"]
+E["features/chatbots/components/media-field.jsx<br/>Defensive data handling"]
 end
 subgraph "Backend"
 S["server.js<br/>Express app + routes mount"]
@@ -59,21 +61,24 @@ R1["routes/auth.js"]
 R2["routes/orders.js"]
 R3["routes/menu.js"]
 R4["routes/users.js"]
+R5["routes/leads.js"]
 end
 A --> S
 B --> A
 C --> A
 D --> A
+E --> A
 S --> R1
 S --> R2
 S --> R3
 S --> R4
+S --> R5
 S --> M
 S --> E
 ```
 
 **Diagram sources**
-- [api.js:1-78](file://biryanibox-frontend/src/services/api.js#L1-L78)
+- [api.js:1-798](file://biryanibox-frontend/src/services/api.js#L1-L798)
 - [AuthContext.jsx:1-150](file://biryanibox-frontend/src/context/AuthContext.jsx#L1-L150)
 - [Login.jsx:1-276](file://biryanibox-frontend/src/pages/Login.jsx#L1-L276)
 - [vite.config.js:1-55](file://biryanibox-frontend/vite.config.js#L1-L55)
@@ -84,9 +89,10 @@ S --> E
 - [orders.js:1-800](file://biryanibox-backend/routes/orders.js#L1-L800)
 - [menu.js:1-120](file://biryanibox-backend/routes/menu.js#L1-L120)
 - [users.js:1-307](file://biryanibox-backend/routes/users.js#L1-L307)
+- [media-field.jsx:1-162](file://biryanibox-frontend/src/features/chatbots/components/media-field.jsx#L1-L162)
 
 **Section sources**
-- [api.js:1-78](file://biryanibox-frontend/src/services/api.js#L1-L78)
+- [api.js:1-798](file://biryanibox-frontend/src/services/api.js#L1-L798)
 - [server.js:1-87](file://biryanibox-backend/server.js#L1-L87)
 
 ## Core Components
@@ -107,14 +113,16 @@ S --> E
 Key responsibilities:
 - Token lifecycle: store in localStorage, attach to requests, clear on 401.
 - Error normalization: map status codes and server messages into a consistent shape.
-- Domain services: grouped by feature (auth, menu, orders, users, cart, checkout, etc.).
+- Domain services: grouped by feature (auth, menu, orders, users, cart, checkout, leads, etc.).
 - **Enhanced URL handling**: robust base URL normalization and path joining to prevent doubled slashes and ensure consistent routing across different deployment environments.
+- **Improved response robustness**: defensive programming patterns to handle malformed data gracefully, preventing runtime errors when receiving unexpected data structures from backend services.
 
 **Section sources**
-- [api.js:1-78](file://biryanibox-frontend/src/services/api.js#L1-L78)
+- [api.js:1-798](file://biryanibox-frontend/src/services/api.js#L1-L798)
 - [AuthContext.jsx:1-150](file://biryanibox-frontend/src/context/AuthContext.jsx#L1-L150)
 - [auth.js:1-97](file://biryanibox-backend/middleware/auth.js#L1-L97)
 - [errorHandler.js:1-23](file://biryanibox-backend/middleware/errorHandler.js#L1-L23)
+- [media-field.jsx:34-41](file://biryanibox-frontend/src/features/chatbots/components/media-field.jsx#L34-L41)
 
 ## Architecture Overview
 The flow begins at the component or page, which calls a method from the centralized API client. The client processes URLs through the `joinUrl` helper for robust path joining, attaches headers, performs fetch, handles 401, and returns normalized data or throws an error. On the backend, Express applies CORS, parses JSON, routes to controllers, enforces auth and roles, and finally passes unhandled errors to the global handler.
@@ -143,7 +151,7 @@ Client-->>UI : data or throw normalized error
 ```
 
 **Diagram sources**
-- [api.js:1-78](file://biryanibox-frontend/src/services/api.js#L1-L78)
+- [api.js:1-798](file://biryanibox-frontend/src/services/api.js#L1-L798)
 - [server.js:14-87](file://biryanibox-backend/server.js#L14-L87)
 - [auth.js:1-97](file://biryanibox-backend/middleware/auth.js#L1-L97)
 - [errorHandler.js:1-23](file://biryanibox-backend/middleware/errorHandler.js#L1-L23)
@@ -162,7 +170,7 @@ Responsibilities:
   - Returns empty data for 404 on cart endpoints.
   - Normalizes non-ok responses into errors carrying code and data.
 - Domain modules:
-  - authAPI, menuAPI, ingredientsAPI, ordersAPI, usersAPI, cartAPI, checkoutAPI, reservationsAPI, tablesAPI, shiftsAPI, announcementsAPI, feedbackAPI, contactAPI, notificationsAPI, cateringAPI, giftCardsAPI, addressesAPI, loyaltyAPI, leavesAPI, budgetAPI, wasteAPI, deliveryAPI, dashboardAPI, deliveryPricingAPI.
+  - authAPI, menuAPI, ingredientsAPI, ordersAPI, usersAPI, cartAPI, checkoutAPI, reservationsAPI, tablesAPI, shiftsAPI, announcementsAPI, feedbackAPI, contactAPI, notificationsAPI, cateringAPI, giftCardsAPI, addressesAPI, loyaltyAPI, leavesAPI, budgetAPI, wasteAPI, deliveryAPI, dashboardAPI, deliveryPricingAPI, **leadsAPI**.
   - Helpers normalize orders and ingredients for UI consumption.
 
 Error strategy:
@@ -181,6 +189,7 @@ Examples of service methods:
 - Menu: getAll, getOne, create, update, toggleAvailability, updateStock, delete.
 - Orders: liveOrder, getAll, getOne, create, createGuest, track, updateStatus, setEstimate, confirmOrder, rate, delete, financials, history, waiterOrders, chefOrders, getByCustomer.
 - Users: getAll, getOne, create, update, updateMe, changeMyPassword, toggleStatus, delete, changePassword, getLoyalty, updateLoyalty, getCustomers, addRewardCoupon, useRewardCoupon.
+- **Leads**: recordBooking - handles order booking leads without authentication, using keepalive for background processing.
 
 ```mermaid
 flowchart TD
@@ -202,13 +211,28 @@ Ok --> |Yes| ReturnData["Return data"]
 ```
 
 **Diagram sources**
-- [api.js:1-78](file://biryanibox-frontend/src/services/api.js#L1-L78)
+- [api.js:1-798](file://biryanibox-frontend/src/services/api.js#L1-L798)
 
 **Section sources**
-- [api.js:1-78](file://biryanibox-frontend/src/services/api.js#L1-L78)
-- [api.js:80-166](file://biryanibox-frontend/src/services/api.js#L80-L166)
-- [api.js:168-353](file://biryanibox-frontend/src/services/api.js#L168-L353)
-- [api.js:355-578](file://biryanibox-frontend/src/services/api.js#L355-L578)
+- [api.js:1-798](file://biryanibox-frontend/src/services/api.js#L1-L798)
+
+### New Leads API Module
+The leadsAPI module provides public endpoints for recording order bookings as leads without requiring authentication. This is essential for table guests who don't have accounts but need their booking information captured.
+
+Key features:
+- **Public endpoint**: No authentication required, allowing guest ordering flows to capture lead data
+- **Keepalive support**: Uses browser's keepalive feature to ensure background processing completes even if the user closes the tab
+- **Non-blocking**: Records booking information asynchronously without blocking the main user flow
+- **Data transformation**: Converts order line items into chatbot session notes automatically
+
+Implementation details:
+- POST `/leads/order-booking` endpoint
+- Accepts booking body with customer information and order details
+- Returns immediately while processing continues in background
+- Integrates with WhatsApp automation system for follow-up communications
+
+**Section sources**
+- [api.js:191-204](file://biryanibox-frontend/src/services/api.js#L191-L204)
 
 ### Enhanced URL Handling Implementation
 The `joinUrl` helper function provides robust URL construction that prevents common deployment issues:
@@ -218,15 +242,32 @@ The `joinUrl` helper function provides robust URL construction that prevents com
 - **Fallback handling**: Defaults to `http://localhost:5000/api` if no environment variable is set
 - **API segment detection**: Automatically adds `/api` segment if missing from base URL using regex pattern matching
 
-This enhancement prevents doubled path prefixes like `https://host//api/...` and improves reliability across different deployment environments where `VITE_API_URL` environment variables may be configured inconsistently. The implementation includes:
-
-1. **Whitespace trimming**: Removes leading/trailing spaces from environment variables
-2. **Trailing slash removal**: Eliminates multiple trailing slashes from base URLs  
-3. **API segment enforcement**: Ensures the `/api` prefix is present in the final URL
-4. **Single slash joining**: Guarantees proper URL construction with exactly one separator
+This enhancement prevents doubled path prefixes like `https://host//api/...` and improves reliability across different deployment environments where `VITE_API_URL` environment variables may be configured inconsistently.
 
 **Section sources**
 - [api.js:1-8](file://biryanibox-frontend/src/services/api.js#L1-L8)
+
+### Improved Response Robustness Patterns
+Components now implement defensive programming practices to handle malformed data from backend services:
+
+- **Type validation**: Using `Array.isArray()` checks before filtering arrays to prevent runtime errors
+- **Graceful degradation**: Treating invalid data shapes as empty arrays instead of crashing
+- **Safe property access**: Using optional chaining and null checks for nested properties
+- **Error boundaries**: Catching and logging errors while maintaining application stability
+
+Example implementation in media-field component:
+```javascript
+const usable = (Array.isArray(library) ? library : []).filter((asset) => (
+  pictures
+    ? asset.kind === 'image'
+    : asset.kind === 'video' || (asset.kind === 'document' && /pdf$/i.test(asset.mime || ''))
+));
+```
+
+This pattern ensures that even if the backend returns malformed data (like a string instead of an array), the component degrades gracefully rather than throwing exceptions.
+
+**Section sources**
+- [media-field.jsx:34-41](file://biryanibox-frontend/src/features/chatbots/components/media-field.jsx#L34-L41)
 
 ### Authentication Context (context/AuthContext.jsx)
 Responsibilities:
@@ -310,6 +351,7 @@ Highlights:
   - api.js is consumed by contexts and pages.
   - AuthContext depends on api.authAPI.
   - Login page uses both AuthContext and api.authAPI.
+  - Media-field component demonstrates defensive data handling patterns.
 - Backend dependencies:
   - server.js mounts all route modules and middleware.
   - Routes depend on middleware/auth.js for JWT and role checks.
@@ -319,19 +361,22 @@ Highlights:
 graph LR
 A["api.js"] --> B["AuthContext.jsx"]
 A --> C["Login.jsx"]
-D["server.js"] --> E["routes/auth.js"]
-D --> F["routes/orders.js"]
-D --> G["routes/menu.js"]
-D --> H["routes/users.js"]
-D --> I["middleware/auth.js"]
-D --> J["middleware/errorHandler.js"]
-K["vite.config.js"] --> A
+A --> D["media-field.jsx"]
+E["server.js"] --> F["routes/auth.js"]
+E --> G["routes/orders.js"]
+E --> H["routes/menu.js"]
+E --> I["routes/users.js"]
+E --> J["routes/leads.js"]
+E --> K["middleware/auth.js"]
+E --> L["middleware/errorHandler.js"]
+M["vite.config.js"] --> A
 ```
 
 **Diagram sources**
-- [api.js:1-78](file://biryanibox-frontend/src/services/api.js#L1-L78)
+- [api.js:1-798](file://biryanibox-frontend/src/services/api.js#L1-L798)
 - [AuthContext.jsx:1-150](file://biryanibox-frontend/src/context/AuthContext.jsx#L1-L150)
 - [Login.jsx:1-276](file://biryanibox-frontend/src/pages/Login.jsx#L1-L276)
+- [media-field.jsx:1-162](file://biryanibox-frontend/src/features/chatbots/components/media-field.jsx#L1-L162)
 - [vite.config.js:1-55](file://biryanibox-frontend/vite.config.js#L1-L55)
 - [server.js:1-87](file://biryanibox-backend/server.js#L1-L87)
 - [auth.js:1-97](file://biryanibox-backend/middleware/auth.js#L1-L97)
@@ -348,7 +393,9 @@ K["vite.config.js"] --> A
 - No automatic retry or caching in the client; consider adding retries for idempotent GETs and a simple in-memory or localStorage cache for read-only endpoints like menu.
 - Batch operations are used on the backend (e.g., batch item lookup during order creation), reducing round-trips.
 - Avoid unnecessary re-fetches by leveraging context state and local UI state before committing mutations.
-- **Enhanced URL processing**: The `joinUrl` helper performs string manipulation once per request, minimizing overhead while ensuring reliable URL construction. The normalization process includes efficient regex operations and string trimming that have negligible performance impact.
+- **Enhanced URL processing**: The `joinUrl` helper performs string manipulation once per request, minimizing overhead while ensuring reliable URL construction.
+- **Background processing**: The leadsAPI uses keepalive to offload processing to the background, improving perceived performance for users.
+- **Defensive programming**: Type checking and validation patterns add minimal overhead while preventing expensive error recovery scenarios.
 
 ## Troubleshooting Guide
 Common issues and resolutions:
@@ -368,6 +415,14 @@ Common issues and resolutions:
 - Validation and duplicate-key errors:
   - Backend maps to 400 with descriptive messages.
   - Action: Show field-level errors to users.
+- **Malformed Data Handling**:
+  - Symptom: Runtime errors when components receive unexpected data types from backend.
+  - Cause: Backend services returning inconsistent data structures (e.g., string instead of array).
+  - Action: Implement defensive programming patterns like `Array.isArray()` checks before filtering. Components should degrade gracefully rather than crash.
+- **Lead Recording Failures**:
+  - Symptom: Order bookings not appearing in lead tracking system.
+  - Cause: Background processing failures or network timeouts.
+  - Action: Check browser console for keepalive errors; verify backend lead processing is running; implement retry logic for critical operations.
 
 Error response format:
 - Success: { success: true, data: ... } or { success: true, message: ... }
@@ -382,12 +437,17 @@ Status code handling:
 Recovery patterns:
 - Use try/catch around API calls to display user-friendly messages.
 - For optimistic updates, revert local state on error and prompt retry.
+- **Defensive data handling**: Always validate data types before processing, especially when dealing with external API responses.
+- **Graceful degradation**: Components should handle malformed data by showing fallback UI rather than crashing.
 
 **Section sources**
-- [api.js:1-78](file://biryanibox-frontend/src/services/api.js#L1-L78)
+- [api.js:1-798](file://biryanibox-frontend/src/services/api.js#L1-L798)
 - [errorHandler.js:1-23](file://biryanibox-backend/middleware/errorHandler.js#L1-L23)
+- [media-field.jsx:34-41](file://biryanibox-frontend/src/features/chatbots/components/media-field.jsx#L34-L41)
 
 ## Conclusion
-The API service layer provides a clean, centralized client with robust error handling, token management, and enhanced URL processing capabilities. The backend enforces security through JWT, role checks, and check-in requirements, while returning consistent error shapes. Components should handle loading and error states, and implement optimistic updates with rollback on failure. For production, consider adding retries and caching where appropriate to improve resilience and performance.
+The API service layer provides a clean, centralized client with robust error handling, token management, enhanced URL processing capabilities, and improved response robustness. The backend enforces security through JWT, role checks, and check-in requirements, while returning consistent error shapes. Components should handle loading and error states, implement optimistic updates with rollback on failure, and use defensive programming patterns to handle malformed data gracefully.
 
-**Updated** The enhanced URL handling with the `joinUrl` helper function ensures reliable API communication across different deployment environments, preventing common configuration issues that could cause authentication failures and routing problems. The sophisticated normalization process handles whitespace trimming, trailing slash removal, and API segment detection to provide consistent behavior regardless of how environment variables are configured.
+For production deployments, consider adding retries and caching where appropriate to improve resilience and performance. The new leadsAPI module enables seamless integration with the WhatsApp automation system for capturing order bookings without requiring user authentication, while the enhanced response robustness patterns ensure the application remains stable even when receiving unexpected data structures from backend services.
+
+The combination of robust URL handling, defensive programming practices, and comprehensive error handling creates a resilient API integration layer that can handle various deployment scenarios and data inconsistencies gracefully.

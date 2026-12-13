@@ -11,6 +11,7 @@
 - [20261202082550_phase6_remaining_domains/migration.sql](file://biryanibox-backend/prisma/migrations/20261202082550_phase6_remaining_domains/migration.sql)
 - [20261204031223_order_special_instructions/migration.sql](file://biryanibox-backend/prisma/migrations/20261204031223_order_special_instructions/migration.sql)
 - [20261216090000_whatsapp_bot_flows/migration.sql](file://biryanibox-backend/prisma/migrations/20261216090000_whatsapp_bot_flows/migration.sql)
+- [20261216090500_whatsapp_bot_flows_id_default/migration.sql](file://biryanibox-backend/prisma/migrations/20261216090500_whatsapp_bot_flows_id_default/migration.sql)
 - [20261216100000_whatsapp_assistant/migration.sql](file://biryanibox-backend/prisma/migrations/20261216100000_whatsapp_assistant/migration.sql)
 - [orders.js](file://biryanibox-backend/routes/orders.js)
 - [spice.js](file://biryanibox-backend/utils/spice.js)
@@ -19,12 +20,14 @@
 
 ## Update Summary
 **Changes Made**
-- Added documentation for the WhatsApp bot flow system, including `WhatsAppBotFlow`, `payload` support on `WhatsAppMessage`, and conversation pause handling through `bot_paused_until`.
-- Added documentation for the AI assistant module, including `WhatsAppAssistant`, `WhatsAppAssistantSource`, `WhatsAppAssistantChunk`, and `WhatsAppAssistantRun`.
-- Updated the Migration Strategy section to include the new bot flows and assistant migrations.
-- Enhanced the Architecture Overview diagram to reflect the WhatsApp automation domain.
-- Updated sample queries to demonstrate bot flow and assistant run retrieval patterns.
-- Added data validation rules and indexing guidance for the new AI and bot flow entities.
+- Added comprehensive documentation for the WhatsApp bot flow system including `WhatsAppBotFlow` entity with JSON document storage for interactive card trees
+- Documented message payload support through `payload` column on `WhatsAppMessage` for preserving menu context across flow edits
+- Added conversation pause handling through `bot_paused_until` column on `WhatsAppConversation` for human hand-off scenarios
+- Documented AI assistant module with four new entities: `WhatsAppAssistant`, `WhatsAppAssistantSource`, `WhatsAppAssistantChunk`, and `WhatsAppAssistantRun`
+- Updated migration strategy section to include bot flows and assistant migrations
+- Enhanced architecture overview diagram to show the complete WhatsApp automation domain with bot flows and AI capabilities
+- Added sample queries demonstrating bot flow retrieval, assistant run tracking, and source management patterns
+- Included data validation rules and indexing guidance for the new AI and bot flow entities
 
 ## Table of Contents
 
@@ -655,6 +658,7 @@ Prisma migrations are applied incrementally. Each folder contains a timestamped 
 | `20261202082550_phase6_remaining_domains` | Creates all remaining Phase 6 tables, indexes, and foreign keys |
 | `20261204031223_order_special_instructions` | Adds `special_instructions` column to orders table and sets hex defaults for all tables |
 | `20261216090000_whatsapp_bot_flows` | Creates `whatsapp_bot_flows` table and adds payload/pause columns |
+| `20261216090500_whatsapp_bot_flows_id_default` | Updates bot flow primary key default |
 | `20261216100000_whatsapp_assistant` | Creates AI assistant tables: assistant, sources, chunks, runs |
 
 The migration strategy follows three important rules:
@@ -854,6 +858,7 @@ The schema does not include built-in archival tables or automatic retention poli
 | `BudgetEntry` | `date`, `created_at` | Retain financial records per accounting policy |
 | `WasteLog` | `created_at` | Retain for cost analysis |
 | `ContactMessage` | `status`, `created_at` | Archive resolved messages |
+| `WhatsAppBotFlow` | `updated_at` | Archive old flow versions; keep latest active |
 | `WhatsAppAssistantSource` | `status`, `indexed_at` | Archive processed sources; clean failed ones |
 | `WhatsAppAssistantChunk` | `source_id` | Archive with parent source |
 | `WhatsAppAssistantRun` | `created_at`, `status` | Archive old runs; monitor for growth |
@@ -870,6 +875,8 @@ Recommended lifecycle practices:
 8. Preserve `special_instructions` in archived orders as they contain valuable customer preference data for future service improvements.
 9. Monitor `whatsapp_assistant_runs` growth and implement retention policies for AI interaction history.
 10. Clean up failed assistant sources and their associated chunks to prevent orphaned data.
+11. Archive old bot flow configurations but maintain the latest active version for current operations.
+12. Use `bot_paused_until` timestamps to manage conversation hand-offs between automated and human agents.
 
 **Section sources**
 - [schema.prisma:31-138](file://biryanibox-backend/prisma/schema.prisma#L31-L138)
@@ -1115,6 +1122,33 @@ WHERE source_id = 'source_hex'
 ORDER BY created_at ASC;
 ```
 
+### Get conversations with paused bot status
+
+```sql
+SELECT id,
+       contact_id,
+       status,
+       last_message_at,
+       bot_paused_until
+FROM whatsapp_conversations
+WHERE bot_paused_until > CURRENT_TIMESTAMP
+ORDER BY bot_paused_until ASC;
+```
+
+### Get messages with payload data
+
+```sql
+SELECT id,
+       conversation_id,
+       direction,
+       body,
+       payload,
+       created_at
+FROM whatsapp_messages
+WHERE payload IS NOT NULL
+ORDER BY created_at DESC;
+```
+
 **Section sources**
 - [schema.prisma:185-288](file://biryanibox-backend/prisma/schema.prisma#L185-L288)
 - [schema.prisma:385-442](file://biryanibox-backend/prisma/schema.prisma#L385-L442)
@@ -1159,6 +1193,11 @@ Common schema-related issues and their causes:
 | Assistant run growth | Unbounded retention | Implement retention policy for runs |
 | Conversation pause not working | Missing `bot_paused_until` column | Verify migration `20261216090000_whatsapp_bot_flows` ran |
 | Message payload missing | Payload column not added | Verify bot flows migration executed |
+| Bot flow scope conflict | Duplicate scope value | Enforce `whatsapp_bot_flows.scope` uniqueness |
+| Assistant singleton conflict | Multiple assistant rows | Ensure only one row with `id = 'assistant'` |
+| Source replacement cascade issue | `replaces_source_id` not FK | Use plain column to prevent cascade deletion |
+| Chat flow rendering fails | Invalid card structure in payload | Validate card schema before sending |
+| Hand-off timing issues | `bot_paused_until` not cleared | Clear timestamp when human takes over conversation |
 
 **Section sources**
 - [schema.prisma:140-169](file://biryanibox-backend/prisma/schema.prisma#L140-L169)
@@ -1188,5 +1227,8 @@ The most important design decisions are:
 - Enable conversational automation through the WhatsApp bot flow system with JSON-stored flow configurations.
 - Provide AI assistant capabilities through dedicated assistant, source, chunk, and run tracking tables.
 - Maintain conversation context through message payloads and conversation pause mechanisms.
+- Support interactive card-based flows with up to three buttons per card and keyword routing.
+- Preserve menu context across flow edits through message payload snapshots.
+- Handle human hand-offs through conversation pause timestamps for seamless agent transitions.
 
 This structure supports customer orders, delivery logistics, reservations, catering events, inventory, kitchen operations, staff administration, loyalty rewards, gift cards, feedback, notifications, back-office reporting, WhatsApp automation, bot flows, and AI assistant functionality within a single coherent PostgreSQL database.

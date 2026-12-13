@@ -6,3 +6,5 @@
 - Feature-scoped `api.js` files unwrap the `{ success, data, message }` envelope via a local `body()` helper so screens always work against normalized field names regardless of backend shape.
 - Long-running or multi-step flows expose progress through a server-driven stage/status value (e.g. `account.stage`, `template.status`, `campaign.status`) rather than inventing client-side state.
 - New features are organized as a package under `src/features/<name>/` containing a pane entry, a domain-scoped `api.js`, and a `components/` folder, mirroring the existing templates and campaigns packages.
+- Non-array API responses are defensively coerced to arrays before mapping (e.g. `OrderContext` guards `ordersAPI.getAll()` and `history()` results with `(Array.isArray(res.data) ? res.data : [])`) so dashboards do not crash on unexpected shapes.
+- Public, unauthenticated endpoints such as `leadsAPI.recordBooking` opt into `keepalive: true` so background record writes survive tab close or early navigation.

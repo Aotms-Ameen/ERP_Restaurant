@@ -1,1 +1,0 @@
-Single-process Express server that wires domain route modules, Prisma-on-Supabase Postgres, Razorpay webhooks, and a layered WhatsApp Cloud API automation subsystem including an AI assistant, authored bot flows, campaigns and leads.

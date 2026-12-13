@@ -14,9 +14,9 @@ import { Bot, FileText, Plus, RotateCcw, Save, Trash2 } from 'lucide-react';
 import {
   Pane, Field, SELECT, TEXTAREA, Empty, Loading, Flash, Busy, useLoader, useAction,
 } from '../../components/whatsapp/ui';
-import { fetchFlow, fetchLibrary, saveFlow, uploadMedia, removeMedia, readError } from './api';
+import { fetchFlow, fetchLibrary, fetchSettings, saveFlow, saveGreeting, uploadMedia, removeMedia, readError } from './api';
 import {
-  emptyCard, normalizeFlow, cardLabel, withoutCard, reorderCards, MAX_TEXT_CHARS,
+  emptyCard, normalizeFlow, cardLabel, withoutCard, reorderCards,
 } from './model';
 import { CardsPanel } from './components/cards-panel';
 import { CardEditor } from './components/card-editor';
@@ -28,7 +28,13 @@ const load = () => Promise.all([
   // A workspace without object storage still has a working flow; the library is
   // simply empty, and an upload says why.
   fetchLibrary().catch(() => []),
-]).then(([state, library]) => ({ state, library }));
+  // The greeting is a workspace setting, shared with the AI assistant screen.
+  fetchSettings().catch(() => null),
+]).then(([state, library, settings]) => ({
+  state,
+  library,
+  greeting: typeof settings?.greeting === 'string' ? settings.greeting : '',
+}));
 
 export function ChatbotsPane() {
   const { data, loading, error, reload } = useLoader(load);
@@ -39,6 +45,8 @@ export function ChatbotsPane() {
   const [stored, setStored] = useState(false);
   const [library, setLibrary] = useState([]);
   const [selectedId, setSelectedId] = useState(null);
+  const [greeting, setGreeting] = useState('');
+  const [savedGreeting, setSavedGreeting] = useState('');
 
   // The draft is seeded once per read. Every later edit lives in `draft`, so a
   // silent reload never overwrites what is being typed.
@@ -50,28 +58,53 @@ export function ChatbotsPane() {
     setSaved(JSON.stringify(next));
     setStored(Boolean(data.state?.stored));
     setLibrary(Array.isArray(data.library) ? data.library : []);
+    setGreeting(data.greeting || '');
+    setSavedGreeting(data.greeting || '');
     setSelectedId((current) => (next.cards.some((card) => card.id === current) ? current : next.cards[0]?.id || null));
   }, [data]);
 
-  const dirty = Boolean(draft) && JSON.stringify(draft) !== saved;
+  // Two things are saved here and they live in different places: the flow is
+  // the bot, the greeting is a workspace setting the AI assistant shares. An
+  // edit to either one is an unsaved change on this screen.
+  const flowDirty = Boolean(draft) && JSON.stringify(draft) !== saved;
+  const greetingDirty = greeting.trim() !== savedGreeting.trim();
+  const dirty = flowDirty || greetingDirty;
   const selected = draft?.cards.find((card) => card.id === selectedId) || null;
 
   const save = async () => {
-    const result = await run(() => saveFlow(draft), 'Bot saved — new messages are answered by this menu.');
+    const result = await run(async () => {
+      const flow = flowDirty ? await saveFlow(draft) : null;
+      const settings = greetingDirty ? await saveGreeting(greeting.trim()) : null;
+
+      return { flow, greeting: settings ? String(settings.greeting || '') : greeting.trim() };
+    }, flowDirty && greetingDirty
+      ? 'Saved — the bot and the greeting are both live.'
+      : flowDirty
+        ? 'Bot saved — new messages are answered by this menu.'
+        : 'Greeting saved — a new contact reads it before anything else.');
+
     if (!result) return;
 
-    const next = normalizeFlow(result.flow);
-    setDraft(next);
-    setSaved(JSON.stringify(next));
-    setStored(true);
-    setSelectedId((current) => (next.cards.some((card) => card.id === current) ? current : next.cards[0]?.id || null));
+    if (result.flow) {
+      const next = normalizeFlow(result.flow);
+      setDraft(next);
+      setSaved(JSON.stringify(next));
+      setStored(true);
+      setSelectedId((current) => (next.cards.some((card) => card.id === current) ? current : next.cards[0]?.id || null));
+    }
+
+    setGreeting(result.greeting);
+    setSavedGreeting(result.greeting);
   };
 
   const discard = () => {
-    if (!saved) return;
-    const next = JSON.parse(saved);
-    setDraft(next);
-    setSelectedId((current) => (next.cards.some((card) => card.id === current) ? current : next.cards[0]?.id || null));
+    if (saved) {
+      const next = JSON.parse(saved);
+      setDraft(next);
+      setSelectedId((current) => (next.cards.some((card) => card.id === current) ? current : next.cards[0]?.id || null));
+    }
+
+    setGreeting(savedGreeting);
   };
 
   const addCard = () => {
@@ -169,7 +202,8 @@ export function ChatbotsPane() {
             <span className="gl-help">{draft.cards.length} cards · {draft.rules.length} rules</span>
           </div>
 
-          {/* The line a conversation opens with, before any card. */}
+          {/* The line a conversation opens with. One greeting for the whole
+              number, so the assistant screen writes the same value. */}
           <div className="gl-panel">
             <div className="gl-panel-head">
               <div>
@@ -180,15 +214,15 @@ export function ChatbotsPane() {
 
             <Field
               label="Greeting message"
-              help="Sent as its own message just before the welcome card, so a customer reads your line and then sees the menu. Left blank, only the card is sent."
+              help="Sent as its own message the first time a number writes, before the welcome card — and before the assistant, when it answers instead. The AI assistant screen edits the same line. Left blank, nothing extra is sent."
             >
               <textarea
                 className={TEXTAREA}
-                maxLength={MAX_TEXT_CHARS}
-                onChange={(event) => setDraft({ ...draft, greeting: event.target.value || null })}
+                maxLength={500}
+                onChange={(event) => setGreeting(event.target.value)}
                 placeholder="Hi! Welcome to Biryani Box. How can we help you today?"
                 rows={3}
-                value={draft.greeting || ''}
+                value={greeting}
               />
             </Field>
           </div>
@@ -283,7 +317,7 @@ export function ChatbotsPane() {
               </div>
 
               <div className="gl-stack" style={{ gap: 16, position: 'sticky', top: 16 }}>
-                <CardPreview card={selected} greeting={draft.greeting} />
+                <CardPreview card={selected} greeting={greeting} />
                 <RulesPanel flow={draft} onChange={setDraft} />
                 <LibraryPanel
                   library={library}

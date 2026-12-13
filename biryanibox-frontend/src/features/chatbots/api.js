@@ -34,6 +34,20 @@ export function removeMedia(path) {
   return body(whatsappAutomationAPI.bots.media.remove(path));
 }
 
+/** The workspace settings this screen reads, for the greeting line. */
+export function fetchSettings() {
+  return body(whatsappAutomationAPI.getSettings());
+}
+
+/**
+ * The greeting, stored with the workspace settings rather than in the flow:
+ * the AI assistant screen writes the same line, so a new contact is greeted
+ * once whichever half answers.
+ */
+export function saveGreeting(greeting) {
+  return body(whatsappAutomationAPI.updateSettings({ greeting }));
+}
+
 /** The sentence an error carries, or the fallback when it carries none. */
 export function readError(caught, fallback = 'That did not work.') {
   return caught?.message || fallback;

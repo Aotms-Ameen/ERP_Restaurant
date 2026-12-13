@@ -1740,11 +1740,12 @@ const fallbackAnswer = (question, settings, businessName) => {
     if (score > bestScore) { best = line; bestScore = score; }
   }
 
-  const greeting = settings.greeting ? `${settings.greeting}\n\n` : '';
-  if (best) return `${greeting}${best}`;
+  // No greeting is prefixed here: it is sent as its own message when a new
+  // contact first writes, so gluing it onto an answer would say it twice.
+  if (best) return best;
 
   const name = businessName || 'Biryani Box';
-  return `${greeting}Thanks for reaching out to ${name}. Our team will reply shortly — you can also call us or order from the website.`;
+  return `Thanks for reaching out to ${name}. Our team will reply shortly — you can also call us or order from the website.`;
 };
 
 /**

@@ -1,0 +1,1 @@
+Single-process Express server wiring domain route modules over Prisma on Supabase Postgres, Razorpay webhooks, and a layered WhatsApp Cloud API automation subsystem including AI assistant, authored bot flows, campaigns and leads.

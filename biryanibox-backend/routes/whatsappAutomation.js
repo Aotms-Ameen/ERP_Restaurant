@@ -358,11 +358,17 @@ const recordInbound = async (value, message) => {
 /**
  * Bot first (deterministic), assistant second, nothing when both are off.
  *
+ * A brand-new number hears the greeting message first, whoever ends up
+ * answering — the card menu, a keyword rule or the assistant. It is one line
+ * stored with the settings, so the two screens edit the same greeting and a
+ * customer is never greeted twice.
+ *
  * Once the workspace has saved a card flow, that flow owns the reply path: a tap
  * is answered by the card it came from, a keyword rule by its card, and anything
- * else by the assistant — or, when there is none, by the flow's greeting. Until
- * the first save the keyword bots this module shipped with keep answering, so
- * nothing about the customer's experience changes behind the owner's back.
+ * else by the assistant — or, when there is none, by the flow's entry card.
+ * Until the first save the keyword bots this module shipped with keep
+ * answering, so nothing about the customer's experience changes behind the
+ * owner's back.
  */
 const autoReply = async ({ contact, conversation, row, body, payload, isNewContact }) => {
   const settings = await ensureSettings();
@@ -378,6 +384,14 @@ const autoReply = async ({ contact, conversation, row, body, payload, isNewConta
   // The same gate every other send path uses: a number id and a token that still
   // opens. Replying into a disconnected account only produces failed rows.
   if (!wa.canSend(account)) return null;
+
+  // The greeting, once, as its own message. A contact we have never heard from
+  // reads it before whatever answers — so neither the card menu nor the
+  // assistant has to carry it, and a returning customer is not greeted again.
+  const greeting = String(settings.greeting || '').trim();
+  if (greeting && isNewContact) {
+    await botFlowService.sendLine({ account, contact, conversation, text: greeting });
+  }
 
   const { flow, stored } = await botFlowService.read();
 
@@ -458,9 +472,8 @@ const autoReply = async ({ contact, conversation, row, body, payload, isNewConta
     }
   }
 
-  // Nothing matched. A stored flow still has an honest answer: its greeting,
-  // which is the line the owner wrote followed by the returning-customer card
-  // for someone who has written before.
+  // Nothing matched. A stored flow still has an honest answer: its entry card,
+  // which is the returning-customer card for someone who has written before.
   if (stored && settings.auto_reply) {
     const greetingId = isNewContact ? flow.rootCardId : (flow.returnCardId || flow.rootCardId);
     const card = greetingId ? flow.cards.find((rowAt) => rowAt.id === greetingId) : null;
@@ -471,15 +484,8 @@ const autoReply = async ({ contact, conversation, row, body, payload, isNewConta
         contact,
         conversation,
         flow,
-        turn: { kind: 'welcome', flow, card },
+        turn: { kind: 'card', flow, card },
       });
-    }
-
-    // A greeting with no welcome card behind it is still an answer: the owner
-    // wrote the line before building the menu.
-    const line = String(flow.greeting || '').trim();
-    if (line) {
-      return botFlowService.sendLine({ account, contact, conversation, text: line });
     }
   }
 

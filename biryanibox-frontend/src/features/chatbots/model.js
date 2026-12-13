@@ -45,7 +45,6 @@ export const emptyRule = (replyCardId = '') => ({
 
 export const emptyFlow = () => ({
   id: newId('flow'),
-  greeting: null,
   rootCardId: null,
   returnCardId: null,
   handoffMessage: null,
@@ -61,7 +60,6 @@ export const normalizeFlow = (raw) => {
 
   return {
     id: text(raw.id) || newId('flow'),
-    greeting: raw.greeting ? String(raw.greeting) : null,
     rootCardId: text(raw.rootCardId) || null,
     returnCardId: text(raw.returnCardId) || null,
     handoffMessage: raw.handoffMessage ? String(raw.handoffMessage) : null,

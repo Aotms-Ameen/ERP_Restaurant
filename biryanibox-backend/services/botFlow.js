@@ -61,15 +61,7 @@ const emptyRule = (replyCardId = '') => ({
 });
 
 /** A flow that exists and holds nothing. */
-const emptyFlow = () => ({
-  id: newId('flow'),
-  greeting: null,
-  rootCardId: null,
-  returnCardId: null,
-  handoffMessage: null,
-  cards: [],
-  rules: [],
-});
+const emptyFlow = () => ({ id: newId('flow'), rootCardId: null, returnCardId: null, handoffMessage: null, cards: [], rules: [] });
 
 /**
  * The flow a workspace has before it has saved one.
@@ -138,10 +130,6 @@ const flowIn = (value) => {
 
   return {
     id,
-    // Its own line, sent before the welcome card. Kept beside the cards rather
-    // than inside them because it is what a conversation opens with, not a
-    // branch a customer can pick.
-    greeting: stringAt(flow.greeting)?.trim() || null,
     rootCardId: stringAt(flow.rootCardId),
     returnCardId: stringAt(flow.returnCardId),
     handoffMessage: stringAt(flow.handoffMessage)?.trim() || null,
@@ -319,10 +307,6 @@ const flowProblem = (flow) => {
 
   if (String(flow.handoffMessage || '').length > MAX_TEXT_CHARS) {
     return `The hand-off message is longer than ${MAX_TEXT_CHARS} characters.`;
-  }
-
-  if (String(flow.greeting || '').length > MAX_TEXT_CHARS) {
-    return `The greeting message is longer than ${MAX_TEXT_CHARS} characters.`;
   }
 
   for (const card of flow.cards) {

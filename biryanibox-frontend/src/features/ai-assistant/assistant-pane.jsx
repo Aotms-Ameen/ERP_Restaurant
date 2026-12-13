@@ -19,6 +19,7 @@ import {
 } from '../../components/whatsapp/ui';
 import { fetchState, activate, deactivate, readError } from './api';
 import { AgentForm } from './components/agent-form';
+import { GreetingCard } from './components/greeting-card';
 import { ReplyModeCard } from './components/reply-mode-card';
 import { TrainingPanel } from './components/training-panel';
 import { Playground } from './components/playground';
@@ -142,6 +143,16 @@ export function AssistantPane() {
         <Empty icon={Bot} title="The assistant could not be read" body="Try again — replies already in flight are unaffected." />
       ) : (
         <>
+          {/* The greeting belongs to the number, not the assistant: it goes out
+              before whichever responder answers, and the Chat bots screen writes
+              the same line. */}
+          <GreetingCard
+            key={`greeting-${data?.settings?.greeting || ''}`}
+            initial={data?.settings?.greeting || ''}
+            onError={oops}
+            onNotice={notice}
+          />
+
           <ReplyModeCard
             assistant={assistant}
             hasMaterial={!untrained}

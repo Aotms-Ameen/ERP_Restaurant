@@ -1,1 +1,0 @@
-React 18 + Vite SPA built on Tailwind CSS glassmorphism primitives (`gl-*` classes from `glass-system.css`), lucide-react icons, and framer-motion animations; deployed to Vercel via `vercel.json`.

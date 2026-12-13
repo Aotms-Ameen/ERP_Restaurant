@@ -539,13 +539,18 @@ case-insensitively as a substring, first match wins. `trigger_type` is stored bu
 
 | Method | Path | Line | Behaviour |
 |---|---|---|---|
-| `GET` | `/contacts` | 1356 | `?search=` over `name` (case-insensitive) or `phone`; max 300; includes `_count.conversations` |
-| `POST` | `/contacts` | 1371 | phone normalised, 409 on duplicate |
-| `PUT` | `/contacts/:id` | 1393 | partial, normalises phone, 409 on duplicate |
-| `DELETE` | `/contacts/:id` | 1414 | cascades conversations and messages |
+| `GET` | `/contacts` | 1545 | `?search=` over `name` (case-insensitive) or `phone`; max 300; includes `_count.conversations` |
+| `POST` | `/contacts/import` | 1566 | one sheet in, one report out: `{ added, total, duplicates, invalid }` |
+| `POST` | `/contacts` | 1584 | phone normalised, 409 on duplicate |
+| `PUT` | `/contacts/:id` | 1606 | partial, normalises phone, 409 on duplicate |
+| `DELETE` | `/contacts/:id` | 1627 | cascades conversations and messages |
 
 `wa.normalizePhone` strips everything but digits and drops a leading country-zero form; it
-returns `''` for input it cannot salvage, which every caller treats as "invalid".
+returns `''` for input it cannot salvage, which every caller treats as "invalid". The import
+uses the stricter `utils/phone.js` rule (same one the campaign audience uses): `00`/`0`
+prefixes dropped, 6–15 digits, otherwise the row is refused with a reason. A number already in
+the workspace is counted under `duplicates` and only has its blank name/email/external id
+filled — a name from the customer's own profile is never overwritten by a spreadsheet.
 
 ### 5.10 Inbox (15 routes)
 

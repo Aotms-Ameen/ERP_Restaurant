@@ -1,0 +1,1 @@
+Single-process Express server wiring domain route modules, Prisma-on-Supabase Postgres, Razorpay webhooks, and a layered WhatsApp Cloud API automation subsystem into one deployable API.

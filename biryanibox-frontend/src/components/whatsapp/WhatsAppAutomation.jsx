@@ -7,7 +7,7 @@ import { useEffect, useState } from 'react';
 import {
   LayoutDashboard, Inbox as InboxIcon, Megaphone, FileText, Bot, Sparkles, BarChart3,
   MessageCircle, Users, Store, Phone, ShieldCheck, Copy, Check, RefreshCw, ArrowRight, Plug, Eye, EyeOff,
-  AlertCircle, CheckCircle2, MinusCircle, RotateCw, Loader2, Send, Power,
+  AlertCircle, CheckCircle2, MinusCircle, RotateCw, Loader2, Send, Power, Contact,
 } from 'lucide-react';
 import { whatsappAutomationAPI } from '../../services/api';
 import {
@@ -15,6 +15,7 @@ import {
   Flash, Busy, timeAgo, when, prettyPhone,
 } from './ui';
 import { CampaignsPane } from '../../features/campaigns/campaigns-pane';
+import { LeadsPane } from '../../features/leads/leads-pane';
 import { ChatBotsPane } from './panes-engagement';
 import { TemplatesPane } from '../../features/templates/templates-pane';
 import { InboxPane, AssistantPane, AnalyticsPane } from './panes-inbox';
@@ -23,6 +24,7 @@ export const AUTOMATION_SUBS = [
   { id: 'overview', label: 'Overview', icon: LayoutDashboard },
   { id: 'inbox', label: 'Inbox', icon: InboxIcon },
   { id: 'campaigns', label: 'Campaigns', icon: Megaphone },
+  { id: 'leads', label: 'Leads', icon: Contact },
   { id: 'templates', label: 'Templates', icon: FileText },
   { id: 'chatbots', label: 'Chat bots', icon: Bot },
   { id: 'assistant', label: 'AI Assistant', icon: Sparkles },
@@ -1015,6 +1017,8 @@ export default function WhatsAppAutomation({ initialSub, onSubChange }) {
         return <CampaignsPane connected={connected} onConnect={() => go('whatsapp')} />;
       case 'templates':
         return <TemplatesPane connected={connected} onConnect={() => go('whatsapp')} />;
+      case 'leads':
+        return <LeadsPane />;
       case 'chatbots':
         return <ChatBotsPane />;
       case 'assistant':

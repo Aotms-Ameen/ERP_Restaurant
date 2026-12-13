@@ -3,11 +3,11 @@ schema_version: 1
 locale: en-US
 branch: main
 nodes_managed: true
-exported_at: "2026-12-13T15:28:37Z"
+exported_at: "2026-12-13T16:27:58Z"
 modules:
     "":
-        dir_name: BiryaniBox Monorepo Workspace
-        title: BiryaniBox Monorepo Workspace
+        dir_name: BiryaniBox Monorepo Root
+        title: BiryaniBox Monorepo Root
         scope:
             - .gitignore
             - package.json
@@ -32,8 +32,8 @@ modules:
         related_to:
             - path: biryani_box_backend
     biryani_box_backend:
-        dir_name: BiryaniBox Backend API
-        title: BiryaniBox Backend API
+        dir_name: BiryaniBox Backend — Express API with WhatsApp Automation
+        title: BiryaniBox Backend — Express API with WhatsApp Automation
         scope:
             - biryanibox-backend/
         source_files: []
@@ -135,8 +135,8 @@ modules:
         related_to:
             - path: biryani_box_backend/orders_cart_checkout
     biryani_box_frontend:
-        dir_name: WhatsApp Automation Admin Module
-        title: WhatsApp Automation Admin Module
+        dir_name: BiryaniBox WhatsApp Automation Admin Frontend
+        title: BiryaniBox WhatsApp Automation Admin Frontend
         scope:
             - biryanibox-frontend/
         source_files: []

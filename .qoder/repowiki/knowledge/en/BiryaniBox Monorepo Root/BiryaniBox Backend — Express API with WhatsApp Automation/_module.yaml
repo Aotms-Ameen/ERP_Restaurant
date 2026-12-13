@@ -1,6 +1,6 @@
 schema_version: 1
 module_path: biryani_box_backend
-title: BiryaniBox Backend API
+title: BiryaniBox Backend — Express API with WhatsApp Automation
 scope:
     - biryanibox-backend/
 source_files: []

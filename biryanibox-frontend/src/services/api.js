@@ -646,6 +646,8 @@ export const whatsappAutomationAPI = {
     create: (body) => waPost('/contacts', body),
     update: (id, body) => waPut(`/contacts/${id}`, body),
     remove: (id) => waDel(`/contacts/${id}`),
+    // The sheet upload: one request, one report — not a loop of creates.
+    import: (contacts) => waPost('/contacts/import', { contacts }),
   },
 
   // Inbox

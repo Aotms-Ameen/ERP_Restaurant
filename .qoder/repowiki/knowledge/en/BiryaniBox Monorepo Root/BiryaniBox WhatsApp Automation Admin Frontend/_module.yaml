@@ -1,6 +1,6 @@
 schema_version: 1
 module_path: biryani_box_frontend
-title: WhatsApp Automation Admin Module
+title: BiryaniBox WhatsApp Automation Admin Frontend
 scope:
     - biryanibox-frontend/
 source_files: []

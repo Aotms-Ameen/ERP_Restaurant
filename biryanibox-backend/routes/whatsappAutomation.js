@@ -20,6 +20,7 @@ const { withId, withIds } = require('../utils/serialize');
 const wa = require('../services/whatsappService');
 const campaignRunner = require('../services/whatsappCampaignRunner');
 const campaignService = require('../services/whatsappCampaigns');
+const leadService = require('../services/whatsappLeads');
 const templateLibrary = require('../services/whatsappTemplateLibrary');
 const templateMedia = require('../services/whatsappTemplateMedia');
 const templateSend = require('../services/whatsappTemplateSend');
@@ -1553,6 +1554,30 @@ router.get('/contacts', ...admin, async (req, res, next) => {
       include: { _count: { select: { conversations: true } } },
     });
     res.json({ success: true, data: withIds(rows) });
+  } catch (err) { next(err); }
+});
+
+/**
+ * The spreadsheet upload: numbers in, the report out. A new number becomes a
+ * lead; a number already here only has its blank columns filled, because the
+ * name on the contact came from the customer's own profile and outranks a
+ * column in a sheet.
+ */
+router.post('/contacts/import', ...admin, async (req, res, next) => {
+  try {
+    const rows = Array.isArray(req.body?.contacts) ? req.body.contacts : [];
+
+    if (rows.length === 0) {
+      return res.status(400).json({ success: false, message: 'The sheet had no rows to import' });
+    }
+
+    const report = await leadService.importContacts(rows);
+
+    res.json({
+      success: true,
+      data: report,
+      message: `${report.added} lead${report.added === 1 ? '' : 's'} added`,
+    });
   } catch (err) { next(err); }
 });
 

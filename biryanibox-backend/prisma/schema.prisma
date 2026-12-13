@@ -1258,12 +1258,19 @@ model WhatsAppMessage {
   // their own webhook message and are folded into the row they point at
   // rather than adding a line to the thread.
   reaction String?
-  // sent | delivered | read | failed | received
+  // sent | delivered | read | failed | received | unconfirmed
+  // `unconfirmed` is written by the receipt sweep when Meta never reported on
+  // a message: it is honest about not knowing, where `sent` claimed progress
+  // that had silently stopped.
   status String @default("sent")
   // Meta's `wamid`, kept so delivery/read receipts in the webhook can be
   // matched back to the row that sent them. Inbound rows carry none.
   meta_id String?
   error  String?
+  // Who wrote an internal note, and when it was last changed. Both stay null on
+  // everything that travels, because only a note has an author to credit.
+  author_id String?
+  edited_at DateTime?
 
   created_at DateTime @default(now())
 

@@ -19,6 +19,7 @@ const { protect, authorize } = require('../middleware/auth');
 const { withId, withIds } = require('../utils/serialize');
 const wa = require('../services/whatsappService');
 const inboxBus = require('../utils/inboxBus');
+const { notify } = require('../utils/notify');
 const secretBox = require('../utils/secretBox');
 // Attachments are copied into a private bucket, never served from Meta's
 // expiring address.
@@ -1469,10 +1470,20 @@ router.get('/inbox/stream', async (req, res) => {
 router.get('/inbox', ...admin, async (req, res, next) => {
   try {
     const status = String(req.query.status || '').trim();
+    const before = req.query.before ? new Date(String(req.query.before)) : null;
+    const cursor = before && !Number.isNaN(before.getTime()) ? before : null;
+    const limit = Math.min(Math.max(Number(req.query.limit) || 50, 1), 500);
+
     const rows = await prisma.whatsAppConversation.findMany({
-      where: status ? { status } : {},
+      where: {
+        ...(status ? { status } : {}),
+        // The list is ordered by last_message_at, so that is what a cursor has
+        // to be: everything older than the last row already on screen.
+        ...(cursor ? { last_message_at: { lt: cursor } } : {}),
+      },
       orderBy: { last_message_at: 'desc' },
-      take: 200,
+      // One extra row is the cheapest way to know whether another page exists.
+      take: limit + 1,
       // A note is ours and a reaction is an emoji on a message: neither may
       // stand in for what the thread last heard from the customer.
       include: {
@@ -1484,9 +1495,15 @@ router.get('/inbox', ...admin, async (req, res, next) => {
         },
       },
     });
+
+    const hasMore = rows.length > limit;
+    const page = hasMore ? rows.slice(0, limit) : rows;
+
     res.json({
       success: true,
-      data: withIds(rows.map(({ messages, ...rest }) => ({ ...rest, last_message: messages[0] || null }))),
+      data: withIds(page.map(({ messages, ...rest }) => ({ ...rest, last_message: messages[0] || null }))),
+      has_more: hasMore,
+      next_cursor: hasMore ? page[page.length - 1].last_message_at : null,
     });
   } catch (err) { next(err); }
 });
@@ -1726,10 +1743,30 @@ router.patch('/inbox/:id', ...admin, async (req, res, next) => {
       data.assigned_to = next;
     }
 
+    // The previous owner is read first: it decides whether this is a real
+    // handover, and whether the person receiving it is the one typing.
+    const previous = await prisma.whatsAppConversation.findUnique({
+      where: { id: req.params.id },
+      select: { assigned_to: true, contact: { select: { name: true, phone: true } } },
+    });
+
     const updated = await prisma.whatsAppConversation.update({ where: { id: req.params.id }, data });
     // Assigned, closed or reopened: a second operator watching this list has to
     // see it without reloading.
     announce(updated.id);
+
+    // A handover nobody is told about is a thread that sits unanswered, so the
+    // new owner gets one notification — never for taking it themselves.
+    if (updated.assigned_to && updated.assigned_to !== previous?.assigned_to && updated.assigned_to !== req.user?.id) {
+      const who = previous?.contact?.name || previous?.contact?.phone || 'A customer';
+      await notify({
+        user_id: updated.assigned_to,
+        type: 'whatsapp',
+        title: 'WhatsApp conversation assigned to you',
+        message: `${who} was handed to you in the Inbox.`,
+      });
+    }
+
     res.json({ success: true, data: withId(updated) });
   } catch (err) {
     if (isNotFound(err)) return res.status(404).json({ success: false, message: 'Conversation not found' });
@@ -1854,12 +1891,66 @@ router.post('/inbox/:id/notes', ...admin, async (req, res, next) => {
         body: text.slice(0, 4000),
         message_type: 'note',
         kind: 'note',
+        // Which operator said this; the thread credits it rather than leaving a
+        // wall of notes attributed to nobody.
+        author_id: req.user?.id || null,
         quoted_id: req.body?.quoted_id ? String(req.body.quoted_id) : null,
       },
     });
 
     announce(conversation.id);
     res.status(201).json({ success: true, data: withId(row) });
+  } catch (err) { next(err); }
+});
+
+/**
+ * A note found by conversation as well as id, so an id from another thread
+ * cannot be edited or withdrawn through this one.
+ */
+const findNote = async (req) => {
+  const note = await prisma.whatsAppMessage.findUnique({ where: { id: String(req.params.noteId || '') } });
+  if (!note || note.conversation_id !== req.params.id || note.message_type !== 'note') return null;
+  return note;
+};
+
+// Only the author's own note — or anyone already cleared to read every thread,
+// which is the same pair of roles this whole router admits.
+const mayEditNote = (req, note) => ['owner', 'manager'].includes(req.user?.role)
+  || (Boolean(note.author_id) && note.author_id === req.user?.id);
+
+router.patch('/inbox/:id/notes/:noteId', ...admin, async (req, res, next) => {
+  try {
+    const text = String(req.body?.text || '').trim();
+    if (!text) return res.status(400).json({ success: false, message: 'A note needs text' });
+
+    const note = await findNote(req);
+    if (!note) return res.status(404).json({ success: false, message: 'That note is not in this conversation' });
+    if (!mayEditNote(req, note)) {
+      return res.status(403).json({ success: false, message: 'Only the author can change this note' });
+    }
+
+    const row = await prisma.whatsAppMessage.update({
+      where: { id: note.id },
+      data: { body: text.slice(0, 4000), edited_at: new Date() },
+    });
+    announce(note.conversation_id);
+    res.json({ success: true, data: withId(row) });
+  } catch (err) { next(err); }
+});
+
+router.delete('/inbox/:id/notes/:noteId', ...admin, async (req, res, next) => {
+  try {
+    const note = await findNote(req);
+    if (!note) return res.status(404).json({ success: false, message: 'That note is not in this conversation' });
+    if (!mayEditNote(req, note)) {
+      return res.status(403).json({ success: false, message: 'Only the author can remove this note' });
+    }
+
+    // The note never left this database, so removing it leaves no trace at
+    // Meta and nothing to retract with the customer.
+    await prisma.whatsAppMessage.delete({ where: { id: note.id } });
+    announce(note.conversation_id);
+    res.json({ success: true, data: { id: note.id } });
   } catch (err) { next(err); }
 });
 

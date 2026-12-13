@@ -31,14 +31,34 @@ const clearAuthOnUnauthorized = () => {
   window.dispatchEvent(new Event('bb:unauthorized'));
 };
 
+/**
+ * A request that never answers is the one failure the UI cannot get out of: the
+ * caller holds its busy flag until the promise settles, so a dead connection
+ * used to wedge a composer indefinitely. Every call therefore carries a
+ * deadline — generous enough for a 16 MB upload, short enough that a broken
+ * link is noticed while the operator is still looking at it.
+ */
+const REQUEST_TIMEOUT_MS = 120000;
+
 const request = async (path, options = {}) => {
+  const { timeout = REQUEST_TIMEOUT_MS, ...rest } = options;
+  // AbortSignal.timeout() exists in every browser this dashboard supports; the
+  // guard keeps the helper usable where it does not.
+  const deadline = typeof AbortSignal !== 'undefined' && AbortSignal.timeout
+    ? AbortSignal.timeout(timeout)
+    : undefined;
+
   let res;
   try {
     res = await fetch(joinUrl(path), {
-      ...options,
-      headers: headers(options.headers, options.body instanceof FormData),
+      ...rest,
+      signal: rest.signal || deadline,
+      headers: headers(rest.headers, rest.body instanceof FormData),
     });
   } catch (networkErr) {
+    if (networkErr?.name === 'TimeoutError' || networkErr?.name === 'AbortError') {
+      throw new Error('The server took too long to answer — check the connection and try again.');
+    }
     throw new Error('Network error — is the server running?');
   }
 
@@ -575,7 +595,17 @@ export const whatsappAutomationAPI = {
 
   // Inbox
   inbox: {
-    list:     (status = '') => request(`${WA}/inbox${status ? `?status=${status}` : ''}`),
+    // One page of conversations, newest activity first. `before` walks back in
+    // time, so a busy account is never silently truncated at a fixed cap.
+    list: (options = {}) => {
+      const { status = '', limit = 50, before = '' } = typeof options === 'string' ? { status: options } : options;
+      const params = new URLSearchParams();
+      if (status) params.set('status', status);
+      if (before) params.set('before', before);
+      if (limit) params.set('limit', String(limit));
+      const query = params.toString();
+      return request(`${WA}/inbox${query ? `?${query}` : ''}`);
+    },
     // One page of a thread. `before` walks back in time (a created_at cursor),
     // so history is never silently truncated the way a fixed cap would.
     get:      (id, before = '') => request(`${WA}/inbox/${id}${before ? `?before=${encodeURIComponent(before)}` : ''}`),
@@ -593,6 +623,10 @@ export const whatsappAutomationAPI = {
     },
     // A note is internal: it lands in the thread and never reaches Meta.
     note:     (id, text, quotedId = '') => waPost(`/inbox/${id}/notes`, { text, quoted_id: quotedId || undefined }),
+    // A note can be corrected or withdrawn by its author; neither reaches the
+    // customer, because a note never left this database.
+    updateNote: (id, noteId, text) => waPatch(`/inbox/${id}/notes/${noteId}`, { text }),
+    removeNote: (id, noteId) => waDel(`/inbox/${id}/notes/${noteId}`),
     // The only thing that can reopen a closed 24-hour window.
     sendTemplate: (id, templateId, variables = []) => waPost(`/inbox/${id}/templates`, { template_id: templateId, variables }),
     // An operator's own reaction, addressed to Meta by the wamid of the message

@@ -1,13 +1,13 @@
 // Automation → Inbox, AI Assistant, Analytics.
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ArrowDown, ArrowLeft, Bot, Check, CheckCheck, FileText, Image as ImageIcon, Inbox, MapPin,
-  MessageSquare, Paperclip, Quote, RefreshCw, Search, Send, SmilePlus, Sparkles, StickyNote, User, BarChart3, X,
+  ArrowDown, ArrowLeft, Bot, Check, CheckCheck, Clock, FileText, Image as ImageIcon, Inbox, MapPin,
+  MessageSquare, Paperclip, Pencil, Quote, RefreshCw, Search, Send, SmilePlus, Sparkles, StickyNote, Trash2, User, BarChart3, X,
 } from 'lucide-react';
 import { whatsappAutomationAPI } from '../../services/api';
 import {
   Pane, Field, INPUT, SELECT, TEXTAREA, Status, Empty, Loading, Toggle, Kpi,
-  useLoader, useAction, Flash, Busy, timeAgo, when, prettyPhone,
+  useLoader, useAction, Flash, Busy, timeAgo, when, prettyPhone, useNow, countdown,
 } from './ui';
 
 // ── Inbox ───────────────────────────────────────────────────────────────────
@@ -129,7 +129,7 @@ const QuotedRef = ({ quoted }) => {
  * One bubble. A note never carries a tick because it never left; a message
  * still in flight says so instead of pretending it was delivered.
  */
-const Bubble = ({ message, onQuote, onReact }) => {
+const Bubble = ({ message, author, onQuote, onReact, onEditNote, onDeleteNote }) => {
   const outbound = message.direction === 'out';
   const note = message.message_type === 'note';
   const sending = Boolean(message.pending);
@@ -170,7 +170,10 @@ const Bubble = ({ message, onQuote, onReact }) => {
         )}
         {note && (
           <div className="wa-bubble__eyebrow">
-            <StickyNote size={10} /> Internal note · only your team sees this
+            <StickyNote size={10} /> Internal note
+            {author ? ` · ${author}` : ''}
+            {message.edited_at ? ' · edited' : ''}
+            {' · only your team sees this'}
           </div>
         )}
         {message.message_type === 'template' && (
@@ -210,6 +213,28 @@ const Bubble = ({ message, onQuote, onReact }) => {
         )}
 
         <div className="gl-row" style={{ gap: 6, justifyContent: 'flex-end', flexWrap: 'nowrap', marginTop: 4 }}>
+          {note && onEditNote && !sending && (
+            <button
+              type="button"
+              className="wa-quote-btn"
+              onClick={() => onEditNote(message)}
+              aria-label="Edit this note"
+              title="Edit this note"
+            >
+              <Pencil size={11} />
+            </button>
+          )}
+          {note && onDeleteNote && !sending && (
+            <button
+              type="button"
+              className="wa-quote-btn"
+              onClick={() => onDeleteNote(message)}
+              aria-label="Delete this note"
+              title="Delete this note"
+            >
+              <Trash2 size={11} />
+            </button>
+          )}
           {onQuote && !sending && (
             <button
               type="button"
@@ -237,19 +262,29 @@ const Bubble = ({ message, onQuote, onReact }) => {
           {outbound && !note && !sending && (
             message.status === 'failed'
               ? <span style={{ fontSize: 9.5, fontWeight: 800, color: 'var(--gl-error)' }}>not delivered</span>
-              : <span
-                  className="gl-row"
-                  title={`The customer's phone reports: ${message.status}`}
-                  style={{
-                    gap: 3,
-                    flexWrap: 'nowrap',
-                    fontSize: 9.5,
-                    textTransform: 'capitalize',
-                    color: message.status === 'read' ? 'var(--gl-info)' : 'var(--gl-ink-faint)',
-                  }}
-                >
-                  {message.status === 'sent' ? <Check size={12} /> : <CheckCheck size={12} />} {message.status}
-                </span>
+              : message.status === 'unconfirmed'
+                // The sweep gave up waiting for a receipt. Saying so is honest:
+                // a single tick here used to mean "on its way" forever.
+                ? <span
+                    className="gl-row"
+                    title="WhatsApp never reported on this message. It may still have arrived."
+                    style={{ gap: 3, flexWrap: 'nowrap', fontSize: 9.5, color: 'var(--gl-ink-faint)', fontStyle: 'italic' }}
+                  >
+                    <Check size={12} /> no receipt
+                  </span>
+                : <span
+                    className="gl-row"
+                    title={`The customer's phone reports: ${message.status}`}
+                    style={{
+                      gap: 3,
+                      flexWrap: 'nowrap',
+                      fontSize: 9.5,
+                      textTransform: 'capitalize',
+                      color: message.status === 'read' ? 'var(--gl-info)' : 'var(--gl-ink-faint)',
+                    }}
+                  >
+                    {message.status === 'sent' ? <Check size={12} /> : <CheckCheck size={12} />} {message.status}
+                  </span>
           )}
         </div>
 
@@ -267,6 +302,19 @@ const Bubble = ({ message, onQuote, onReact }) => {
                 {emoji}
               </button>
             ))}
+            {/* Meta removes a reaction when the emoji is empty, which is the
+                only way to undo one — so the palette offers it explicitly. */}
+            {message.reaction && (
+              <button
+                type="button"
+                onClick={() => { setReacting(false); onReact(message, ''); }}
+                aria-label="Remove the reaction"
+                title="Remove the reaction"
+                style={{ color: 'var(--gl-ink-faint)' }}
+              >
+                <X size={12} />
+              </button>
+            )}
           </div>
         )}
 
@@ -484,9 +532,16 @@ export const InboxPane = ({ connected }) => {
   // threads the operator had deliberately reopened on another device.
   const [filter, setFilter] = useState('');
   const [search, setSearch] = useState('');
-  // One fetch for the whole list; the chips ask about read state, which the API
-  // does not filter on, and a page is at most 200 rows anyway.
-  const { data, loading, error, reload } = useLoader(() => whatsappAutomationAPI.inbox.list(''), []);
+  // The list is read by page, newest activity first. Growing the page and
+  // re-reading keeps one query in charge of the order — no duplicate rows and
+  // nothing to reconcile after the next poll.
+  const listSize = useRef(50);
+  const [listMore, setListMore] = useState(false);
+  const { data, loading, error, reload } = useLoader(async () => {
+    const answer = await whatsappAutomationAPI.inbox.list({ limit: listSize.current });
+    setListMore(Boolean(answer?.has_more));
+    return answer;
+  }, []);
   // Who a thread can be handed to: the automation team, since those are the
   // people who answer chats.
   const team = useLoader(() => whatsappAutomationAPI.team.list(), []);
@@ -509,6 +564,9 @@ export const InboxPane = ({ connected }) => {
   const [mode, setMode] = useState('reply');
   const [typingSent, setTypingSent] = useState(false);
   const [quoted, setQuoted] = useState(null);
+  // A note being corrected. Editing borrows the composer so there stays one
+  // place where a note is written and one place where it is changed.
+  const [editingNote, setEditingNote] = useState(null);
   const [templateOpen, setTemplateOpen] = useState(false);
   const [unseen, setUnseen] = useState(0);
   // Whether the live feed is holding: a dot in the header reports it, and its
@@ -560,8 +618,18 @@ export const InboxPane = ({ connected }) => {
     return (id) => (id ? byUser.get(id) || '' : '');
   }, [members]);
 
-  // The list is one page of at most 200 rows, so searching and filtering it
-  // here answers before a round trip would.
+  // What this tab may do. Every write is authorised again on the server, so this
+  // only decides whether the affordance is drawn at all.
+  const myRole = useMemo(() => {
+    try {
+      return JSON.parse(localStorage.getItem('bb_user') || 'null')?.role || '';
+    } catch {
+      return '';
+    }
+  }, []);
+
+  // The loaded page is filtered here, so searching and the read chips answer
+  // before a round trip would.
   const visible = useMemo(() => {
     const term = search.trim().toLowerCase();
 
@@ -630,6 +698,7 @@ export const InboxPane = ({ connected }) => {
     // than attaching them to whoever gets opened next.
     setAttachment(null);
     setQuoted(null);
+    setEditingNote(null);
     setMode('reply');
     atBottom.current = true;
     if (picker.current) picker.current.value = '';
@@ -652,7 +721,7 @@ export const InboxPane = ({ connected }) => {
     }
   }, [reload, setFlash]);
 
-  const closeThread = () => { setActiveId(null); setThread(null); setMessages([]); setPending([]); };
+  const closeThread = () => { setActiveId(null); setThread(null); setMessages([]); setPending([]); setEditingNote(null); };
 
   /**
    * Re-reads only the header facts after a write. The window is a fact about
@@ -814,7 +883,14 @@ export const InboxPane = ({ connected }) => {
 
   // Text and files need the customer's own message to be less than a day old;
   // a note and a template do not.
-  const windowOpen = thread?.window ? thread.window.open !== false : true;
+  //
+  // The deadline is counted here from the server's expiry instead of trusting a
+  // boolean, so the timer runs down on screen and the composer locks itself the
+  // moment it lapses — without a refresh, and without a stale "open".
+  const now = useNow(activeId ? 1000 : 60000);
+  const expiresAt = thread?.window?.expires_at ? new Date(thread.window.expires_at).getTime() : null;
+  const windowLeft = Number.isFinite(expiresAt) ? expiresAt - now : null;
+  const windowOpen = thread?.window ? windowLeft > 0 : true;
 
   /**
    * Sends the composer, and draws it before the server answers.
@@ -826,6 +902,8 @@ export const InboxPane = ({ connected }) => {
   const send = async () => {
     const body = text.trim();
     if (!activeId || (!body && !attachment)) return;
+    // An edit travels to a different endpoint and must never leave as a new note.
+    if (editingNote) { await saveEditNote(); return; }
     if (mode === 'reply' && !windowOpen) {
       setFlash({ tone: 'bad', text: 'The 24-hour window is closed — send an approved template to reopen it.' });
       return;
@@ -988,6 +1066,55 @@ export const InboxPane = ({ connected }) => {
     if (answer?.data?._id) setMessages((prev) => mergePage(prev, [answer.data]));
   };
 
+  /** A note can be corrected by whoever wrote it; the composer takes the draft. */
+  const startEditNote = (message) => {
+    setEditingNote({ _id: message._id });
+    setMode('note');
+    setText(message.body || '');
+    textRef.current = message.body || '';
+    area.current?.focus();
+  };
+
+  const stopEditNote = () => {
+    setEditingNote(null);
+    setText('');
+    textRef.current = '';
+    setMode('reply');
+  };
+
+  const saveEditNote = async () => {
+    const body = text.trim();
+    if (!editingNote || !body) return;
+
+    const answer = await run(() => whatsappAutomationAPI.inbox.updateNote(activeId, editingNote._id, body));
+    if (!answer) return;
+    if (answer.data?._id) setMessages((prev) => mergePage(prev, [answer.data]));
+    setEditingNote(null);
+    setText('');
+    textRef.current = '';
+    setMode('reply');
+  };
+
+  /** A note never left this database, so removing it retracts nothing from the customer. */
+  const removeNote = async (message) => {
+    if (!message?._id) return;
+    if (!window.confirm('Delete this internal note? Your team will no longer see it.')) return;
+
+    const answer = await run(() => whatsappAutomationAPI.inbox.removeNote(activeId, message._id));
+    if (!answer) return;
+    setMessages((prev) => prev.filter((row) => row._id !== message._id));
+    if (editingNote?._id === message._id) stopEditNote();
+  };
+
+  const mayEditNote = (message) => ['owner', 'manager'].includes(myRole)
+    || (Boolean(message.author_id) && message.author_id === me);
+
+  /** One more page of conversations; the page grows rather than appending. */
+  const loadMore = () => {
+    listSize.current = Math.min(listSize.current + 50, 500);
+    reload(true);
+  };
+
   return (
     <div className={`wa-inbox gl-panel ${activeId ? 'is-open' : ''}`}>
       {/* Contacts — who is waiting, what they said, how long ago. */}
@@ -1058,15 +1185,32 @@ export const InboxPane = ({ connected }) => {
               />
             </div>
           ) : (
-            visible.map((row) => (
-              <ConversationRow
-                key={row._id}
-                row={row}
-                active={row._id === activeId}
-                assignee={assigneeOf(row.assigned_to)}
-                onOpen={() => openThread(row._id)}
-              />
-            ))
+            <>
+              {visible.map((row) => (
+                <ConversationRow
+                  key={row._id}
+                  row={row}
+                  active={row._id === activeId}
+                  assignee={assigneeOf(row.assigned_to)}
+                  onOpen={() => openThread(row._id)}
+                />
+              ))}
+              {/* Only shown when the server said there is another page: the
+                  page grows rather than appending, so the order never moves. */}
+              {listMore && (
+                <div style={{ padding: '8px 12px 14px' }}>
+                  <button
+                    type="button"
+                    className="gl-btn gl-btn-ghost gl-btn-sm"
+                    style={{ width: '100%' }}
+                    onClick={loadMore}
+                    disabled={loading}
+                  >
+                    <Busy busy={loading} /> Load more conversations
+                  </button>
+                </div>
+              )}
+            </>
           )}
         </div>
       </section>
@@ -1105,12 +1249,18 @@ export const InboxPane = ({ connected }) => {
                     </div>
                     <div className="gl-row" style={{ gap: 8, marginTop: 1, flexWrap: 'nowrap' }}>
                       <span className="gl-mono" style={{ fontSize: 10.5 }}>{prettyPhone(thread.contact?.phone)}</span>
-                      {!windowOpen && (
+                      {/* The 24-hour window, counted down to the second: a
+                          boolean was enough to lock the composer, not enough to
+                          plan a reply around. */}
+                      {windowLeft !== null && (
                         <span
-                          className="gl-badge gl-badge--warning"
-                          title="Free-form messages need something from the customer in the last 24 hours"
+                          className={`wa-window-timer ${windowOpen ? '' : 'is-closed'}`}
+                          title={windowOpen
+                            ? 'Time left for free-form replies — an approved template is the only way back once it runs out'
+                            : 'Closed: only an approved template reaches the customer now'}
                         >
-                          window closed
+                          <Clock size={10} />
+                          {windowOpen ? countdown(windowLeft) : `closed ${countdown(-windowLeft)} ago`}
                         </span>
                       )}
                     </div>
@@ -1175,9 +1325,12 @@ export const InboxPane = ({ connected }) => {
                     {newDay && <div className="wa-day">{dayLabel(message.created_at)}</div>}
                     <Bubble
                       message={message}
+                      author={message.message_type === 'note' ? assigneeOf(message.author_id) : ''}
                       onQuote={message.pending ? undefined : quote}
                       // A row Meta never issued has nothing to react to.
                       onReact={!message.pending && message.meta_id ? react : undefined}
+                      onEditNote={!message.pending && mayEditNote(message) ? startEditNote : undefined}
+                      onDeleteNote={!message.pending && mayEditNote(message) ? removeNote : undefined}
                     />
                   </Fragment>
                 );
@@ -1208,7 +1361,7 @@ export const InboxPane = ({ connected }) => {
                   <div style={{ minWidth: 0 }}>
                     <strong>The 24-hour window is closed.</strong>
                     <span>
-                      {thread.window?.expires_at ? `It closed at ${when(thread.window.expires_at)}. ` : ''}
+                      {thread.window?.expires_at ? `It closed at ${when(thread.window.expires_at)} — ${countdown(-windowLeft)} ago. ` : ''}
                       An approved template still reaches them, and reopens the chat.
                     </span>
                   </div>
@@ -1223,8 +1376,8 @@ export const InboxPane = ({ connected }) => {
                 </div>
               )}
 
-              {/* What the draft is answering. */}
-              {quoted && (
+              {/* What the draft is answering. A note has no customer to answer. */}
+              {quoted && !editingNote && (
                 <div className="wa-composer__quote">
                   <span className="wa-quoted-ref__bar" />
                   <div style={{ minWidth: 0, flex: 1 }}>
@@ -1232,6 +1385,21 @@ export const InboxPane = ({ connected }) => {
                     <span className="wa-quoted-ref__body">{previewOf(quoted)}</span>
                   </div>
                   <button type="button" onClick={() => setQuoted(null)} aria-label="Stop quoting" title="Stop quoting">
+                    <X size={12} />
+                  </button>
+                </div>
+              )}
+
+              {/* A note being corrected: the composer holds it, and Send becomes
+                  Update, so the original never has to be deleted and rewritten. */}
+              {editingNote && (
+                <div className="wa-composer__quote">
+                  <StickyNote size={12} />
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <span className="wa-quoted-ref__who">Editing an internal note</span>
+                    <span className="wa-quoted-ref__body">Only your team sees it — nothing goes to the customer.</span>
+                  </div>
+                  <button type="button" onClick={stopEditNote} aria-label="Stop editing" title="Stop editing">
                     <X size={12} />
                   </button>
                 </div>
@@ -1303,10 +1471,10 @@ export const InboxPane = ({ connected }) => {
                   className="wa-composer__send"
                   onClick={send}
                   disabled={busy || (!text.trim() && !attachment) || (mode === 'reply' && !windowOpen)}
-                  aria-label={mode === 'note' ? 'Save the note' : attachment ? 'Send the attachment' : 'Send reply'}
-                  title={mode === 'note' ? 'Save the note' : attachment ? 'Send the attachment' : 'Send reply'}
+                  aria-label={editingNote ? 'Update the note' : mode === 'note' ? 'Save the note' : attachment ? 'Send the attachment' : 'Send reply'}
+                  title={editingNote ? 'Update the note' : mode === 'note' ? 'Save the note' : attachment ? 'Send the attachment' : 'Send reply'}
                 >
-                  {busy ? <Busy busy /> : <Send size={15} />}
+                  {busy ? <Busy busy /> : editingNote ? <Check size={15} /> : <Send size={15} />}
                 </button>
               </div>
 
@@ -1316,9 +1484,11 @@ export const InboxPane = ({ connected }) => {
                     type="button"
                     className={`wa-mode ${mode === 'reply' ? 'is-active' : ''}`}
                     onClick={() => setMode('reply')}
-                    disabled={!windowOpen}
+                    // Half-way through a note edit there is no draft to hand to
+                    // the customer: finish or cancel it first.
+                    disabled={!windowOpen || Boolean(editingNote)}
                     aria-pressed={mode === 'reply'}
-                    title={windowOpen ? 'Reply to the customer' : 'Text needs an open 24-hour window'}
+                    title={editingNote ? 'Finish or cancel the note first' : windowOpen ? 'Reply to the customer' : 'Text needs an open 24-hour window'}
                   >
                     Reply
                   </button>

@@ -1285,6 +1285,35 @@ html.admin-light-body ::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
 
 .wa-window .gl-btn { flex-shrink: 0; }
 
+/*
+ * The 24-hour window as a clock.
+ *
+ * Tabular figures matter more than usual here: without them the chip twitches
+ * sideways every second as the digits change width.
+ */
+.wa-window-timer {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px 1px 5px;
+  border: 1px solid var(--gl-success-soft);
+  border-radius: 999px;
+  background: var(--gl-success-soft);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 9.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+  color: #15803d;
+  white-space: nowrap;
+}
+
+.wa-window-timer.is-closed {
+  border-color: var(--gl-warning-soft);
+  background: var(--gl-warning-soft);
+  color: #92400e;
+}
+
 /* Reply or note. */
 .wa-modes {
   display: inline-flex;

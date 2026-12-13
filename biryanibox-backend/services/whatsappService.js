@@ -779,6 +779,24 @@ const subscribeAccount = async (account) => {
   return true;
 };
 
+/**
+ * Which apps Meta currently forwards this account's webhooks to.
+ *
+ * Used by the receipt sweep: a subscription that lapsed silently is the one
+ * cause of missing delivery receipts that can be repaired from here, and
+ * checking first means the watchdog writes to Meta only when it must.
+ */
+const listSubscriptions = async (account) => {
+  requireConnected(account);
+  if (!account.waba_id) return [];
+
+  const payload = await graphRequest(`${account.waba_id}/subscribed_apps`, {
+    token: accessTokenOf(account),
+    version: graphVersionOf(account),
+  });
+  return Array.isArray(payload?.data) ? payload.data : [];
+};
+
 /** Delivery proof, written per delivery rather than per message. */
 const noteEvent = async (accountId) => {
   try {
@@ -1108,7 +1126,10 @@ const sendTyping = async (account, to) => {
  */
 const listTemplates = async (account, { limit = 200 } = {}) => {
   requireConnected(account);
-  const waba = String(account.business_account_id || '').trim();
+  // The column is waba_id; `business_account_id` is the name the connect form
+  // and the Graph API use, and reading it here once made every sync claim the
+  // id was missing although it was saved.
+  const waba = String(account.waba_id || account.business_account_id || '').trim();
   if (!waba) throw new WhatsappError('Save the WhatsApp Business Account ID before syncing templates', 'WABA_MISSING');
 
   const payload = await graphRequest(`${waba}/message_templates`, {
@@ -1325,6 +1346,7 @@ module.exports = {
   connectAccount,
   rotateVerifyToken,
   subscribeAccount,
+  listSubscriptions,
   resetAccount,
   // liveness
   status,

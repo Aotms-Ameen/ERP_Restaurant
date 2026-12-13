@@ -10,6 +10,7 @@
 
 const express = require('express');
 const crypto = require('crypto');
+const jwt = require('jsonwebtoken');
 const multer = require('multer');
 const router = express.Router();
 
@@ -17,6 +18,7 @@ const prisma = require('../config/prisma');
 const { protect, authorize } = require('../middleware/auth');
 const { withId, withIds } = require('../utils/serialize');
 const wa = require('../services/whatsappService');
+const inboxBus = require('../utils/inboxBus');
 const secretBox = require('../utils/secretBox');
 // Attachments are copied into a private bucket, never served from Meta's
 // expiring address.
@@ -109,6 +111,31 @@ const startOfToday = () => {
 // message opened. Outside it an approved template is the only way in, so the
 // send path refuses rather than spending a Graph round-trip on a certain 400.
 const CUSTOMER_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Tells every browser with the inbox open that one conversation moved.
+ *
+ * Wrapped so a dead stream can never fail the write that announced it — the
+ * message is stored whether or not anyone is listening.
+ */
+const announce = (conversationId) => {
+  try { inboxBus.publish(conversationId); } catch { /* nobody listening */ }
+};
+
+/**
+ * The stream is the one route EventSource can reach: it cannot send an
+ * Authorization header, so the token rides in the query string and is checked
+ * here with the same secret and the same user lookup `protect` performs.
+ */
+const resolveStreamUser = async (token) => {
+  if (!token) return null;
+  const decoded = jwt.verify(token, process.env.JWT_SECRET);
+  const user = await prisma.user.findUnique({
+    where: { id: decoded.id },
+    select: { id: true, role: true },
+  });
+  return user || null;
+};
 
 // ── Meta webhook (public) ────────────────────────────────────────────────────
 
@@ -214,6 +241,49 @@ const recordInbound = async (value, message) => {
     ? message[kind]
     : null;
 
+  // A reaction is not a message of its own: it changes one already in the
+  // thread, so it lands on that row instead of adding a line and waking the
+  // bots. An empty emoji is Meta's way of taking the reaction back.
+  if (kind === 'reaction') {
+    const target = String(message.reaction?.message_id || '');
+    const emoji = String(message.reaction?.emoji || '').slice(0, 32);
+    if (target) {
+      await prisma.whatsAppMessage.updateMany({
+        where: { meta_id: target },
+        data: { reaction: emoji || null },
+      });
+    }
+    // The reaction still gets a row of its own, hidden from the thread. It is
+    // the customer touching the chat, and the 24-hour window is measured from
+    // their last touch — folding it away with nothing stored left the composer
+    // locked on a customer who had just answered with an emoji.
+    await prisma.whatsAppMessage.create({
+      data: {
+        conversation_id: conversation.id,
+        direction: 'in',
+        body: emoji || 'Reaction removed',
+        message_type: 'reaction',
+        kind: 'reaction',
+        status: 'received',
+        meta_id: message.id || null,
+      },
+    });
+    // Deliberately not counted as unread: the emoji sits on a message the
+    // operator has already seen, so there is nothing new to go and read.
+    await prisma.whatsAppConversation.update({
+      where: { id: conversation.id },
+      data: { status: 'open', last_message_at: new Date() },
+    });
+    // This branch returns null, so the caller skips its own announcement.
+    announce(conversation.id);
+    return null;
+  }
+
+  // A pinned location stores its label and its coordinates in one readable
+  // line; the thread turns the tail of it into a map link.
+  const place = kind === 'location' ? message.location || {} : null;
+  const cards = kind === 'contacts' && Array.isArray(message.contacts) ? message.contacts : null;
+
   // What the person wrote, if they wrote anything. A file sent without a
   // caption has no body at all — the thread reads its kind instead of a
   // placeholder, and the conversation list does the same.
@@ -222,7 +292,24 @@ const recordInbound = async (value, message) => {
     || message.interactive?.button_reply?.title
     || message.interactive?.list_reply?.title
     || attachment?.caption
+    || (place
+      ? [place.name || place.address, [place.latitude, place.longitude].filter((v) => v !== undefined).join(', ')].filter(Boolean).join(' · ')
+      : '')
+    || (cards
+      ? cards.map((card) => [card.name?.formatted_name, card.phones?.[0]?.phone].filter(Boolean).join(' ')).join(' · ')
+      : '')
     || '';
+
+  // A reply quotes an earlier message. Meta only returns that message's wamid,
+  // so it is resolved back to the row the thread already shows.
+  let quotedId = null;
+  if (message.context?.id) {
+    const quoted = await prisma.whatsAppMessage.findFirst({
+      where: { meta_id: String(message.context.id) },
+      select: { id: true },
+    });
+    quotedId = quoted?.id || null;
+  }
 
   const row = await prisma.whatsAppMessage.create({
     data: {
@@ -234,6 +321,7 @@ const recordInbound = async (value, message) => {
       media_id: attachment?.id || null,
       media_mime: attachment?.mime_type || null,
       media_name: attachment?.filename || null,
+      quoted_id: quotedId,
       status: 'received',
       meta_id: message.id || null,
     },
@@ -273,8 +361,10 @@ const autoReply = async ({ contact, conversation, body, isNewContact }) => {
   }
 
   if (!text && settings.ai_enabled) {
+    // Internal notes are excluded: they are the team talking about the
+    // customer, and feeding them to the model risks echoing one back.
     const history = await prisma.whatsAppMessage.findMany({
-      where: { conversation_id: conversation.id },
+      where: { conversation_id: conversation.id, message_type: { notIn: ['note', 'reaction'] } },
       orderBy: { created_at: 'desc' },
       take: 10,
       select: { direction: true, body: true },
@@ -433,15 +523,26 @@ router.post('/webhook', async (req, res) => {
         for (const status of value.statuses || []) {
           if (!status.id) continue;
           const next = ['sent', 'delivered', 'read', 'failed'].includes(status.status) ? status.status : 'sent';
+          // Read before writing so the tick that just changed has an owner to
+          // announce: a receipt is the one update that arrives with no message.
+          const touched = await prisma.whatsAppMessage.findFirst({
+            where: { meta_id: status.id },
+            select: { conversation_id: true },
+          });
           await prisma.whatsAppMessage.updateMany({
             where: { meta_id: status.id },
             data: { status: next, ...(status.errors?.[0]?.title ? { error: status.errors[0].title } : {}) },
           });
+          if (touched) announce(touched.conversation_id);
         }
 
         for (const message of value.messages || []) {
           const recorded = await recordInbound(value, message);
           if (!recorded) continue;
+
+          // Before the bots answer: the operator sees the customer's message now
+          // rather than after a reload or the next poll.
+          announce(recorded.conversation.id);
 
           try {
             await autoReply(recorded);
@@ -1318,6 +1419,53 @@ router.delete('/contacts/:id', ...admin, async (req, res, next) => {
 
 // ── Inbox ───────────────────────────────────────────────────────────────────
 
+/**
+ * Live change feed for the inbox.
+ *
+ * Server-sent events rather than a socket: the traffic is one-way and small, and
+ * a stream that reconnects on its own is the whole requirement. What it carries
+ * is a notification, never the message itself — the browser re-reads the page it
+ * already knows how to draw, so the stream and the poll can never disagree
+ * about what a thread contains.
+ *
+ * Declared before `/inbox/:id` so the literal path wins the match.
+ */
+router.get('/inbox/stream', async (req, res) => {
+  let user = null;
+  try {
+    user = await resolveStreamUser(String(req.query.token || ''));
+  } catch {
+    user = null; // Expired or forged: the browser is told 401 and gives up.
+  }
+  if (!user) return res.status(401).json({ success: false, message: 'Not authorized' });
+  if (!['owner', 'manager'].includes(user.role)) {
+    return res.status(403).json({ success: false, message: `Role '${user.role}' is not authorized` });
+  }
+
+  res.writeHead(200, {
+    'Content-Type': 'text/event-stream; charset=utf-8',
+    'Cache-Control': 'no-cache, no-transform',
+    Connection: 'keep-alive',
+    // Anything in front of this must not hold frames back waiting for a body to
+    // finish: this body never finishes.
+    'X-Accel-Buffering': 'no',
+  });
+  // How soon a dropped stream should come back.
+  res.write('retry: 3000\n\n');
+
+  const unsubscribe = inboxBus.subscribe(res);
+  // Proxies close an idle stream at around a minute; a comment every 20 seconds
+  // keeps it open without pretending anything happened.
+  const beat = setInterval(() => {
+    try { res.write(': ping\n\n'); } catch { /* the close handler cleans up */ }
+  }, 20000);
+
+  req.on('close', () => {
+    clearInterval(beat);
+    unsubscribe();
+  });
+});
+
 router.get('/inbox', ...admin, async (req, res, next) => {
   try {
     const status = String(req.query.status || '').trim();
@@ -1325,7 +1473,16 @@ router.get('/inbox', ...admin, async (req, res, next) => {
       where: status ? { status } : {},
       orderBy: { last_message_at: 'desc' },
       take: 200,
-      include: { contact: true, messages: { orderBy: { created_at: 'desc' }, take: 1 } },
+      // A note is ours and a reaction is an emoji on a message: neither may
+      // stand in for what the thread last heard from the customer.
+      include: {
+        contact: true,
+        messages: {
+          where: { message_type: { notIn: ['note', 'reaction'] } },
+          orderBy: { created_at: 'desc' },
+          take: 1,
+        },
+      },
     });
     res.json({
       success: true,
@@ -1418,18 +1575,78 @@ router.get('/inbox/messages/:id/media', ...admin, async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+/**
+ * One thread, newest page first, in reading order.
+ *
+ * `?before=<created_at>` walks back through history a page at a time, so a
+ * conversation is never silently truncated. The same answer carries the
+ * customer-service window, because the composer has to know whether text can
+ * still leave before the operator writes any.
+ */
 router.get('/inbox/:id', ...admin, async (req, res, next) => {
   try {
+    const before = req.query.before ? new Date(String(req.query.before)) : null;
+    const cursor = before && !Number.isNaN(before.getTime()) ? before : null;
+    const limit = Math.min(Math.max(Number(req.query.limit) || 60, 20), 200);
+
     const conversation = await prisma.whatsAppConversation.findUnique({
       where: { id: req.params.id },
-      // Newest first, so the 300-row cap drops the oldest history rather than
-      // the messages the operator is actually answering. Reading order is put
-      // back below.
-      include: { contact: true, messages: { orderBy: { created_at: 'desc' }, take: 300 } },
+      include: {
+        contact: true,
+        messages: {
+          // A reaction keeps a row so the window can see the customer's latest
+          // touch, but the emoji belongs on the bubble it was left on rather
+          // than on a line of its own.
+          where: {
+            message_type: { not: 'reaction' },
+            ...(cursor ? { created_at: { lt: cursor } } : {}),
+          },
+          // Newest first for the cap, reading order put back below.
+          orderBy: { created_at: 'desc' },
+          take: limit + 1,
+        },
+      },
     });
     if (!conversation) return res.status(404).json({ success: false, message: 'Conversation not found' });
+
     const { messages, ...rest } = conversation;
-    res.json({ success: true, data: { ...withId(rest), messages: withId(messages.slice().reverse()) } });
+    const hasMore = messages.length > limit;
+    const page = messages.slice(0, limit).reverse();
+
+    // The quotes a page refers to may sit outside it, so they are looked up in
+    // one query and attached as a snippet; the window comes along the same way.
+    const [quoted, lastInbound] = await Promise.all([
+      prisma.whatsAppMessage.findMany({
+        where: { id: { in: [...new Set(page.map((row) => row.quoted_id).filter(Boolean))] } },
+        select: { id: true, body: true, direction: true, kind: true, message_type: true },
+      }),
+      prisma.whatsAppMessage.findFirst({
+        where: { conversation_id: conversation.id, direction: 'in' },
+        orderBy: { created_at: 'desc' },
+        select: { created_at: true },
+      }),
+    ]);
+
+    const quotedById = new Map(quoted.map((row) => [row.id, row]));
+    const lastInboundAt = lastInbound?.created_at || null;
+    const expiresAt = lastInboundAt ? new Date(new Date(lastInboundAt).getTime() + CUSTOMER_WINDOW_MS) : null;
+
+    res.json({
+      success: true,
+      data: {
+        ...withId(rest),
+        messages: withId(page.map((row) => ({
+          ...row,
+          quoted: row.quoted_id ? quotedById.get(row.quoted_id) || null : null,
+        }))),
+        has_more: hasMore,
+        window: {
+          open: Boolean(expiresAt) && expiresAt.getTime() > Date.now(),
+          last_inbound_at: lastInboundAt,
+          expires_at: expiresAt,
+        },
+      },
+    });
   } catch (err) { next(err); }
 });
 
@@ -1497,7 +1714,22 @@ router.patch('/inbox/:id', ...admin, async (req, res, next) => {
     const data = {};
     if (req.body?.status !== undefined) data.status = ['open', 'closed'].includes(req.body.status) ? req.body.status : 'open';
     if (req.body?.unread !== undefined) data.unread = Math.max(0, Number(req.body.unread) || 0);
+
+    // Handing a thread to someone is a write of its own; an empty value puts it
+    // back in the shared queue, which is a real choice and not a mistake.
+    if (req.body?.assigned_to !== undefined) {
+      const next = req.body.assigned_to ? String(req.body.assigned_to) : null;
+      if (next) {
+        const person = await prisma.user.findUnique({ where: { id: next }, select: { id: true } });
+        if (!person) return res.status(400).json({ success: false, message: 'That staff member no longer exists' });
+      }
+      data.assigned_to = next;
+    }
+
     const updated = await prisma.whatsAppConversation.update({ where: { id: req.params.id }, data });
+    // Assigned, closed or reopened: a second operator watching this list has to
+    // see it without reloading.
+    announce(updated.id);
     res.json({ success: true, data: withId(updated) });
   } catch (err) {
     if (isNotFound(err)) return res.status(404).json({ success: false, message: 'Conversation not found' });
@@ -1506,7 +1738,7 @@ router.patch('/inbox/:id', ...admin, async (req, res, next) => {
 });
 
 /** One send path for both the manual reply and the assistant draft. */
-const sendReply = async ({ conversationId, text, type }) => {
+const sendReply = async ({ conversationId, text, type, quotedId = null }) => {
   const conversation = await prisma.whatsAppConversation.findUnique({
     where: { id: conversationId },
     include: { contact: true },
@@ -1521,6 +1753,18 @@ const sendReply = async ({ conversationId, text, type }) => {
   let metaId = null;
   let status = 'sent';
   let error = null;
+
+  // Quoting needs Meta's own id for the message being quoted, not ours. A row
+  // we never sent to Meta (a note, or history older than the metadata we kept)
+  // simply travels unquoted.
+  let contextId = null;
+  if (quotedId) {
+    const quoted = await prisma.whatsAppMessage.findUnique({
+      where: { id: String(quotedId) },
+      select: { meta_id: true },
+    });
+    contextId = quoted?.meta_id || null;
+  }
 
   // Free-form text is only allowed inside the window the customer's last message
   // opened. Outside it the refusal is recorded on the row rather than thrown, so
@@ -1538,7 +1782,7 @@ const sendReply = async ({ conversationId, text, type }) => {
     error = 'Outside the 24-hour window — send an approved template instead.';
   } else {
     try {
-      metaId = await wa.sendText(account, conversation.contact.phone, text);
+      metaId = await wa.sendText(account, conversation.contact.phone, text, contextId);
     } catch (err) {
       status = 'failed';
       error = err.message;
@@ -1546,9 +1790,21 @@ const sendReply = async ({ conversationId, text, type }) => {
   }
 
   const row = await prisma.whatsAppMessage.create({
-    data: { conversation_id: conversation.id, direction: 'out', body: text, message_type: type, status, error, meta_id: metaId },
+    data: {
+      conversation_id: conversation.id,
+      direction: 'out',
+      body: text,
+      message_type: type,
+      quoted_id: quotedId ? String(quotedId) : null,
+      status,
+      error,
+      meta_id: metaId,
+    },
   });
   await prisma.whatsAppConversation.update({ where: { id: conversation.id }, data: { last_message_at: new Date() } });
+  // Every send path lands here, including the assistant, so one announcement
+  // covers a reply typed in this tab and one typed in another.
+  announce(conversation.id);
 
   return { message: row, delivered: status === 'sent', error };
 };
@@ -1559,12 +1815,180 @@ router.post('/inbox/:id/reply', ...admin, async (req, res, next) => {
     if (!text) return res.status(400).json({ success: false, message: 'A reply needs text' });
 
     try {
-      const result = await sendReply({ conversationId: req.params.id, text, type: 'text' });
+      const result = await sendReply({
+        conversationId: req.params.id,
+        text,
+        type: 'text',
+        quotedId: req.body?.quoted_id || null,
+      });
       res.status(201).json({ success: true, data: { ...withId(result.message), delivered: result.delivered, error: result.error } });
     } catch (err) {
       if (err.status === 404) return res.status(404).json({ success: false, message: err.message });
       throw err;
     }
+  } catch (err) { next(err); }
+});
+
+/**
+ * A note for the team, not for the customer.
+ *
+ * It is stored in the same thread so the context travels with the conversation,
+ * but it never reaches Meta and never moves `last_message_at` — the list has to
+ * keep showing what the customer last said, not what we told each other.
+ */
+router.post('/inbox/:id/notes', ...admin, async (req, res, next) => {
+  try {
+    const text = String(req.body?.text || '').trim();
+    if (!text) return res.status(400).json({ success: false, message: 'A note needs text' });
+
+    const conversation = await prisma.whatsAppConversation.findUnique({
+      where: { id: req.params.id },
+      select: { id: true },
+    });
+    if (!conversation) return res.status(404).json({ success: false, message: 'Conversation not found' });
+
+    const row = await prisma.whatsAppMessage.create({
+      data: {
+        conversation_id: conversation.id,
+        direction: 'out',
+        body: text.slice(0, 4000),
+        message_type: 'note',
+        kind: 'note',
+        quoted_id: req.body?.quoted_id ? String(req.body.quoted_id) : null,
+      },
+    });
+
+    announce(conversation.id);
+    res.status(201).json({ success: true, data: withId(row) });
+  } catch (err) { next(err); }
+});
+
+/**
+ * An operator's reaction on the customer's message.
+ *
+ * Meta addresses a reaction by the wamid of the message being reacted to, so a
+ * row it never issued — a note, or a stored failure — has nothing to point at.
+ * An empty emoji takes the reaction back, exactly as the customer's own removal
+ * does in the webhook.
+ */
+router.post('/inbox/:id/react', ...admin, async (req, res, next) => {
+  try {
+    const emoji = String(req.body?.emoji ?? '').slice(0, 16);
+
+    const message = await prisma.whatsAppMessage.findUnique({
+      where: { id: String(req.body?.message_id || '') },
+      select: { id: true, meta_id: true, conversation_id: true },
+    });
+    if (!message || message.conversation_id !== req.params.id) {
+      return res.status(404).json({ success: false, message: 'That message is not in this conversation' });
+    }
+    if (!message.meta_id) {
+      return res.status(400).json({
+        success: false,
+        message: 'This message never reached Meta, so it cannot be reacted to',
+        code: 'NOTHING_TO_REACT_TO',
+      });
+    }
+
+    const account = await wa.getAccount();
+    if (!wa.canSend(account)) {
+      return res.status(400).json({ success: false, message: 'Connect the WhatsApp number first', code: 'NOT_CONNECTED' });
+    }
+
+    const conversation = await prisma.whatsAppConversation.findUnique({
+      where: { id: message.conversation_id },
+      include: { contact: true },
+    });
+
+    await wa.sendReaction(account, conversation.contact.phone, message.meta_id, emoji);
+
+    const row = await prisma.whatsAppMessage.update({
+      where: { id: message.id },
+      data: { reaction: emoji || null },
+    });
+    announce(conversation.id);
+    res.json({ success: true, data: withId(row) });
+  } catch (err) { next(err); }
+});
+
+/** Fills `{{1}}`, `{{2}}` … in a stored template body with what was typed. */
+const fillTemplate = (body, variables) => String(body || '').replace(/\{\{(\d+)\}\}/g, (match, index) => {
+  const value = variables[Number(index) - 1];
+  return value === undefined || value === null || value === '' ? match : String(value);
+});
+
+/**
+ * Sends an approved template into the thread — the only thing that can reach a
+ * customer after the 24-hour window has closed, and therefore the way a quiet
+ * conversation gets reopened.
+ */
+router.post('/inbox/:id/templates', ...admin, async (req, res, next) => {
+  try {
+    const conversation = await prisma.whatsAppConversation.findUnique({
+      where: { id: req.params.id },
+      include: { contact: true },
+    });
+    if (!conversation) return res.status(404).json({ success: false, message: 'Conversation not found' });
+
+    const template = await prisma.whatsAppTemplate.findUnique({ where: { id: String(req.body?.template_id || '') } });
+    if (!template) return res.status(404).json({ success: false, message: 'Template not found' });
+    if (template.status !== 'approved') {
+      return res.status(400).json({
+        success: false,
+        message: 'Only an approved template can be sent outside the 24-hour window',
+        code: 'TEMPLATE_NOT_APPROVED',
+      });
+    }
+
+    const variables = Array.isArray(req.body?.variables) ? req.body.variables.map((value) => String(value ?? '')) : [];
+    const needed = Array.isArray(template.variables) ? template.variables.length : 0;
+    // Meta rejects a mismatch, and a half-filled template reads badly to the
+    // customer, so the count is checked before anything leaves.
+    if (variables.length !== needed) {
+      return res.status(400).json({
+        success: false,
+        message: `This template takes ${needed} value${needed === 1 ? '' : 's'}, and ${variables.length} were sent`,
+        code: 'TEMPLATE_VARIABLES',
+      });
+    }
+
+    const body = fillTemplate(template.body, variables).slice(0, 4000);
+    const account = await wa.getAccount();
+    let metaId = null;
+    let status = 'sent';
+    let error = null;
+
+    if (!wa.canSend(account)) {
+      status = 'failed';
+      error = 'WhatsApp is not connected';
+    } else {
+      try {
+        metaId = await wa.sendTemplate(account, conversation.contact.phone, template, variables);
+      } catch (err) {
+        status = 'failed';
+        error = String(err.message || 'Meta refused the template').slice(0, 300);
+      }
+    }
+
+    const row = await prisma.whatsAppMessage.create({
+      data: {
+        conversation_id: conversation.id,
+        direction: 'out',
+        body,
+        message_type: 'template',
+        kind: 'template',
+        status,
+        error,
+        meta_id: metaId,
+      },
+    });
+    await prisma.whatsAppConversation.update({
+      where: { id: conversation.id },
+      data: { last_message_at: new Date(), status: 'open' },
+    });
+
+    announce(conversation.id);
+    res.status(201).json({ success: true, data: { message: withId(row), delivered: status === 'sent', error } });
   } catch (err) { next(err); }
 });
 
@@ -1593,6 +2017,13 @@ router.post('/inbox/:id/media', ...admin, singleFile, async (req, res, next) => 
     // sent rather than a row of identical placeholders.
     const label = caption || req.file.originalname;
 
+    // Quoting works exactly as it does for text: Meta wants its own id for the
+    // message being quoted, and an unquotable row travels unquoted.
+    const quotedId = req.body?.quoted_id ? String(req.body.quoted_id) : null;
+    const quoted = quotedId
+      ? await prisma.whatsAppMessage.findUnique({ where: { id: quotedId }, select: { meta_id: true } })
+      : null;
+
     const record = async (status, { metaId = null, error = null, path = null } = {}) => {
       const row = await prisma.whatsAppMessage.create({
         data: {
@@ -1605,6 +2036,7 @@ router.post('/inbox/:id/media', ...admin, singleFile, async (req, res, next) => 
           media_name: req.file.originalname || null,
           media_size: req.file.size || null,
           media_path: path,
+          quoted_id: quotedId,
           status,
           error,
           meta_id: metaId,
@@ -1614,6 +2046,7 @@ router.post('/inbox/:id/media', ...admin, singleFile, async (req, res, next) => 
         where: { id: conversation.id },
         data: { last_message_at: new Date() },
       });
+      announce(conversation.id);
       return row;
     };
 
@@ -1652,6 +2085,7 @@ router.post('/inbox/:id/media', ...admin, singleFile, async (req, res, next) => 
         type: kind,
         caption,
         filename: req.file.originalname,
+        contextId: quoted?.meta_id || null,
       });
       // Keep our own copy as well, so the thread can show this file again long
       // after Meta's handle for it has expired. A storage failure never
@@ -1683,8 +2117,10 @@ router.post('/inbox/:id/ai-reply', ...admin, async (req, res, next) => {
     const [settings, account, history] = await Promise.all([
       ensureSettings(),
       wa.getAccount(),
+      // Same rule as the bot: what the team wrote about the customer stays
+      // out of what the model is told the customer said.
       prisma.whatsAppMessage.findMany({
-        where: { conversation_id: conversation.id },
+        where: { conversation_id: conversation.id, message_type: { notIn: ['note', 'reaction'] } },
         orderBy: { created_at: 'desc' },
         take: 10,
         select: { direction: true, body: true },
@@ -1723,8 +2159,9 @@ router.get('/analytics', ...admin, async (req, res, next) => {
     since.setHours(0, 0, 0, 0);
 
     const [messages, campaigns, bots, conversations, templates, contacts] = await Promise.all([
+      // Trailing counters: notes and reaction rows are bookkeeping, not traffic.
       prisma.whatsAppMessage.findMany({
-        where: { created_at: { gte: since } },
+        where: { created_at: { gte: since }, message_type: { notIn: ['note', 'reaction'] } },
         select: { direction: true, status: true, message_type: true, created_at: true },
       }),
       prisma.whatsAppCampaign.findMany({ select: { status: true, recipients: true, delivered: true, failed: true } }),

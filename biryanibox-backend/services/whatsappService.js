@@ -815,8 +815,11 @@ const noteFailure = async (accountId, message) => {
 
 // ── Sending ─────────────────────────────────────────────────────────────────
 
-/** A plain text message. Returns Meta's `wamid` when it answers with one. */
-const sendText = async (account, to, text) => {
+/**
+ * Plain text. `contextId` quotes an earlier message, which the customer's
+ * phone then shows above the text the way any chat app does.
+ */
+const sendText = async (account, to, text, contextId = null) => {
   requireConnected(account);
   const body = String(text || '').trim();
   if (!body) throw new WhatsappError('A message needs text', 'EMPTY_MESSAGE');
@@ -831,6 +834,33 @@ const sendText = async (account, to, text) => {
       to: normalizePhone(to),
       type: 'text',
       text: { preview_url: false, body: body.slice(0, 4096) },
+      ...(contextId ? { context: { message_id: String(contextId) } } : {}),
+    },
+  });
+
+  return payload?.messages?.[0]?.id || null;
+};
+
+/**
+ * Reacts to a message the customer sent, with the same mechanism Meta uses to
+ * tell us about theirs: the reaction is addressed by the wamid of the message
+ * being reacted to, and an empty emoji takes a reaction back. Reactions are
+ * updates, not messages — they do not open the 24-hour window on their own.
+ */
+const sendReaction = async (account, to, messageId, emoji = '') => {
+  requireConnected(account);
+  if (!messageId) throw new WhatsappError('There is nothing to react to', 'NOTHING_TO_REACT_TO');
+
+  const payload = await graphRequest(`${account.phone_number_id}/messages`, {
+    method: 'POST',
+    token: accessTokenOf(account),
+    version: graphVersionOf(account),
+    body: {
+      messaging_product: 'whatsapp',
+      recipient_type: 'individual',
+      to: normalizePhone(to),
+      type: 'reaction',
+      reaction: { message_id: String(messageId), emoji: String(emoji || '') },
     },
   });
 
@@ -947,7 +977,7 @@ const uploadMedia = async (account, { buffer, mime, filename }) => {
  * object and is what WhatsApp shows underneath it; a document also carries the
  * name the customer's download is saved as.
  */
-const sendMedia = async (account, to, { mediaId, type, caption, filename }) => {
+const sendMedia = async (account, to, { mediaId, type, caption, filename, contextId = null }) => {
   requireConnected(account);
   if (!mediaId) throw new WhatsappError('Upload the file before sending it', 'MEDIA_REQUIRED');
 
@@ -970,6 +1000,7 @@ const sendMedia = async (account, to, { mediaId, type, caption, filename }) => {
       to: normalizePhone(to),
       type: kind,
       [kind]: media,
+      ...(contextId ? { context: { message_id: String(contextId) } } : {}),
     },
   });
 
@@ -1305,6 +1336,7 @@ module.exports = {
   verifyAccount,
   // sending
   sendText,
+  sendReaction,
   sendTemplate,
   mediaTypeOf,
   uploadMedia,

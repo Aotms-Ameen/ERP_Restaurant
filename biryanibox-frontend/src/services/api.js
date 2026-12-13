@@ -576,16 +576,28 @@ export const whatsappAutomationAPI = {
   // Inbox
   inbox: {
     list:     (status = '') => request(`${WA}/inbox${status ? `?status=${status}` : ''}`),
-    get:      (id) => request(`${WA}/inbox/${id}`),
-    reply:    (id, text) => waPost(`/inbox/${id}/reply`, { text }),
+    // One page of a thread. `before` walks back in time (a created_at cursor),
+    // so history is never silently truncated the way a fixed cap would.
+    get:      (id, before = '') => request(`${WA}/inbox/${id}${before ? `?before=${encodeURIComponent(before)}` : ''}`),
+    reply:    (id, text, quotedId = '') => waPost(`/inbox/${id}/reply`, { text, quoted_id: quotedId || undefined }),
     // A file leaves as multipart so the browser owns the boundary; whatever is
     // typed becomes the caption WhatsApp shows underneath it.
-    sendMedia: (id, file, caption = '') => {
+    sendMedia: (id, file, caption = '', quotedId = '') => {
       const form = new FormData();
+      // Fields first: a server that streams the upload needs them before the
+      // file arrives, and memory storage keeps the order harmless.
+      if (quotedId) form.append('quoted_id', quotedId);
       form.append('file', file, file.name);
       if (caption.trim()) form.append('caption', caption.trim());
       return request(`${WA}/inbox/${id}/media`, { method: 'POST', body: form });
     },
+    // A note is internal: it lands in the thread and never reaches Meta.
+    note:     (id, text, quotedId = '') => waPost(`/inbox/${id}/notes`, { text, quoted_id: quotedId || undefined }),
+    // The only thing that can reopen a closed 24-hour window.
+    sendTemplate: (id, templateId, variables = []) => waPost(`/inbox/${id}/templates`, { template_id: templateId, variables }),
+    // An operator's own reaction, addressed to Meta by the wamid of the message
+    // being reacted to; an empty emoji takes it back.
+    react:    (id, messageId, emoji) => waPost(`/inbox/${id}/react`, { message_id: messageId, emoji }),
     aiReply:  (id) => waPost(`/inbox/${id}/ai-reply`),
     markRead: (id) => waPost(`/inbox/${id}/read`),
     // One attachment, opened in the thread. The answer carries a signed URL that
@@ -597,6 +609,19 @@ export const whatsappAutomationAPI = {
   },
 
   analytics: (days = 30) => request(`${WA}/analytics?days=${days}`),
+
+  /**
+   * The live change feed for the inbox.
+   *
+   * EventSource cannot send an Authorization header, so the token travels in the
+   * query string for this one endpoint. `null` means there is no token to send,
+   * which is the caller's cue not to open a stream at all.
+   */
+  inboxStream: () => {
+    const token = getToken();
+    if (!token) return null;
+    return `${joinUrl('whatsapp-automation/inbox/stream')}?token=${encodeURIComponent(token)}`;
+  },
 
   // Team & permissions
   team: {

@@ -836,6 +836,7 @@ html.admin-light-body ::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
 }
 
 .wa-bubble {
+  position: relative;
   max-width: min(78%, 560px);
   padding: 8px 12px;
   border-radius: 14px;
@@ -1050,6 +1051,375 @@ html.admin-light-body ::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
 }
 
 .wa-media--down { color: var(--gl-error); }
+
+/* ── Thread tools: owner, quotes, notes, reactions ───────────────────────── */
+
+/* The thread pane anchors the "new messages" pill and the template sheet. */
+.wa-inbox__pane--thread { position: relative; }
+
+.wa-bubble__eyebrow {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 4px;
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  white-space: normal;
+  color: #b45309;
+}
+
+/* Who owns the thread. */
+.wa-assign {
+  height: 26px;
+  max-width: 150px;
+  padding: 0 6px;
+  border: 1px solid var(--gl-line);
+  border-radius: var(--gl-r-md);
+  background: var(--gl-surface);
+  color: var(--gl-ink-strong);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.wa-assign:focus-visible {
+  outline: none;
+  border-color: var(--gl-accent-line);
+  box-shadow: 0 0 0 3px var(--gl-accent-soft);
+}
+
+/* The quoted snippet, inside a bubble or above the draft. */
+.wa-quoted-ref,
+.wa-composer__quote {
+  display: flex;
+  align-items: stretch;
+  gap: 7px;
+  margin-bottom: 5px;
+  padding: 5px 8px;
+  border-radius: var(--gl-r-md);
+  background: var(--gl-surface-sunken);
+  white-space: normal;
+}
+
+.wa-composer__quote { margin-bottom: 6px; align-items: center; }
+
+.wa-quoted-ref__bar {
+  width: 2px;
+  flex-shrink: 0;
+  border-radius: 2px;
+  background: var(--gl-accent);
+}
+
+.wa-quoted-ref__who {
+  display: block;
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--gl-accent-hover);
+}
+
+.wa-quoted-ref__body {
+  display: block;
+  font-size: 11.5px;
+  color: var(--gl-ink-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wa-composer__quote button {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--gl-ink-faint);
+  cursor: pointer;
+}
+
+.wa-composer__quote button:hover { background: var(--gl-surface); color: var(--gl-ink-strong); }
+
+/* Quoting is offered on the bubble under the pointer, not on every bubble. */
+.wa-quote-btn {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--gl-ink-faint);
+  opacity: 0;
+  cursor: pointer;
+  transition: opacity var(--gl-fast) ease, background var(--gl-fast) ease;
+}
+
+.wa-bubble:hover .wa-quote-btn,
+.wa-quote-btn:focus-visible { opacity: 1; }
+
+.wa-quote-btn:hover { background: var(--gl-surface); color: var(--gl-accent-hover); }
+
+.wa-reaction {
+  position: absolute;
+  right: 6px;
+  bottom: -10px;
+  padding: 1px 5px;
+  border: 1px solid var(--gl-line);
+  border-radius: 999px;
+  background: var(--gl-surface);
+  box-shadow: var(--gl-shadow-1);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+/* The palette an operator opens to answer a customer with an emoji. */
+.wa-react-pick {
+  position: absolute;
+  right: 0;
+  bottom: -34px;
+  z-index: 3;
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--gl-line);
+  border-radius: 999px;
+  background: var(--gl-surface);
+  box-shadow: var(--gl-shadow-2);
+}
+
+.wa-react-pick button {
+  width: 26px;
+  height: 26px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.wa-react-pick button:hover { background: var(--gl-surface-subtle); }
+
+/* Who owns a thread, in the list: initials, because the column is narrow. */
+.wa-owner {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--gl-surface-subtle);
+  border: 1px solid var(--gl-line);
+  font-size: 8.5px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  color: var(--gl-ink-muted);
+}
+
+/* The live-feed dot: present means push is holding, absent means polling is. */
+.wa-live {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--gl-success);
+  box-shadow: 0 0 0 3px var(--gl-success-soft);
+  flex-shrink: 0;
+}
+
+.wa-loc {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 3px;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--gl-info);
+  text-decoration: none;
+  white-space: normal;
+}
+
+.wa-loc:hover { text-decoration: underline; }
+
+.wa-media--lost {
+  display: flex;
+  align-items: flex-start;
+  gap: 5px;
+  font-size: 11px;
+  font-style: italic;
+  color: var(--gl-ink-faint);
+}
+
+/* The window bar: what is shut, and the one way back in. */
+.wa-window {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 7px;
+  padding: 8px 10px;
+  border: 1px solid var(--gl-warning-soft);
+  border-radius: 12px;
+  background: var(--gl-warning-soft);
+}
+
+.wa-window strong {
+  display: block;
+  font-size: 11.5px;
+  color: #92400e;
+}
+
+.wa-window span {
+  display: block;
+  margin-top: 1px;
+  font-size: 10.5px;
+  line-height: 1.45;
+  color: #92400e;
+}
+
+.wa-window .gl-btn { flex-shrink: 0; }
+
+/* Reply or note. */
+.wa-modes {
+  display: inline-flex;
+  padding: 2px;
+  border: 1px solid var(--gl-line);
+  border-radius: 999px;
+  background: var(--gl-surface-sunken);
+}
+
+.wa-mode {
+  height: 20px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--gl-ink-muted);
+  font-size: 10.5px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.wa-mode.is-active {
+  background: var(--gl-surface);
+  color: var(--gl-ink-strong);
+  box-shadow: var(--gl-shadow-1);
+}
+
+.wa-mode:disabled { opacity: 0.45; cursor: not-allowed; }
+
+.wa-composer--note {
+  border-color: var(--gl-warning-soft);
+  background: var(--gl-warning-soft);
+}
+
+.wa-composer--note:focus-within {
+  border-color: #f59e0b;
+  box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.18);
+}
+
+/* Older history, and the "new messages" jump. */
+.wa-thread__older {
+  display: flex;
+  justify-content: center;
+  padding-bottom: 10px;
+}
+
+.wa-jump {
+  position: absolute;
+  right: 16px;
+  bottom: 118px;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 11px;
+  border: 1px solid var(--gl-accent-line);
+  border-radius: 999px;
+  background: var(--gl-surface);
+  box-shadow: var(--gl-shadow-1);
+  color: var(--gl-accent-hover);
+  font-size: 11px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+/* The template picker. */
+.wa-sheet {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 12px;
+  background: rgba(15, 23, 42, 0.28);
+}
+
+.wa-sheet__panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: min(520px, 100%);
+  max-height: 78%;
+  overflow: auto;
+  padding: 14px;
+  border: 1px solid var(--gl-line);
+  border-radius: var(--gl-r-md);
+  background: var(--gl-surface);
+  box-shadow: var(--gl-shadow-1);
+}
+
+.wa-sheet__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.wa-sheet__list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.wa-sheet__row {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 9px 11px;
+  border: 1px solid var(--gl-line);
+  border-radius: 10px;
+  background: var(--gl-surface);
+  text-align: left;
+  cursor: pointer;
+}
+
+.wa-sheet__row:hover {
+  border-color: var(--gl-accent-line);
+  background: var(--gl-accent-soft);
+}
+
+.wa-sheet__body,
+.wa-sheet__preview {
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--gl-ink-muted);
+  white-space: pre-wrap;
+}
+
+.wa-sheet__preview {
+  padding: 9px 11px;
+  border: 1px dashed var(--gl-line);
+  border-radius: 10px;
+  background: var(--gl-surface-sunken);
+}
 
 /* One pane at a time on a phone, the way the customer's own app reads. */
 @media (max-width: 900px) {

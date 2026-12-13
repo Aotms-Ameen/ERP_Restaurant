@@ -1214,12 +1214,17 @@ model WhatsAppConversation {
   status         String   @default("open")
   unread         Int      @default(0)
   last_message_at DateTime @default(now())
+  // Business User.id the thread is handed to. Null means nobody owns it yet.
+  // Deliberately not a foreign key: staff can be removed without orphaning
+  // the history of who answered whom.
+  assigned_to String?
 
   contact  WhatsAppContact   @relation(fields: [contact_id], references: [id], onDelete: Cascade)
   messages WhatsAppMessage[]
 
   @@index([last_message_at])
   @@index([status])
+  @@index([assigned_to])
   @@map("whatsapp_conversations")
 }
 
@@ -1246,6 +1251,13 @@ model WhatsAppMessage {
   // Object key inside the private whatsapp-media bucket. Null until that copy
   // has been made, and null forever when Meta no longer holds the file.
   media_path String?
+  // The message this one quotes, as a local row id. Not a foreign key: a
+  // quoted message can be cleared without taking the reply down with it.
+  quoted_id String?
+  // The emoji a customer's reaction left on THIS message. Reactions arrive as
+  // their own webhook message and are folded into the row they point at
+  // rather than adding a line to the thread.
+  reaction String?
   // sent | delivered | read | failed | received
   status String @default("sent")
   // Meta's `wamid`, kept so delivery/read receipts in the webhook can be

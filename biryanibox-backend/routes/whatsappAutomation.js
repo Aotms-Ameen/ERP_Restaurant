@@ -1922,6 +1922,11 @@ const shapeLead = ({ conversations, ...contact }) => {
       table_number: payload?.table_number ?? null,
       note: note.body,
       placed_at: note.created_at,
+      // What the booking did about the customer's own copy: sent, or skipped
+      // with a reason. Absent on orders recorded before this was stamped.
+      delivery: payload?.delivery && typeof payload.delivery === 'object' && !Array.isArray(payload.delivery)
+        ? payload.delivery
+        : null,
     } : null,
   };
 };

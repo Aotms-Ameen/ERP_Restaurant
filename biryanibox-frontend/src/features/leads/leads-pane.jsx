@@ -56,6 +56,27 @@ function orderWhere(order) {
   return [count ? `${count} item${count === 1 ? '' : 's'}` : null, where].filter(Boolean).join(' · ');
 }
 
+/**
+ * Whether the customer has their own copy of this order.
+ *
+ * The booking stamps what it did on the note, so this is a report rather than a
+ * guess: a skipped send says why it was skipped, and a refusal sends the reader
+ * to the thread where the error was recorded.
+ */
+function deliveryLine(delivery) {
+  if (!delivery) return 'Stored in the session for your team.';
+  if (delivery.sent) return 'A copy of this was sent to the customer on WhatsApp.';
+
+  if (delivery.reason === 'outside-24h') {
+    return 'Kept for your team only: the customer had not written in the last 24 hours, and WhatsApp refuses a free-form message after that.';
+  }
+
+  if (delivery.reason === 'cannot-send') return 'Kept for your team only: the WhatsApp number is not connected.';
+  if (delivery.reason === 'duplicate') return 'A copy had just been sent for this order, so no second message went out.';
+
+  return 'The copy could not be sent — the thread holds the reason.';
+}
+
 function editorOf(row) {
   return {
     id: row.id,
@@ -457,15 +478,15 @@ export function LeadsPane() {
                 </div>
               </div>
 
-              {/* The greeting the chatbot session keeps. It lives only in the
-                  session: no template was sent and nothing reached the phone. */}
+              {/* The note is always stored; the customer's copy went out only
+                  inside the 24-hour window, and the server said which. */}
               {draft.order.note ? (
                 <details style={{ marginTop: 10 }}>
                   <summary style={{ cursor: 'pointer', fontSize: 12, color: 'var(--gl-ink-muted)' }}>
-                    The greeting this order left in the chat session
+                    The order message
                   </summary>
                   <p className="gl-muted" style={{ margin: '6px 0 0', fontSize: 11.5 }}>
-                    Stored in the session for your team. Nothing was sent to the customer.
+                    {deliveryLine(draft.order.delivery)}
                   </p>
                   <pre
                     style={{

@@ -55,7 +55,7 @@ export function CampaignsPane({ connected, owner = true, onConnect }) {
     <Pane
       eyebrow="Outbound"
       title="Campaigns"
-      description="A campaign is an approved template sent to the numbers you add, or to the contacts carrying the tags you choose. Sending needs a connected number and at least one approved template."
+      description="A campaign is an approved template sent to the leads you upload (Excel or CSV) or add by hand, or to the contacts carrying the tags you choose. Sending needs a connected number and at least one approved template."
       actions={
         view.name === 'list' ? (
           <button

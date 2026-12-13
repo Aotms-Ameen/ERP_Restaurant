@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 
 /**
- * A right-hand sheet, the shape AOTMS opens for "Add numbers".
+ * A right-hand sheet, the shape AOTMS slides in for adding recipients.
  *
  * The panel deliberately does not sit in the page flow: the recipients table
  * can be long, so a panel at the bottom of the page reads as though the button
@@ -21,7 +21,7 @@ const FOCUSABLE = [
   '[tabindex]:not([tabindex="-1"])',
 ].join(',');
 
-export function AddNumbersSheet({ ariaLabel, onClose, subtitle, title, children }) {
+export function AddNumbersSheet({ ariaLabel, eyebrow = 'Leads', onClose, subtitle, title, children }) {
   const panel = useRef(null);
   // The sheet is mounted only while it is open, so the close handler is read
   // through a ref: a new arrow function each render must not re-run the effect.
@@ -97,7 +97,7 @@ export function AddNumbersSheet({ ariaLabel, onClose, subtitle, title, children 
       >
         <div className="gl-sheet__head">
           <div style={{ minWidth: 0 }}>
-            <span className="gl-eyebrow">Add numbers</span>
+            <span className="gl-eyebrow">{eyebrow}</span>
             <h2 className="gl-h3" style={{ margin: 0, fontSize: 16 }}>{title}</h2>
             {subtitle ? (
               <p className="gl-muted" style={{ margin: '4px 0 0', fontSize: 12, lineHeight: 1.55 }}>

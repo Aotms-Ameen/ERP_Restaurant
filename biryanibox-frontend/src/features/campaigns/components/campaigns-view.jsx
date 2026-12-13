@@ -221,7 +221,7 @@ export function CampaignsView({
             <Empty
               icon={Megaphone}
               title={filter === 'ALL' ? 'No campaigns yet' : `No ${(STATUS_LABEL[filter] || filter).toLowerCase()} campaign`}
-              body="Choose an approved template, add your numbers or pick tags, and when to send. Delivery and read counts arrive as Meta confirms them."
+              body="Choose an approved template, upload your leads (Excel or CSV) or pick tags, and when to send. Delivery and read counts arrive as Meta confirms them."
               action={onNew ? (
                 <button
                   className="gl-btn gl-btn-primary gl-btn-sm"

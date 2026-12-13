@@ -3,37 +3,89 @@
 // A preview is the only way an owner can see the renderer's ladder without
 // sending themselves a message: WhatsApp decides between buttons, a list and
 // numbered text by how many options a card has, and this shows the same
-// decision. The colours are WhatsApp's own, not the dashboard's — the point is
-// to look like the app on the other end, not like this ERP.
-import { MessageSquare } from 'lucide-react';
+// decision. The chrome — the green app bar, the wallpaper, the outbound bubble
+// with its blue ticks — is WhatsApp's own, not the dashboard's: the point is to
+// look like the app on the other end, not like this ERP.
+import { ChevronLeft, FileText, Film, MessageSquare, MoreVertical } from 'lucide-react';
 
 import { cardLabel, shapeNote, shownButtons, usesList, MAX_BUTTONS, MAX_LIST_ROWS } from '../model';
 
+// Hard-coded on purpose: these are the colours of the app the customer holds,
+// and the dashboard's own theme paints around them.
 const WA = {
-  canvas: '#e6dfd6',
+  bar: '#008069',
+  canvas: '#efeae2',
   bubble: '#ffffff',
   ink: '#111b21',
   muted: '#667781',
-  line: '#e9edef',
-  buttonText: '#00a5f4',
+  tick: '#53bdeb',
+  outline: 'rgba(17,27,33,0.45)',
+  line: 'rgba(17,27,33,0.10)',
+  dateChip: 'rgba(255,255,255,0.9)',
 };
 
-const BubbleButton = ({ children }) => (
-  <div
-    style={{
-      borderTop: `1px solid ${WA.line}`,
-      padding: '9px 12px',
-      textAlign: 'center',
-      fontSize: 12.5,
-      fontWeight: 600,
-      color: WA.buttonText,
-    }}
-  >
-    {children}
-  </div>
-);
+/** An outbound bubble: white, right-aligned, with WhatsApp's cut corner. */
+const BUBBLE = {
+  marginLeft: 'auto',
+  maxWidth: 300,
+  minWidth: 0,
+  overflow: 'hidden',
+  background: WA.bubble,
+  borderRadius: '10px 2px 10px 10px',
+  boxShadow: '0 1px 1px rgba(11,20,26,0.13)',
+};
 
-export function CardPreview({ card }) {
+const pill = (extra) => ({
+  minWidth: 0,
+  borderRadius: 999,
+  border: `1px solid ${WA.outline}`,
+  padding: '5px 8px',
+  textAlign: 'center',
+  fontSize: 12,
+  lineHeight: 1.25,
+  color: WA.ink,
+  wordBreak: 'break-word',
+  ...extra,
+});
+
+/** The time and the ticks every WhatsApp message carries. */
+function Stamp() {
+  return (
+    <p style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 3, margin: '4px 0 0', fontSize: 10, color: WA.muted }}>
+      <span style={{ fontVariantNumeric: 'tabular-nums' }}>now</span>
+      <span aria-hidden="true" style={{ color: WA.tick, letterSpacing: '-1px' }}>✓✓</span>
+    </p>
+  );
+}
+
+/** One file as WhatsApp draws it: its own bubble, with its name and kind. */
+function FileBubble({ file }) {
+  const Icon = file.kind === 'video' ? Film : FileText;
+
+  return (
+    <div style={{ ...BUBBLE, display: 'flex', alignItems: 'center', gap: 8, padding: '6px 8px' }}>
+      <span
+        aria-hidden="true"
+        style={{
+          display: 'grid', placeItems: 'center', width: 30, height: 30, flexShrink: 0,
+          borderRadius: 6, background: 'rgba(17,27,33,0.05)',
+        }}
+      >
+        <Icon size={15} style={{ color: '#54656f' }} />
+      </span>
+      <span style={{ minWidth: 0 }}>
+        <span style={{ display: 'block', fontSize: 12.5, fontWeight: 600, color: WA.ink, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+          {file.name.trim() || 'File'}
+        </span>
+        <span style={{ display: 'block', fontSize: 10.5, color: WA.muted }}>
+          {file.kind === 'video' ? 'Video' : 'Document'}
+        </span>
+      </span>
+    </div>
+  );
+}
+
+export function CardPreview({ card, businessName = 'Biryani Box' }) {
   if (!card) {
     return (
       <div className="gl-panel" style={{ padding: 20, textAlign: 'center' }}>
@@ -44,11 +96,16 @@ export function CardPreview({ card }) {
   }
 
   const buttons = shownButtons(card);
-  const photo = card.imageUrls.find(Boolean);
-  const files = card.files.length;
+  const pictures = card.imageUrls.filter(Boolean);
+  const photo = pictures[0] || '';
   const listShape = usesList(card);
   const numberedShape = buttons.length > MAX_LIST_ROWS;
-  const bulletedShape = card.bulletChoices && buttons.length > MAX_BUTTONS;
+  const bulletedShape = Boolean(card.bulletChoices) && buttons.length > MAX_BUTTONS;
+  const replyButtons = !bulletedShape && !numberedShape && buttons.length > 0 && buttons.length <= MAX_BUTTONS;
+  const title = card.title.trim();
+  const info = card.info.trim();
+  const nothing = !title && !info && buttons.length === 0 && !photo && card.files.length === 0;
+  const initial = businessName.trim().charAt(0).toUpperCase() || 'B';
 
   return (
     <div className="gl-panel">
@@ -59,83 +116,134 @@ export function CardPreview({ card }) {
         </div>
       </div>
 
-      {/* Messages that travel before the card itself. */}
-      {(files > 0 || card.imageUrls.length > 1) && (
-        <p className="gl-help" style={{ marginTop: 0 }}>
-          First: {files > 0 ? `${files} file${files === 1 ? '' : 's'}` : ''}
-          {files > 0 && card.imageUrls.length > 1 && ' · '}
-          {card.imageUrls.length > 1 ? `${card.imageUrls.length} pictures` : ''}
-        </p>
-      )}
-
-      <div style={{ background: WA.canvas, borderRadius: 'var(--gl-r-md)', padding: 14 }}>
-        <div
-          style={{
-            background: WA.bubble,
-            borderRadius: 10,
-            overflow: 'hidden',
-            maxWidth: 330,
-            marginLeft: 'auto',
-            boxShadow: '0 1px 1px rgba(11, 20, 26, 0.13)',
-          }}
-        >
-          {photo && (
-            <img
-              src={photo}
-              alt=""
-              style={{ display: 'block', width: '100%', maxHeight: 180, objectFit: 'cover' }}
-            />
-          )}
-
-          <div style={{ padding: '9px 12px 6px' }}>
-            {card.title.trim() && (
-              <p style={{ fontWeight: 700, fontSize: 13, color: WA.ink }}>{card.title}</p>
-            )}
-            {card.info.trim() && (
-              <p style={{ fontSize: 12.5, color: WA.ink, whiteSpace: 'pre-wrap', marginTop: 4 }}>
-                {card.info}
-              </p>
-            )}
-
-            {bulletedShape && (
-              <div style={{ marginTop: 6 }}>
-                {buttons.map((button) => (
-                  <p key={button.id} style={{ fontSize: 12.5, color: WA.ink }}>• {button.label}</p>
-                ))}
-              </div>
-            )}
-
-            {numberedShape && (
-              <div style={{ marginTop: 6 }}>
-                {buttons.map((button, index) => (
-                  <p key={button.id} style={{ fontSize: 12.5, color: WA.ink }}>{index + 1}) {button.label}</p>
-                ))}
-                <p style={{ fontSize: 11.5, color: WA.muted, marginTop: 4 }}>Reply with a number.</p>
-              </div>
-            )}
-
-            <p style={{ fontSize: 10.5, color: WA.muted, textAlign: 'right', marginTop: 6 }}>
-              {files > 0 ? `${files} attachment${files === 1 ? '' : 's'} above · ` : ''}12:30 ✓✓
+      <div style={{ overflow: 'hidden', borderRadius: 20, border: '1px solid var(--gl-line)', boxShadow: '0 12px 28px rgba(11,20,26,0.14)' }}>
+        {/* The app bar: who is messaging, and that they are online. */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '9px 10px', background: WA.bar, color: '#fff' }}>
+          <ChevronLeft aria-hidden="true" size={16} strokeWidth={2.4} style={{ flexShrink: 0 }} />
+          <span
+            aria-hidden="true"
+            style={{
+              display: 'grid', placeItems: 'center', width: 26, height: 26, flexShrink: 0,
+              borderRadius: '50%', background: 'rgba(255,255,255,0.25)', fontSize: 11, fontWeight: 600,
+            }}
+          >
+            {initial}
+          </span>
+          <div style={{ minWidth: 0, flex: 1 }}>
+            <p style={{ margin: 0, fontSize: 13, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              {businessName}
             </p>
+            <p style={{ margin: 0, fontSize: 10.5, color: 'rgba(255,255,255,0.75)' }}>online</p>
           </div>
+          <MoreVertical aria-hidden="true" size={15} strokeWidth={2.4} style={{ flexShrink: 0 }} />
+        </div>
 
-          {/* The menu itself: three reply buttons, or the list's opener. */}
-          {!bulletedShape && !numberedShape && buttons.length > 0 && buttons.length <= MAX_BUTTONS && (
-            <div>
-              {buttons.map((button) => <BubbleButton key={button.id}>{button.label}</BubbleButton>)}
+        {/* The wallpaper, and the conversation inside it. */}
+        <div style={{ display: 'grid', gap: 7, padding: '12px 10px 16px', background: WA.canvas, maxHeight: 430, overflowY: 'auto' }}>
+          <p
+            style={{
+              width: 'fit-content', margin: '0 auto', padding: '3px 8px', borderRadius: 6,
+              background: WA.dateChip, fontSize: 10.5, color: WA.muted, boxShadow: '0 1px 1px rgba(11,20,26,0.08)',
+            }}
+          >
+            Today
+          </p>
+
+          {/* Files leave as their own messages, before the card. */}
+          {card.files.map((file) => <FileBubble file={file} key={file.url} />)}
+
+          {nothing ? (
+            <div style={{ ...BUBBLE, marginLeft: 0, padding: '8px 10px' }}>
+              <p style={{ margin: 0, fontSize: 12.5, lineHeight: 1.5, color: WA.muted }}>
+                Your card appears here as you type.
+              </p>
+            </div>
+          ) : numberedShape ? (
+            // Eleven or more options fall back to plain text; the numbers are
+            // the routing key, so they are drawn as the customer reads them.
+            <div style={{ ...BUBBLE, padding: '7px 9px 6px' }}>
+              <p style={{ margin: 0, fontSize: 13, lineHeight: 1.45, color: WA.ink, whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
+                {[
+                  info,
+                  buttons.map((button, at) => `${at + 1}) ${button.label}`).join('\n'),
+                  'Reply with a number.',
+                ].filter((part) => part.trim().length > 0).join('\n\n')}
+              </p>
+              <Stamp />
+            </div>
+          ) : (
+            // One message, one card: the picture is the header inside the
+            // bubble, and the choices sit at its foot as outlined pills —
+            // exactly how WhatsApp draws an interactive message.
+            <div style={BUBBLE}>
+              {photo ? (
+                <div style={{ position: 'relative' }}>
+                  <img src={photo} alt="" style={{ display: 'block', width: '100%', maxHeight: 180, objectFit: 'cover' }} />
+                  {pictures.length > 1 ? (
+                    // WhatsApp has no album: the rest arrive as their own
+                    // messages, so the count is what says so.
+                    <span
+                      style={{
+                        position: 'absolute', right: 6, bottom: 6, padding: '1px 6px', borderRadius: 999,
+                        background: 'rgba(0,0,0,0.6)', color: '#fff', fontSize: 10, fontWeight: 600,
+                        fontVariantNumeric: 'tabular-nums',
+                      }}
+                    >
+                      +{pictures.length - 1}
+                    </span>
+                  ) : null}
+                </div>
+              ) : null}
+
+              <div style={{ padding: '7px 9px 6px' }}>
+                {title ? (
+                  <p style={{ margin: 0, fontSize: 13.5, lineHeight: 1.3, color: WA.ink, wordBreak: 'break-word' }}>{title}</p>
+                ) : null}
+
+                {/* Meta rejects a blank body, so a card with no information is
+                    sent with its title as the body — which is what this shows. */}
+                <p
+                  style={{
+                    margin: title ? '3px 0 0' : 0, fontSize: 13, lineHeight: 1.45,
+                    color: WA.ink, whiteSpace: 'pre-wrap', wordBreak: 'break-word',
+                  }}
+                >
+                  {info || title || 'Menu'}
+                </p>
+
+                {bulletedShape ? (
+                  <div style={{ marginTop: 6 }}>
+                    {buttons.map((button) => (
+                      <p key={button.id} style={{ margin: 0, fontSize: 12.5, lineHeight: 1.4, color: WA.ink }}>• {button.label}</p>
+                    ))}
+                  </div>
+                ) : null}
+
+                <Stamp />
+              </div>
+
+              {replyButtons ? (
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5, padding: 6, borderTop: `1px solid ${WA.line}` }}>
+                  {buttons.map((button) => (
+                    <div key={button.id} style={pill({ flex: '1 1 calc(50% - 5px)' })}>{button.label}</div>
+                  ))}
+                </div>
+              ) : null}
+
+              {listShape ? (
+                <div style={{ padding: 6, borderTop: `1px solid ${WA.line}` }}>
+                  <div style={pill()}>{card.openLabel?.trim() || 'More Options'}</div>
+                </div>
+              ) : null}
             </div>
           )}
 
-          {listShape && (
-            <BubbleButton>☰ {card.openLabel?.trim() || 'More Options'}</BubbleButton>
-          )}
+          {listShape ? (
+            <p style={{ margin: '2px 4px 0', fontSize: 10.5, lineHeight: 1.5, color: '#4a5b63' }}>
+              Behind the opener: {buttons.map((button) => button.label).join(' · ')}
+            </p>
+          ) : null}
         </div>
-
-        {listShape && (
-          <p style={{ fontSize: 11, color: '#4a5b63', marginTop: 8, lineHeight: 1.5 }}>
-            Behind the opener: {buttons.map((button) => button.label).join(' · ')}
-          </p>
-        )}
       </div>
 
       <p className="gl-help" style={{ marginTop: 10 }}>{shapeNote(card)}</p>

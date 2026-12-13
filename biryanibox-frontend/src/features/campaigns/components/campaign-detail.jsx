@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  ArrowLeft, Download, Loader2, Pause, Pencil, Play, Plus, RefreshCw, Send, Trash2, XCircle,
+  ArrowLeft, Download, Loader2, Pause, Pencil, Play, RefreshCw, Send, Trash2, Upload, XCircle,
 } from 'lucide-react';
 
 import {
@@ -431,8 +431,8 @@ export function CampaignDetail({ id, onBack, notify }) {
                     onClick={() => setAdding(true)}
                     type="button"
                   >
-                    <Plus size={14} />
-                    Add numbers
+                    <Upload size={14} />
+                    Upload leads
                   </button>
                 ) : null}
 
@@ -659,13 +659,22 @@ export function CampaignDetail({ id, onBack, notify }) {
         </div>
 
         {/* A campaign that has left draft keeps the audience it started with, so
-            the Add numbers button is gone; say why instead of leaving a reader
+            the Upload leads button is gone; say why instead of leaving a reader
             hunting for it. */}
         {listAudience && !editable ? (
           <p className="gl-help" style={{ margin: '0 0 8px' }}>
             {campaign.status === 'RUNNING' || campaign.status === 'PAUSED'
-              ? 'This campaign is already sending, so its audience is fixed. Add numbers to a draft or a scheduled campaign instead.'
-              : 'This campaign has finished, so its audience is fixed. Add numbers to a draft or a scheduled campaign instead.'}
+              ? 'This campaign is already sending, so its audience is fixed. Upload leads to a draft or a scheduled campaign instead.'
+              : 'This campaign has finished, so its audience is fixed. Upload leads to a draft or a scheduled campaign instead.'}
+          </p>
+        ) : null}
+
+        {/* The other audience source has no file at all, which is the second
+            place someone looking for an upload gives up. */}
+        {!listAudience && editable ? (
+          <p className="gl-help" style={{ margin: '0 0 8px' }}>
+            This campaign sends to contacts by tag, so there is no file to upload. To send to a file of
+            numbers instead, create a campaign and choose the Recipient list audience.
           </p>
         ) : null}
 
@@ -682,8 +691,8 @@ export function CampaignDetail({ id, onBack, notify }) {
               </p>
               {canEditList ? (
                 <button className="gl-btn gl-btn-secondary gl-btn-sm" onClick={() => setAdding(true)} type="button">
-                  <Plus size={14} />
-                  Add numbers
+                  <Upload size={14} />
+                  Upload leads
                 </button>
               ) : null}
             </div>
@@ -772,18 +781,18 @@ export function CampaignDetail({ id, onBack, notify }) {
         ) : null}
       </section>
 
-      {/* Opened from Add numbers, above the fold, the way AOTMS slides its
+      {/* Opened from Upload leads, above the fold, the way AOTMS slides its
           sheet in — the table underneath can be long, so a panel appended to
           the page reads as though the button did nothing. */}
       {adding ? (
         <AddNumbersSheet
-          ariaLabel={`Add numbers to ${campaign.name}`}
+          ariaLabel={`Upload leads to ${campaign.name}`}
           onClose={() => {
             setAdding(false);
             setNewRows([]);
           }}
-          subtitle={`Numbers added here join “${campaign.name}” straight away. A number the campaign already has is dropped as it arrives, and the sheet says how many.`}
-          title="Add numbers"
+          subtitle={`Add a row by hand, or import an Excel sheet or CSV. Numbers join “${campaign.name}” straight away; a number the campaign already has is dropped as it arrives, and the sheet says how many.`}
+          title="Upload leads"
         >
           <RecipientEditor
             action={{

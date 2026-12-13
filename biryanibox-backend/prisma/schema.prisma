@@ -1204,6 +1204,9 @@ model WhatsAppContact {
   phone String  @unique
   name  String  @default("")
   email String?
+  // A reference the business already uses (customer id, member id). Imported
+  // with a campaign list; shown to the agent, never sent to Meta.
+  external_id String?
   tags  String[] @default([])
   notes String  @default("")
 
@@ -1364,8 +1367,25 @@ model WhatsAppCampaign {
   template_id  String?
   // Contact tag used to build the audience; empty string means everyone.
   audience_tag String    @default("")
+  // LIST: the numbers added to this campaign. SEGMENT: contacts carrying
+  // `audience_tags`, counted when the send starts. One or the other, never both.
+  audience_source String   @default("SEGMENT")
+  audience_tags   String[] @default([])
+  // One entry per {{token}}: the same text for everyone, or a field read from
+  // the recipient. Shape: { token: { kind: 'static'|'contact', ... } }.
+  variables       Json     @default("{}")
+  // URL-button addresses by button position, for a link that has a variable.
+  button_urls     Json     @default("{}")
+  // Meta refuses a marketing template without an explicit opt-in.
+  opt_in_confirmed Boolean @default(false)
+  paused_at       DateTime?
+  // The template's identity when the campaign was written, so the campaign
+  // still describes itself after Meta deletes the template.
+  template_name     String @default("")
+  template_language String @default("")
+  template_category String @default("")
   scheduled_at DateTime?
-  // draft | scheduled | sending | sent | failed | cancelled
+  // draft | scheduled | sending | paused | sent | failed | cancelled
   status       String    @default("draft")
   // The size of the audience this campaign was enqueued for.
   recipients   Int       @default(0)
@@ -1411,6 +1431,9 @@ model WhatsAppCampaignRecipient {
   // the Graph call never has to join.
   phone String
   name  String @default("")
+  // Imported with a campaign list; shown to the agent, never sent to Meta.
+  email       String  @default("")
+  external_id String  @default("")
 
   // queued | sending | sent | delivered | read | failed | skipped
   status   String @default("queued")
@@ -1419,6 +1442,10 @@ model WhatsAppCampaignRecipient {
   // Meta's wamid, so a later delivery receipt can find this row back.
   meta_id  String?
   sent_at  DateTime?
+  // Stamped by the receipt, so the detail table can show the clocks rather
+  // than only the status.
+  delivered_at DateTime?
+  read_at      DateTime?
 
   created_at DateTime @default(now())
   updated_at DateTime @updatedAt

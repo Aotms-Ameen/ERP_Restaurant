@@ -18,6 +18,7 @@
 const prisma = require('../config/prisma');
 const wa = require('./whatsappService');
 const templateLibrary = require('./whatsappTemplateLibrary');
+const templateSend = require('./whatsappTemplateSend');
 
 /** A recipient is tried this many times before it is called failed. */
 const MAX_ATTEMPTS = 3;
@@ -33,19 +34,35 @@ const inflight = new Set();
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
- * Meta rejects a template send whose parameter count disagrees with the body,
- * so the values follow `template.variables` order and the placeholder count —
- * the same rule the inbox uses, so both surfaces fill a template the same way.
+ * One recipient's values, in the order `template.variables` lists them.
+ *
+ * A campaign stores a binding per token — the same text for everyone, or a
+ * field read from the recipient. A campaign written before bindings existed
+ * stores none, and keeps the behaviour it was written for: {{phone}} is the
+ * number, every other placeholder is the recipient's name.
  */
-const paramsFor = (template, recipient) => {
-  const placeholders = String(template?.body || '').match(/\{\{\s*\d+\s*\}\}/g) || [];
-  const names = Array.isArray(template?.variables) ? template.variables : [];
-  const size = Math.max(placeholders.length, names.length);
-  if (!size) return [];
-  return Array.from({ length: size }, (_, index) => {
-    const name = String(names[index] || '').toLowerCase();
-    if (name === 'phone' || name === 'mobile') return recipient.phone || '';
-    return recipient.name || 'there';
+const paramsFor = (campaign, template, recipient) => {
+  const shape = templateSend.shapeOf(template?.components);
+  const tokens = Array.isArray(template?.variables) && template.variables.length
+    ? template.variables
+    : shape.tokens;
+  const bindings = campaign?.variables && typeof campaign.variables === 'object' && !Array.isArray(campaign.variables)
+    ? campaign.variables
+    : {};
+  const name = String(recipient.name || '').trim();
+
+  return tokens.map((token) => {
+    const binding = bindings[token];
+
+    if (!binding || typeof binding !== 'object') {
+      const key = String(token || '').toLowerCase();
+      return key === 'phone' || key === 'mobile' ? recipient.phone || '' : name || 'there';
+    }
+
+    if (binding.kind === 'static') return String(binding.value ?? '').trim();
+    if (binding.field === 'waId') return recipient.phone || '';
+
+    return name || String(binding.fallback ?? '').trim();
   });
 };
 
@@ -114,16 +131,40 @@ const claim = async (campaignId, size) => {
 };
 
 /**
+ * The contacts a tag campaign reaches. A campaign saved before tags were a
+ * list still carries its single `audience_tag`, so both shapes answer here.
+ */
+const audienceWhere = (campaign) => {
+  const tags = Array.isArray(campaign?.audience_tags) && campaign.audience_tags.length > 0
+    ? campaign.audience_tags
+    : (campaign?.audience_tag ? [campaign.audience_tag] : {});
+
+  return {
+    phone: { not: '' },
+    ...(Array.isArray(tags) ? { tags: { hasSome: tags } } : {}),
+  };
+};
+
+/**
  * Turns the campaign's audience into rows. Idempotent: the (campaign, contact)
  * unique index plus skipDuplicates means calling this twice queues nobody
  * twice, which is what makes "send again" mean "retry what failed".
+ *
+ * A list campaign already holds its rows — they were written when the numbers
+ * were imported — so nothing is added here and the list is never widened by a
+ * contact that happens to carry a tag.
  */
 const enqueue = async (campaign) => {
+  if (campaign.audience_source === 'list') {
+    const audience = await prisma.whatsAppCampaignRecipient.count({
+      where: { campaign_id: campaign.id },
+    });
+
+    return { added: 0, audience, truncated: false };
+  }
+
   const contacts = await prisma.whatsAppContact.findMany({
-    where: {
-      phone: { not: '' },
-      ...(campaign.audience_tag ? { tags: { has: campaign.audience_tag } } : {}),
-    },
+    where: audienceWhere(campaign),
     orderBy: { created_at: 'asc' },
     take: MAX_AUDIENCE,
     select: { id: true, phone: true, name: true },
@@ -147,12 +188,9 @@ const enqueue = async (campaign) => {
 /** What the screen shows before anything is written. */
 const preview = async (campaign) => {
   const [audience, alreadyQueued, account] = await Promise.all([
-    prisma.whatsAppContact.count({
-      where: {
-        phone: { not: '' },
-        ...(campaign.audience_tag ? { tags: { has: campaign.audience_tag } } : {}),
-      },
-    }),
+    campaign.audience_source === 'list'
+      ? prisma.whatsAppCampaignRecipient.count({ where: { campaign_id: campaign.id } })
+      : prisma.whatsAppContact.count({ where: audienceWhere(campaign) }),
     prisma.whatsAppCampaignRecipient.count({ where: { campaign_id: campaign.id } }),
     wa.getAccount(),
   ]);
@@ -224,7 +262,21 @@ const run = async (campaignId) => {
       ? await templateLibrary.mediaUrl(campaign.template.id).then((answer) => answer.url).catch(() => null)
       : null;
 
+    // The campaign's own answers for URL buttons that carry a variable; a
+    // button whose address is fixed in the template ignores this.
+    const buttonUrls = campaign.button_urls && typeof campaign.button_urls === 'object' && !Array.isArray(campaign.button_urls)
+      ? campaign.button_urls
+      : {};
+
     for (;;) {
+      // A pause or a stop lands between batches: the batch in flight finishes,
+      // and nothing new is claimed after it.
+      const current = await prisma.whatsAppCampaign.findUnique({
+        where: { id: campaignId },
+        select: { status: true },
+      });
+      if (current?.status === 'paused' || current?.status === 'cancelled') break;
+
       const batch = await claim(campaignId, batchSize);
       if (!batch.length) break;
 
@@ -234,8 +286,8 @@ const run = async (campaignId) => {
             account,
             recipient.phone,
             campaign.template,
-            paramsFor(campaign.template, recipient),
-            { headerImage },
+            paramsFor(campaign, campaign.template, recipient),
+            { headerImage, buttonUrls },
           );
           await prisma.whatsAppCampaignRecipient.update({
             where: { id: recipient.id },
@@ -282,6 +334,15 @@ const run = async (campaignId) => {
       select: { status: true, last_error: true },
     });
     const counters = await countersOf(campaignId);
+
+    if (fresh?.status === 'paused') {
+      // The queue is kept: resuming picks up exactly the rows still waiting.
+      await prisma.whatsAppCampaign.update({
+        where: { id: campaignId },
+        data: { ...counters, last_error: lastError || fresh.last_error || '' },
+      });
+      return { paused: true, ...counters };
+    }
 
     if (fresh?.status === 'cancelled') {
       await prisma.whatsAppCampaign.update({
@@ -379,6 +440,31 @@ const cancel = async (campaignId) => {
   });
 
   return { moved: stopped.count, ...counters };
+};
+
+/**
+ * Holds a run without losing it. The batch in flight finishes; the rows still
+ * queued stay queued, so resume continues from where the pause landed.
+ */
+const pause = async (campaignId) => {
+  const paused = await prisma.whatsAppCampaign.updateMany({
+    where: { id: campaignId, status: 'sending' },
+    data: { status: 'paused', paused_at: new Date() },
+  });
+
+  return { paused: paused.count };
+};
+
+/** Picks a paused campaign back up; the queue was never emptied. */
+const resume = async (campaignId) => {
+  const resumed = await prisma.whatsAppCampaign.updateMany({
+    where: { id: campaignId, status: 'paused' },
+    data: { status: 'sending', paused_at: null },
+  });
+
+  if (resumed.count) drain(campaignId);
+
+  return { resumed: resumed.count };
 };
 
 /** Puts every failed row back in the queue; the caller then drains again. */
@@ -479,6 +565,8 @@ module.exports = {
   preview,
   begin,
   cancel,
+  pause,
+  resume,
   retry,
   run,
   recoverStale,

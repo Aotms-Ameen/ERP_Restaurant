@@ -35,7 +35,14 @@ const shapeOf = (components) => {
 
       if (entry?.type !== 'URL' || typeof entry.url !== 'string' || !entry.url) return [];
 
-      return [{ index, url: entry.url, hasVariable: variablesIn(entry.url).length > 0 }];
+      return [{
+        index,
+        url: entry.url,
+        // The words on the button, so a screen can say which link it is
+        // asking for instead of showing only its address.
+        text: typeof entry.text === 'string' && entry.text.trim() ? entry.text.trim() : null,
+        hasVariable: variablesIn(entry.url).length > 0,
+      }];
     });
 
   return {

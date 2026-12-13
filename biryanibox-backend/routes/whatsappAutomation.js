@@ -19,6 +19,7 @@ const { protect, authorize } = require('../middleware/auth');
 const { withId, withIds } = require('../utils/serialize');
 const wa = require('../services/whatsappService');
 const campaignRunner = require('../services/whatsappCampaignRunner');
+const campaignService = require('../services/whatsappCampaigns');
 const templateLibrary = require('../services/whatsappTemplateLibrary');
 const templateMedia = require('../services/whatsappTemplateMedia');
 const templateSend = require('../services/whatsappTemplateSend');
@@ -468,7 +469,7 @@ const RECEIPT_RANK = { sent: 1, delivered: 2, read: 3 };
 const advanceCampaignRecipient = async (metaId, next, errorTitle) => {
   const row = await prisma.whatsAppCampaignRecipient.findFirst({
     where: { meta_id: metaId },
-    select: { id: true, status: true, campaign_id: true },
+    select: { id: true, status: true, campaign_id: true, delivered_at: true },
   });
   if (!row) return null;
 
@@ -482,7 +483,17 @@ const advanceCampaignRecipient = async (metaId, next, errorTitle) => {
       data: { status: 'failed', error: String(errorTitle || 'Meta reported a delivery failure').slice(0, 400) },
     });
   } else if ((RECEIPT_RANK[next] || 0) > current) {
-    await prisma.whatsAppCampaignRecipient.update({ where: { id: row.id }, data: { status: next } });
+    const now = new Date();
+
+    await prisma.whatsAppCampaignRecipient.update({
+      where: { id: row.id },
+      data: {
+        status: next,
+        // A read receipt implies delivery; the detail table shows both clocks.
+        ...(next === 'delivered' ? { delivered_at: now } : {}),
+        ...(next === 'read' ? { delivered_at: row.delivered_at || now, read_at: now } : {}),
+      },
+    });
   } else {
     return row.campaign_id;
   }
@@ -1287,245 +1298,196 @@ router.delete('/templates/:id', ...admin, async (req, res, next) => {
 });
 
 // ── Campaigns ───────────────────────────────────────────────────────────────
+//
+// The AOTMS campaign module: one approved template, one audience — a list of
+// numbers typed or imported here, or the contacts carrying tags — the values
+// each token takes, and a runner that survives a restart.
+//
+// `services/whatsappCampaigns` owns the rules; these handlers only move the
+// refusal it raises onto the response envelope, so a 409 that reads well on
+// screen is the same sentence whatever route produced it.
+
+const campaignFailure = (res, err) => {
+  if (!(err instanceof campaignService.CampaignError)) return false;
+
+  res.status(err.status).json({
+    success: false,
+    code: err.code,
+    message: err.message,
+    ...(err.problems ? { problems: err.problems } : {}),
+  });
+
+  return true;
+};
+
+/** Approved templates, contact tags, and whether the number can send. */
+router.get('/campaigns/options', ...admin, async (req, res, next) => {
+  try {
+    res.json({ success: true, data: await campaignService.options() });
+  } catch (err) {
+    if (campaignFailure(res, err)) return;
+    next(err);
+  }
+});
+
+/** The live matched count behind a set of tags, so the form can say ``N``. */
+router.get('/campaigns/audience', ...admin, async (req, res, next) => {
+  try {
+    const tags = String(req.query.tags || '')
+      .split(',')
+      .map((tag) => tag.trim())
+      .filter(Boolean);
+
+    res.json({ success: true, data: await campaignService.audience(tags) });
+  } catch (err) {
+    if (campaignFailure(res, err)) return;
+    next(err);
+  }
+});
 
 router.get('/campaigns', ...admin, async (req, res, next) => {
   try {
-    const rows = await prisma.whatsAppCampaign.findMany({ orderBy: { created_at: 'desc' }, include: { template: true } });
-
-    res.json({
-      success: true,
-      data: withIds(rows.map(({ template, ...rest }) => ({ ...rest, template_name: template?.name || null }))),
-    });
-  } catch (err) { next(err); }
+    res.json({ success: true, data: await campaignService.list({ status: req.query.status }) });
+  } catch (err) {
+    if (campaignFailure(res, err)) return;
+    next(err);
+  }
 });
-
-/**
- * The five numbers the campaign screen draws, named once so the list, the
- * detail read and the cancel answer cannot describe the same run differently.
- * `total` is an alias for `recipients`: the screen reads it, the column is
- * still called `recipients`.
- */
-const countersView = (counters) => ({
-  recipients: counters.recipients || 0,
-  total: counters.recipients || 0,
-  queued: counters.queued || 0,
-  sent: counters.sent || 0,
-  delivered: counters.delivered || 0,
-  read: counters.read_count || 0,
-  failed: counters.failed || 0,
-  skipped: counters.skipped || 0,
-});
-
-const campaignData = (body) => {
-  const data = {};
-  if (body.name !== undefined) data.name = String(body.name).trim();
-  if (body.template_id !== undefined) data.template_id = body.template_id ? String(body.template_id) : null;
-  if (body.audience_tag !== undefined) data.audience_tag = String(body.audience_tag).trim();
-  if (body.scheduled_at !== undefined) data.scheduled_at = body.scheduled_at ? new Date(body.scheduled_at) : null;
-  if (body.status !== undefined) data.status = String(body.status);
-  return data;
-};
 
 router.post('/campaigns', ...admin, async (req, res, next) => {
   try {
-    const data = campaignData(req.body);
-    if (!data.name) return res.status(400).json({ success: false, message: 'Campaign name is required' });
-    const created = await prisma.whatsAppCampaign.create({ data });
-    res.status(201).json({ success: true, data: withId(created) });
-  } catch (err) { next(err); }
+    const created = await campaignService.create(req.body);
+    res.status(201).json({ success: true, data: created, message: 'Campaign created' });
+  } catch (err) {
+    if (campaignFailure(res, err)) return;
+    next(err);
+  }
 });
 
-router.put('/campaigns/:id', ...admin, async (req, res, next) => {
+router.get('/campaigns/:id', ...admin, async (req, res, next) => {
   try {
-    let updated;
-    try {
-      updated = await prisma.whatsAppCampaign.update({ where: { id: req.params.id }, data: campaignData(req.body) });
-    } catch (err) {
-      if (isNotFound(err)) return res.status(404).json({ success: false, message: 'Campaign not found' });
-      throw err;
-    }
-    res.json({ success: true, data: withId(updated) });
-  } catch (err) { next(err); }
+    res.json({ success: true, data: await campaignService.detail(req.params.id, req.query.cursor) });
+  } catch (err) {
+    if (campaignFailure(res, err)) return;
+    next(err);
+  }
+});
+
+router.patch('/campaigns/:id', ...admin, async (req, res, next) => {
+  try {
+    res.json({ success: true, data: await campaignService.update(req.params.id, req.body), message: 'Campaign saved' });
+  } catch (err) {
+    if (campaignFailure(res, err)) return;
+    next(err);
+  }
 });
 
 router.delete('/campaigns/:id', ...admin, async (req, res, next) => {
   try {
-    await prisma.whatsAppCampaign.deleteMany({ where: { id: req.params.id } });
-    res.json({ success: true, message: 'Campaign deleted' });
-  } catch (err) { next(err); }
+    res.json({ success: true, data: await campaignService.remove(req.params.id), message: 'Campaign deleted' });
+  } catch (err) {
+    if (campaignFailure(res, err)) return;
+    next(err);
+  }
 });
 
 /**
- * What the send button shows before anything is written: how many contacts the
- * tag selects, whether the number can send at all, and whether the template is
- * in a state Meta will accept.
+ * Starts the campaign: the audience becomes rows, the runner drains them after
+ * the response, and the screen watches the counters move. A scheduled campaign
+ * started by hand sends now — the minute tick is only for the ones left alone.
  */
-router.post('/campaigns/:id/preview', ...admin, async (req, res, next) => {
+router.post('/campaigns/:id/start', ...admin, async (req, res, next) => {
   try {
-    const campaign = await prisma.whatsAppCampaign.findUnique({
-      where: { id: req.params.id },
-      include: { template: true },
-    });
-    if (!campaign) return res.status(404).json({ success: false, message: 'Campaign not found' });
-
-    res.json({ success: true, data: await campaignRunner.preview(campaign) });
-  } catch (err) { next(err); }
+    res.json({ success: true, data: await campaignService.start(req.params.id), message: 'Campaign started' });
+  } catch (err) {
+    if (campaignFailure(res, err)) return;
+    next(err);
+  }
 });
 
-/**
- * Queues the campaign and answers 202.
- *
- * Nothing is sent here. The audience becomes one row per contact, the runner
- * drains those rows after the response, and the screen watches the counters
- * move — so a 500-contact campaign no longer holds a request open for minutes
- * and no longer loses its place when the process restarts.
- *
- * A campaign with a future `scheduled_at` is parked instead, and the runner's
- * minute tick picks it up when the time comes.
- */
-router.post('/campaigns/:id/send', ...admin, async (req, res, next) => {
+/** Holds a run without losing it: the queue stays, and resume picks it up. */
+router.post('/campaigns/:id/pause', ...admin, async (req, res, next) => {
   try {
-    const campaign = await prisma.whatsAppCampaign.findUnique({
-      where: { id: req.params.id },
-      include: { template: true },
-    });
-    if (!campaign) return res.status(404).json({ success: false, message: 'Campaign not found' });
-    if (!campaign.template) {
-      return res.status(400).json({ success: false, code: 'TEMPLATE_REQUIRED', message: 'Attach a template before sending' });
-    }
-    if (campaign.status === 'sending') {
-      return res.status(409).json({ success: false, code: 'ALREADY_SENDING', message: 'This campaign is already sending' });
-    }
-
-    const account = await wa.getAccount();
-    if (!wa.canSend(account)) {
-      return res.status(409).json({ success: false, message: 'Connect WhatsApp before sending a campaign', code: 'WHATSAPP_NOT_CONNECTED' });
-    }
-
-    const dueAt = campaign.scheduled_at ? new Date(campaign.scheduled_at).getTime() : 0;
-    if (dueAt > Date.now()) {
-      const parked = await prisma.whatsAppCampaign.update({
-        where: { id: campaign.id },
-        data: { status: 'scheduled' },
-      });
-      return res.status(202).json({
-        success: true,
-        message: `Scheduled for ${parked.scheduled_at?.toISOString() || 'later'}`,
-        data: { campaign_id: campaign.id, status: 'scheduled', scheduled_at: parked.scheduled_at },
-      });
-    }
-
-    const started = await campaignRunner.begin(campaign.id);
-
-    res.status(202).json({
-      success: true,
-      message: `Queued ${started.total} recipient${started.total === 1 ? '' : 's'}${started.truncated ? ' (list truncated)' : ''}`,
-      data: {
-        campaign_id: campaign.id,
-        status: 'sending',
-        total: started.total,
-        queued: started.queued,
-        added: started.added,
-        truncated: started.truncated,
-      },
-    });
-  } catch (err) { next(err); }
+    res.json({ success: true, data: await campaignService.pause(req.params.id), message: 'Campaign paused' });
+  } catch (err) {
+    if (campaignFailure(res, err)) return;
+    next(err);
+  }
 });
 
-/**
- * Stops a run. Rows that were never sent become `skipped`, which is a different
- * outcome from `failed` — the operator chose it.
- */
+router.post('/campaigns/:id/resume', ...admin, async (req, res, next) => {
+  try {
+    res.json({ success: true, data: await campaignService.resume(req.params.id), message: 'Campaign resumed' });
+  } catch (err) {
+    if (campaignFailure(res, err)) return;
+    next(err);
+  }
+});
+
+/** Stops a campaign for good: unsent rows become skipped, which is not failed. */
 router.post('/campaigns/:id/cancel', ...admin, async (req, res, next) => {
   try {
-    const campaign = await prisma.whatsAppCampaign.findUnique({ where: { id: req.params.id } });
-    if (!campaign) return res.status(404).json({ success: false, message: 'Campaign not found' });
-
-    // A campaign that has not started has no rows to skip, so "stop" means
-    // "put it back": parking it on draft keeps the work and lets it be re-sent.
-    if (campaign.status === 'scheduled' || campaign.status === 'draft') {
-      const parked = await prisma.whatsAppCampaign.update({ where: { id: campaign.id }, data: { status: 'draft' } });
-      return res.json({
-        success: true,
-        message: 'Unscheduled — back to draft',
-        data: { ...countersView(await campaignRunner.countersOf(campaign.id)), status: parked.status },
-      });
-    }
-
-    const stopped = await campaignRunner.cancel(campaign.id);
-    res.json({
-      success: true,
-      message: `Stopped. ${stopped.moved} unsent recipient${stopped.moved === 1 ? '' : 's'} skipped.`,
-      data: { ...countersView(stopped), status: 'cancelled' },
-    });
-  } catch (err) { next(err); }
+    res.json({ success: true, data: await campaignService.cancel(req.params.id), message: 'Campaign cancelled' });
+  } catch (err) {
+    if (campaignFailure(res, err)) return;
+    next(err);
+  }
 });
 
-/** Puts the failed rows back in the queue and starts draining again. */
-router.post('/campaigns/:id/retry', ...admin, async (req, res, next) => {
+/** One real send to one number; it is not a recipient and is not counted. */
+router.post('/campaigns/:id/test', ...admin, async (req, res, next) => {
   try {
-    const campaign = await prisma.whatsAppCampaign.findUnique({ where: { id: req.params.id } });
-    if (!campaign) return res.status(404).json({ success: false, message: 'Campaign not found' });
-
-    const account = await wa.getAccount();
-    if (!wa.canSend(account)) {
-      return res.status(409).json({ success: false, message: 'Connect WhatsApp before retrying a campaign', code: 'WHATSAPP_NOT_CONNECTED' });
-    }
-
-    const result = await campaignRunner.retry(campaign.id);
-    if (!result.retried) {
-      return res.json({ success: true, message: 'Nothing failed, so there is nothing to retry', data: { retried: 0 } });
-    }
-
-    res.status(202).json({
-      success: true,
-      message: `Retrying ${result.retried} recipient${result.retried === 1 ? '' : 's'}`,
-      data: { retried: result.retried, status: 'sending' },
-    });
-  } catch (err) { next(err); }
+    const sent = await campaignService.test(req.params.id, req.body?.to);
+    res.json({ success: true, data: sent, message: 'Test message sent' });
+  } catch (err) {
+    if (campaignFailure(res, err)) return;
+    next(err);
+  }
 });
 
-/** One campaign with its live counters — what the progress view polls. */
-router.get('/campaigns/:id', ...admin, async (req, res, next) => {
+/** Who received what, in the shape a spreadsheet opens. */
+router.get('/campaigns/:id/recipients.csv', ...admin, async (req, res, next) => {
   try {
-    const campaign = await prisma.whatsAppCampaign.findUnique({
-      where: { id: req.params.id },
-      include: { template: true },
-    });
-    if (!campaign) return res.status(404).json({ success: false, message: 'Campaign not found' });
+    const csv = await campaignService.recipientsCsv(req.params.id);
 
-    const counters = await campaignRunner.countersOf(campaign.id);
-    const { template, ...rest } = campaign;
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="recipients-${req.params.id}.csv"`);
+    res.send(csv);
+  } catch (err) {
+    if (campaignFailure(res, err)) return;
+    next(err);
+  }
+});
+
+/** Add numbers to a draft's list, by hand or from a spreadsheet. */
+router.post('/campaigns/:id/recipients', ...admin, async (req, res, next) => {
+  try {
+    const rows = Array.isArray(req.body?.recipients) ? req.body.recipients : [];
+    const added = await campaignService.addRecipients(req.params.id, rows);
 
     res.json({
       success: true,
-      data: {
-        ...withId(rest),
-        ...countersView(counters),
-        template_name: template?.name || null,
-        template,
-      },
+      data: added,
+      message: `${added.recipients.added} number${added.recipients.added === 1 ? '' : 's'} added`,
     });
-  } catch (err) { next(err); }
+  } catch (err) {
+    if (campaignFailure(res, err)) return;
+    next(err);
+  }
 });
 
-/** Who received what. The answer to "which 12 failed, and why". */
-router.get('/campaigns/:id/recipients', ...admin, async (req, res, next) => {
+/** A number added by mistake is removed as easily, until the send starts. */
+router.delete('/campaigns/:id/recipients/:recipientId', ...admin, async (req, res, next) => {
   try {
-    const status = String(req.query.status || '').trim();
-    const take = Math.min(500, Math.max(1, Number(req.query.take) || 100));
-
-    const [rows, counters] = await Promise.all([
-      prisma.whatsAppCampaignRecipient.findMany({
-        where: { campaign_id: req.params.id, ...(status ? { status } : {}) },
-        orderBy: { updated_at: 'desc' },
-        take,
-      }),
-      campaignRunner.countersOf(req.params.id),
-    ]);
-
-    res.json({ success: true, data: { rows: withIds(rows), counts: countersView(counters) } });
-  } catch (err) { next(err); }
+    res.json({
+      success: true,
+      data: await campaignService.removeRecipient(req.params.id, req.params.recipientId),
+      message: 'Recipient removed',
+    });
+  } catch (err) {
+    if (campaignFailure(res, err)) return;
+    next(err);
+  }
 });
 
 // ── Chat bots ───────────────────────────────────────────────────────────────

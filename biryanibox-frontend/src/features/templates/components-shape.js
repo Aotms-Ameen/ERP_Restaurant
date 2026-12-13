@@ -1,3 +1,18 @@
+const VARIABLE = /\{\{\s*([A-Za-z0-9_]+)\s*\}\}/g;
+
+/**
+ * A template's text, with the values a send would put in place of its tokens.
+ * A token with no value stays as it was, so a preview never hides a gap.
+ */
+export function fillTemplate(text, values) {
+  if (typeof text !== 'string') return '';
+
+  return text.replace(VARIABLE, (whole, token) => {
+    const value = String(values?.[token] ?? '').trim();
+    return value ? value : whole;
+  });
+}
+
 /**
  * Meta's components array, read back into the four things a template is.
  *

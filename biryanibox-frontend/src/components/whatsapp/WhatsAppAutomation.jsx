@@ -11,10 +11,11 @@ import {
 } from 'lucide-react';
 import { whatsappAutomationAPI } from '../../services/api';
 import {
-  Pane, Field, INPUT, TEXTAREA, Status, Empty, Loading, Kpi, useLoader, useAction,
+  Pane, Field, INPUT, Status, Empty, Loading, Kpi, useLoader, useAction,
   Flash, Busy, timeAgo, when, prettyPhone,
 } from './ui';
-import { CampaignsPane, ChatBotsPane } from './panes-engagement';
+import { CampaignsPane } from '../../features/campaigns/campaigns-pane';
+import { ChatBotsPane } from './panes-engagement';
 import { TemplatesPane } from '../../features/templates/templates-pane';
 import { InboxPane, AssistantPane, AnalyticsPane } from './panes-inbox';
 
@@ -997,38 +998,21 @@ export default function WhatsAppAutomation({ initialSub, onSubChange }) {
     if (onSubChange) onSubChange(next);
   };
 
-  // One context load serves the shell: connection state for the banners and the
-  // template list the campaign editor needs.
-  const context = useLoader(
-    () => Promise.all([whatsappAutomationAPI.overview(), whatsappAutomationAPI.templates.list()])
-      .then(([overview, templates]) => ({
-        overview: overview.data,
-        templates: templates.data,
-      })),
-    [],
-  );
+  // One context load serves the shell: the connection state behind the banners.
+  // The campaigns pane reads its own options — templates, tags and channel — so
+  // a template synced on its own screen is never stale here.
+  const context = useLoader(() => whatsappAutomationAPI.overview(), []);
 
-  const overview = context.data?.overview;
-  // The list answers with the catalogue payload — connection state, the rows,
-  // and when Meta was last read — so the rows are one level in. `_id` is kept
-  // as an alias because the campaign editor's select still speaks in `_id`.
-  const templates = (context.data?.templates?.templates || []).map((row) => ({ ...row, _id: row.id }));
+  const overview = context.data;
   const account = overview?.account;
   const connected = Boolean(account?.phone_number_id && account?.has_access_token);
-
-  // The campaign editor builds its picker from the same template list the
-  // Templates pane fills, so a sync made there has to be visible here too.
-  const refreshContext = context.reload;
-  useEffect(() => {
-    if (sub === 'campaigns') refreshContext(true);
-  }, [sub, refreshContext]);
 
   const pane = (() => {
     switch (sub) {
       case 'inbox':
         return <InboxPane connected={connected} />;
       case 'campaigns':
-        return <CampaignsPane templates={templates} connected={connected} />;
+        return <CampaignsPane connected={connected} onConnect={() => go('whatsapp')} />;
       case 'templates':
         return <TemplatesPane connected={connected} onConnect={() => go('whatsapp')} />;
       case 'chatbots':

@@ -35,6 +35,13 @@ import { TemplateCard } from './template-card';
 /** Meta serves ninety days; these are the windows worth offering. */
 const WINDOWS = [7, 30, 90];
 
+/**
+ * How often the figures re-read themselves. Meta's rollup is daily, but a click
+ * counter is the number people doubt, so a minute is cheap enough to be honest
+ * and slow enough to stay quiet.
+ */
+const REFRESH_MS = 60_000;
+
 const TONES = {
   ok: { border: 'rgba(22,163,74,0.45)', background: 'var(--gl-success-soft)', color: 'var(--gl-ink)' },
   waiting: { border: 'rgba(217,119,6,0.45)', background: 'var(--gl-warning-soft)', color: 'var(--gl-ink)' },
@@ -53,6 +60,7 @@ export function TemplateDetail({ id, onBack, onEdit, onDeleted, notify }) {
   const [confirming, setConfirming] = useState(false);
   const [removing, setRemoving] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [readAt, setReadAt] = useState(null);
 
   useEffect(() => {
     let active = true;
@@ -63,6 +71,7 @@ export function TemplateDetail({ id, onBack, onEdit, onDeleted, notify }) {
 
         setFacts(row);
         setStats(read);
+        setReadAt(Date.now());
         setError(null);
       })
       .catch((caught) => {
@@ -78,6 +87,28 @@ export function TemplateDetail({ id, onBack, onEdit, onDeleted, notify }) {
       active = false;
     };
   }, [id, days, attempt]);
+
+  /**
+   * The URL-click figure is the number this screen is re-opened for, so it is
+   * read again on its own: every minute while the tab is visible, and once more
+   * the moment it is looked at again. The re-read is quiet — the spinner belongs
+   * to the Refresh button, not to the clock.
+   */
+  useEffect(() => {
+    const tick = () => {
+      if (document.visibilityState !== 'visible') return;
+
+      setAttempt((count) => count + 1);
+    };
+
+    const timer = setInterval(tick, REFRESH_MS);
+    document.addEventListener('visibilitychange', tick);
+
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', tick);
+    };
+  }, []);
 
   async function turnOnInsights() {
     setBusy(true);
@@ -598,7 +629,10 @@ export function TemplateDetail({ id, onBack, onEdit, onDeleted, notify }) {
                 ? `${performance.clicked.toLocaleString()} URL-button ${
                     performance.clicked === 1 ? 'click' : 'clicks'
                   } in these ${windowDays} days.`
-                : `No URL-button clicks in these ${windowDays} days. Meta counts a click only for a URL button, and stops counting reads and clicks seven days after each send.`}
+                : `No URL-button clicks in these ${windowDays} days. Meta counts a click only for a URL button, and stops counting reads and clicks seven days after each send.`}{' '}
+              {readAt
+                ? `Re-read every minute · last at ${clockLabel(readAt)}.`
+                : 'Re-read every minute while this screen is open.'}
             </p>
           </section>
 
@@ -725,6 +759,11 @@ function countSeries(stats, pick) {
     label: shortDate(day.date),
     value: pick(day),
   }));
+}
+
+/** `2:32 pm` — when the figures above were last read from Meta. */
+function clockLabel(at) {
+  return new Date(at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
 }
 
 function shortDate(date) {

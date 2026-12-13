@@ -97,6 +97,23 @@ const request = async (path, options = {}) => {
   return data;
 };
 
+/**
+ * A file rather than an envelope. The campaign report downloads as CSV, so it
+ * cannot go through `request()`, which always parses JSON.
+ */
+const requestBlob = async (path) => {
+  const res = await fetch(joinUrl(path), { headers: headers() });
+
+  if (res.status === 401) {
+    clearAuthOnUnauthorized();
+    throw new Error('401');
+  }
+
+  if (!res.ok) throw new Error('The file could not be downloaded');
+
+  return res.blob();
+};
+
 // ── AUTH ──────────────────────────────────────────────────────────
 export const authAPI = {
   login:          (body)         => request('/auth/login',          { method: 'POST', body: JSON.stringify(body) }),
@@ -589,22 +606,30 @@ export const whatsappAutomationAPI = {
 
   // Campaigns
   //
-  // `send` answers 202 as soon as the audience is queued; the Graph calls happen
-  // in the server's runner afterwards. Progress comes from `get`, whose
-  // counters are derived from the recipient rows, and `recipients` is the list
-  // behind the progress bar.
+  // The AOTMS module's contract: one audience — a list of numbers or the
+  // contacts carrying tags — per-token bindings, and a lifecycle of
+  // start/pause/resume/cancel. `start` answers once the audience is queued; the
+  // Graph calls happen in the server's runner afterwards, and `get` is what the
+  // progress view polls.
   campaigns: {
-    list:   () => request(`${WA}/campaigns`),
-    get:    (id) => request(`${WA}/campaigns/${id}`),
-    create: (body) => waPost('/campaigns', body),
-    update: (id, body) => waPut(`/campaigns/${id}`, body),
-    remove: (id) => waDel(`/campaigns/${id}`),
-    preview: (id) => waPost(`/campaigns/${id}/preview`),
-    send:   (id) => waPost(`/campaigns/${id}/send`),
-    cancel: (id) => waPost(`/campaigns/${id}/cancel`),
-    retry:  (id) => waPost(`/campaigns/${id}/retry`),
-    recipients: (id, status = '') =>
-      request(`${WA}/campaigns/${id}/recipients${status ? `?status=${encodeURIComponent(status)}` : ''}`),
+    options:  () => request(`${WA}/campaigns/options`),
+    audience: (tags = []) => request(
+      `${WA}/campaigns/audience${tags.length ? `?tags=${encodeURIComponent(tags.join(','))}` : ''}`,
+    ),
+    list:     (status = '') => request(`${WA}/campaigns${status ? `?status=${encodeURIComponent(status)}` : ''}`),
+    get:      (id, cursor = '') => request(`${WA}/campaigns/${id}${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`),
+    create:   (body) => waPost('/campaigns', body),
+    update:   (id, body) => waPatch(`/campaigns/${id}`, body),
+    remove:   (id) => waDel(`/campaigns/${id}`),
+    addRecipients:   (id, recipients) => waPost(`/campaigns/${id}/recipients`, { recipients }),
+    removeRecipient: (id, recipientId) => waDel(`/campaigns/${id}/recipients/${recipientId}`),
+    start:    (id) => waPost(`/campaigns/${id}/start`),
+    pause:    (id) => waPost(`/campaigns/${id}/pause`),
+    resume:   (id) => waPost(`/campaigns/${id}/resume`),
+    cancel:   (id) => waPost(`/campaigns/${id}/cancel`),
+    test:     (id, to) => waPost(`/campaigns/${id}/test`, { to }),
+    // The report the PRD asks for, in the shape a spreadsheet opens.
+    recipientsCsv: (id) => requestBlob(`${WA}/campaigns/${id}/recipients.csv`),
   },
 
   // Chat bots

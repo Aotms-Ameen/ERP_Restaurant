@@ -869,6 +869,164 @@ const sendTemplate = async (account, to, template, variables = []) => {
   return payload?.messages?.[0]?.id || null;
 };
 
+/** The four shapes Meta accepts, named after what the file is. */
+const MEDIA_TYPES = ['image', 'video', 'audio', 'document'];
+
+/**
+ * Meta names a file by what it is, not by its extension. Anything that is not a
+ * picture, a video or a voice note travels as a document, which is also the
+ * form the customer's phone offers to save.
+ */
+const mediaTypeOf = (mime) => {
+  const value = String(mime || '').toLowerCase();
+  if (value.startsWith('image/')) return 'image';
+  if (value.startsWith('video/')) return 'video';
+  if (value.startsWith('audio/')) return 'audio';
+  return 'document';
+};
+
+/**
+ * Hands one file to Meta and answers the id a message can then carry.
+ *
+ * This is multipart, so it cannot go through `graphRequest` — that one speaks
+ * JSON only. The id Meta returns is single-use and expires on its own, so the
+ * caller sends the message immediately instead of storing it.
+ */
+const uploadMedia = async (account, { buffer, mime, filename }) => {
+  requireConnected(account);
+  if (!buffer || !buffer.length) throw new WhatsappError('The file is empty', 'MEDIA_EMPTY');
+
+  const url = new URL(graphUrl(graphVersionOf(account), `${account.phone_number_id}/media`));
+  const type = mime || 'application/octet-stream';
+  const form = new FormData();
+  form.set('messaging_product', 'whatsapp');
+  form.set('type', type);
+  form.set('file', new Blob([buffer], { type }), filename || 'file');
+
+  let response;
+  try {
+    response = await fetch(url, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${accessTokenOf(account)}` },
+      body: form,
+      // A file takes longer to leave than a sentence, so this waits longer than
+      // one Graph call does.
+      signal: AbortSignal.timeout(TIMEOUT_MS * 4),
+    });
+  } catch (err) {
+    const reason = err?.name === 'TimeoutError' || err?.name === 'AbortError'
+      ? `no answer within ${(TIMEOUT_MS * 4) / 1000}s`
+      : err?.message || 'unknown network failure';
+    throw new WhatsappError(`Could not upload the file to Meta: ${reason}`, 'META_UNREACHABLE', {
+      transport: true,
+      detail: reason,
+    });
+  }
+
+  const text = await response.text();
+  let payload = null;
+  try { payload = text ? JSON.parse(text) : null; } catch { payload = null; }
+
+  if (!response.ok || !payload?.id) {
+    const detail = payload?.error?.error_data?.details
+      || payload?.error?.message
+      || text.slice(0, 200)
+      || response.statusText;
+    throw new WhatsappError(`Meta rejected the file: ${detail}`, 'META_REJECTED', {
+      httpStatus: response.status,
+      metaCode: payload?.error?.code,
+      detail,
+    });
+  }
+
+  return payload.id;
+};
+
+/**
+ * Sends a file that has already been uploaded. The caption rides on the media
+ * object and is what WhatsApp shows underneath it; a document also carries the
+ * name the customer's download is saved as.
+ */
+const sendMedia = async (account, to, { mediaId, type, caption, filename }) => {
+  requireConnected(account);
+  if (!mediaId) throw new WhatsappError('Upload the file before sending it', 'MEDIA_REQUIRED');
+
+  const kind = MEDIA_TYPES.includes(type) ? type : 'document';
+  const media = { id: mediaId };
+  // A voice note has no caption field — Meta drops the whole message if one is
+  // included — so the typed text is ignored there rather than refused.
+  if (kind !== 'audio' && String(caption || '').trim()) {
+    media.caption = String(caption).trim().slice(0, 1024);
+  }
+  if (kind === 'document') media.filename = String(filename || 'document').slice(0, 240);
+
+  const payload = await graphRequest(`${account.phone_number_id}/messages`, {
+    method: 'POST',
+    token: accessTokenOf(account),
+    version: graphVersionOf(account),
+    body: {
+      messaging_product: 'whatsapp',
+      recipient_type: 'individual',
+      to: normalizePhone(to),
+      type: kind,
+      [kind]: media,
+    },
+  });
+
+  return payload?.messages?.[0]?.id || null;
+};
+
+/**
+ * Fetches one file Meta is holding for the business.
+ *
+ * Two hops: the media id resolves to a CDN address that expires in minutes,
+ * and that address also needs the access token. Both happen here, so neither
+ * the token nor Meta's temporary address is ever handed to a browser.
+ */
+const fetchMedia = async (account, mediaId) => {
+  requireConnected(account);
+  const id = String(mediaId || '').trim();
+  if (!id) throw new WhatsappError('There is no file to fetch', 'MEDIA_REQUIRED');
+
+  const meta = await graphRequest(id, {
+    token: accessTokenOf(account),
+    version: graphVersionOf(account),
+  });
+  if (!meta?.url) {
+    throw new WhatsappError('Meta no longer holds that file', 'MEDIA_GONE');
+  }
+
+  let response;
+  try {
+    response = await fetch(meta.url, {
+      headers: { authorization: `Bearer ${accessTokenOf(account)}` },
+      signal: AbortSignal.timeout(TIMEOUT_MS * 4),
+    });
+  } catch (err) {
+    const reason = err?.name === 'TimeoutError' || err?.name === 'AbortError'
+      ? `no answer within ${(TIMEOUT_MS * 4) / 1000}s`
+      : err?.message || 'unknown network failure';
+    throw new WhatsappError(`Could not download the file from Meta: ${reason}`, 'META_UNREACHABLE', {
+      transport: true,
+      detail: reason,
+    });
+  }
+
+  if (!response.ok) {
+    throw new WhatsappError(`Meta refused the download (${response.status})`, 'MEDIA_GONE', {
+      httpStatus: response.status,
+    });
+  }
+
+  const buffer = Buffer.from(await response.arrayBuffer());
+  return {
+    buffer,
+    size: buffer.length,
+    mime: meta.mime_type || response.headers.get('content-type') || '',
+    filename: meta.file_name || '',
+  };
+};
+
 /**
  * The customer's messages were read by a person, not by a poller: Meta only
  * turns the sender's ticks blue once the number posts this receipt, and it
@@ -1148,6 +1306,10 @@ module.exports = {
   // sending
   sendText,
   sendTemplate,
+  mediaTypeOf,
+  uploadMedia,
+  sendMedia,
+  fetchMedia,
   markReadOnMeta,
   sendTyping,
   listTemplates,

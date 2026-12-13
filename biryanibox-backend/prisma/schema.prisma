@@ -1232,6 +1232,20 @@ model WhatsAppMessage {
   body      String
   // text | template | media | note | ai
   message_type String @default("text")
+  // What the message actually is, in Meta's own vocabulary: text | image |
+  // video | audio | document | sticker | location | contacts | reaction.
+  // `message_type` above stays as this app's coarse bucket.
+  kind String @default("text")
+  // Meta's handle for an attachment. It expires on their side, which is why
+  // the bytes are copied into this workspace's own bucket the first time the
+  // thread asks for them.
+  media_id   String?
+  media_mime String?
+  media_name String?
+  media_size Int?
+  // Object key inside the private whatsapp-media bucket. Null until that copy
+  // has been made, and null forever when Meta no longer holds the file.
+  media_path String?
   // sent | delivered | read | failed | received
   status String @default("sent")
   // Meta's `wamid`, kept so delivery/read receipts in the webhook can be

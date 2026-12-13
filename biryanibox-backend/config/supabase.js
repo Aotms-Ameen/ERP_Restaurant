@@ -18,6 +18,11 @@ const SERVICE_KEY =
 // rendered directly by <img> on the storefront and in the admin panel.
 const MENU_IMAGE_BUCKET = process.env.SUPABASE_MENU_BUCKET || 'menu-images';
 
+// Files customers send on WhatsApp are not public property: they are receipts,
+// photographs and documents. This bucket stays private, and every read is a
+// short-lived signed URL minted by the API for one authenticated operator.
+const WHATSAPP_MEDIA_BUCKET = process.env.SUPABASE_WHATSAPP_BUCKET || 'whatsapp-media';
+
 const isConfigured = Boolean(SUPABASE_URL && SERVICE_KEY);
 
 // Service role: uploads must bypass the bucket's row-level policies. This client
@@ -58,9 +63,78 @@ const ensureMenuImageBucket = async () => {
   return bucketReady;
 };
 
+/**
+ * The private sibling of the bucket above. No `allowedMimeTypes`: a customer's
+ * attachment is whatever WhatsApp let them send, and refusing it here would
+ * lose a file the person has already received.
+ */
+let whatsappBucketReady = null;
+const ensureWhatsAppBucket = async () => {
+  if (!client) throw new Error('Supabase Storage is not configured');
+  if (!whatsappBucketReady) {
+    whatsappBucketReady = (async () => {
+      const { error } = await client.storage.getBucket(WHATSAPP_MEDIA_BUCKET);
+      if (!error) return true;
+
+      const created = await client.storage.createBucket(WHATSAPP_MEDIA_BUCKET, {
+        public: false,
+        fileSizeLimit: '25MB',
+      });
+      if (created.error && !/exist/i.test(created.error.message)) {
+        throw new Error(created.error.message);
+      }
+      return true;
+    })().catch((err) => {
+      whatsappBucketReady = null; // allow a retry on the next write
+      throw err;
+    });
+  }
+  return whatsappBucketReady;
+};
+
+/**
+ * Stores one attachment and answers the object key it was written under.
+ *
+ * Answers null rather than throwing when storage is unconfigured or refuses
+ * the write: a message that already reached the customer must not be reported
+ * as failed because this workspace could not keep its own copy.
+ */
+const putWhatsAppObject = async (path, buffer, mime) => {
+  if (!client || !buffer || !buffer.length) return null;
+  try {
+    await ensureWhatsAppBucket();
+    const { error } = await client.storage.from(WHATSAPP_MEDIA_BUCKET).upload(path, buffer, {
+      contentType: mime || 'application/octet-stream',
+      upsert: true,
+    });
+    if (error) throw new Error(error.message);
+    return path;
+  } catch (err) {
+    console.error('[Storage] WhatsApp attachment could not be stored:', err.message);
+    return null;
+  }
+};
+
+/** A URL that works for one authenticated operator for a few minutes, then stops. */
+const signWhatsAppObject = async (path, seconds = 600) => {
+  if (!client || !path) return null;
+  try {
+    const { data, error } = await client.storage.from(WHATSAPP_MEDIA_BUCKET).createSignedUrl(path, seconds);
+    if (error) throw new Error(error.message);
+    return data?.signedUrl || null;
+  } catch (err) {
+    console.error('[Storage] WhatsApp attachment could not be signed:', err.message);
+    return null;
+  }
+};
+
 module.exports = {
   supabase: client,
   isConfigured,
   MENU_IMAGE_BUCKET,
   ensureMenuImageBucket,
+  WHATSAPP_MEDIA_BUCKET,
+  ensureWhatsAppBucket,
+  putWhatsAppObject,
+  signWhatsAppObject,
 };

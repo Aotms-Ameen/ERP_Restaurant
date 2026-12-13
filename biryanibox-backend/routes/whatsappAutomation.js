@@ -10,6 +10,7 @@
 
 const express = require('express');
 const crypto = require('crypto');
+const multer = require('multer');
 const router = express.Router();
 
 const prisma = require('../config/prisma');
@@ -17,10 +18,31 @@ const { protect, authorize } = require('../middleware/auth');
 const { withId, withIds } = require('../utils/serialize');
 const wa = require('../services/whatsappService');
 const secretBox = require('../utils/secretBox');
+// Attachments are copied into a private bucket, never served from Meta's
+// expiring address.
+const { putWhatsAppObject, signWhatsAppObject, isConfigured: storageConfigured } = require('../config/supabase');
 
 const admin = [protect, authorize('owner', 'manager')];
 const isNotFound = (err) => err && err.code === 'P2025';
 const isDuplicate = (err) => err && err.code === 'P2002';
+
+/** The kinds Meta sends that carry a file this inbox must keep a handle on. */
+const ATTACHMENT_KINDS = new Set(['image', 'video', 'audio', 'document', 'sticker']);
+
+// An attachment arrives in memory and leaves again inside the same request, so
+// nothing is written to this server's disk. 16 MB is Meta's own cap for images,
+// video and audio (documents may be larger, and are refused here instead).
+const attachment = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 16 * 1024 * 1024, files: 1 },
+});
+const singleFile = (req, res, next) => attachment.single('file')(req, res, (err) => {
+  if (!err) return next();
+  const message = err.code === 'LIMIT_FILE_SIZE'
+    ? 'Files are limited to 16 MB'
+    : String(err.message || 'That file could not be read');
+  return res.status(400).json({ success: false, message });
+});
 
 /**
  * Tokens never leave the server — the card only reports whether one exists.
@@ -183,18 +205,35 @@ const recordInbound = async (value, message) => {
     conversation = await prisma.whatsAppConversation.create({ data: { contact_id: contact.id } });
   }
 
+  // Meta names the shape of the message and, for a file, hands over an id that
+  // expires. Both are kept: that id is the only way back to the bytes later,
+  // and dropping it is what used to leave a thread showing "[image]" and
+  // nothing else.
+  const kind = String(message.type || 'text');
+  const attachment = message[kind] && typeof message[kind] === 'object' && !Array.isArray(message[kind])
+    ? message[kind]
+    : null;
+
+  // What the person wrote, if they wrote anything. A file sent without a
+  // caption has no body at all — the thread reads its kind instead of a
+  // placeholder, and the conversation list does the same.
   const body = message.text?.body
     || message.button?.text
     || message.interactive?.button_reply?.title
     || message.interactive?.list_reply?.title
-    || `[${message.type || 'message'}]`;
+    || attachment?.caption
+    || '';
 
   const row = await prisma.whatsAppMessage.create({
     data: {
       conversation_id: conversation.id,
       direction: 'in',
       body: String(body).slice(0, 4000),
-      message_type: message.type === 'text' ? 'text' : 'media',
+      message_type: ATTACHMENT_KINDS.has(kind) ? 'media' : 'text',
+      kind,
+      media_id: attachment?.id || null,
+      media_mime: attachment?.mime_type || null,
+      media_name: attachment?.filename || null,
       status: 'received',
       meta_id: message.id || null,
     },
@@ -1295,14 +1334,102 @@ router.get('/inbox', ...admin, async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+/**
+ * One attachment, opened in the thread.
+ *
+ * The bytes are fetched from Meta once and copied into this workspace's own
+ * private bucket, because Meta's handle for them expires; every later read is
+ * a signed URL that lives for minutes and works only for a signed-in operator.
+ */
+router.get('/inbox/messages/:id/media', ...admin, async (req, res, next) => {
+  try {
+    const message = await prisma.whatsAppMessage.findUnique({
+      where: { id: req.params.id },
+      select: {
+        id: true, kind: true, media_id: true, media_path: true,
+        media_mime: true, media_name: true, media_size: true,
+      },
+    });
+    if (!message) return res.status(404).json({ success: false, message: 'Message not found' });
+    if (!message.media_id && !message.media_path) {
+      return res.status(404).json({ success: false, message: 'That message carries no attachment' });
+    }
+    if (!storageConfigured) {
+      return res.status(503).json({
+        success: false,
+        message: 'Attachment storage is not configured on this server',
+        code: 'STORAGE_MISSING',
+      });
+    }
+
+    const describe = (url, extra = {}) => ({
+      success: true,
+      data: {
+        url,
+        kind: message.kind,
+        mime: extra.mime || message.media_mime,
+        name: extra.name || message.media_name,
+        size: extra.size || message.media_size,
+      },
+    });
+
+    // The copy made earlier, when there is one. This is the common path: only
+    // the first look at a message ever talks to Meta.
+    if (message.media_path) {
+      const url = await signWhatsAppObject(message.media_path);
+      if (url) return res.json(describe(url));
+    }
+
+    if (!message.media_id) {
+      return res.status(410).json({ success: false, message: 'Meta no longer holds that file', code: 'MEDIA_GONE' });
+    }
+
+    const account = await wa.getAccount();
+    if (!wa.canSend(account)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Connect the WhatsApp number to open attachments',
+        code: 'NOT_CONNECTED',
+      });
+    }
+
+    const file = await wa.fetchMedia(account, message.media_id);
+    // Keyed by the message, so two customer files both called "invoice.pdf"
+    // never overwrite each other.
+    const path = await putWhatsAppObject(
+      `${message.id}/${message.media_name || 'attachment'}`,
+      file.buffer,
+      file.mime,
+    );
+    if (!path) {
+      return res.status(503).json({ success: false, message: 'The file could not be stored', code: 'STORAGE_MISSING' });
+    }
+
+    await prisma.whatsAppMessage.update({
+      where: { id: message.id },
+      data: { media_path: path, media_mime: file.mime || message.media_mime, media_size: file.size },
+    });
+
+    const url = await signWhatsAppObject(path);
+    if (!url) {
+      return res.status(503).json({ success: false, message: 'The file could not be opened', code: 'STORAGE_MISSING' });
+    }
+    return res.json(describe(url, { mime: file.mime, name: message.media_name, size: file.size }));
+  } catch (err) { next(err); }
+});
+
 router.get('/inbox/:id', ...admin, async (req, res, next) => {
   try {
     const conversation = await prisma.whatsAppConversation.findUnique({
       where: { id: req.params.id },
-      include: { contact: true, messages: { orderBy: { created_at: 'asc' }, take: 300 } },
+      // Newest first, so the 300-row cap drops the oldest history rather than
+      // the messages the operator is actually answering. Reading order is put
+      // back below.
+      include: { contact: true, messages: { orderBy: { created_at: 'desc' }, take: 300 } },
     });
     if (!conversation) return res.status(404).json({ success: false, message: 'Conversation not found' });
-    res.json({ success: true, data: withId(conversation) });
+    const { messages, ...rest } = conversation;
+    res.json({ success: true, data: { ...withId(rest), messages: withId(messages.slice().reverse()) } });
   } catch (err) { next(err); }
 });
 
@@ -1437,6 +1564,110 @@ router.post('/inbox/:id/reply', ...admin, async (req, res, next) => {
     } catch (err) {
       if (err.status === 404) return res.status(404).json({ success: false, message: err.message });
       throw err;
+    }
+  } catch (err) { next(err); }
+});
+
+/**
+ * One attachment, uploaded to Meta and then sent as a message.
+ *
+ * The typed text becomes the caption, which is what the customer's phone shows
+ * under the picture or the file. A refusal — the window, the connection, Meta
+ * itself — is written on the row rather than thrown, exactly as a text reply
+ * does, so the thread shows what happened instead of swallowing the attempt.
+ */
+router.post('/inbox/:id/media', ...admin, singleFile, async (req, res, next) => {
+  try {
+    if (!req.file) return res.status(400).json({ success: false, message: 'Attach a file to send' });
+
+    const conversation = await prisma.whatsAppConversation.findUnique({
+      where: { id: req.params.id },
+      include: { contact: true },
+    });
+    if (!conversation) return res.status(404).json({ success: false, message: 'Conversation not found' });
+
+    const caption = String(req.body?.caption || '').trim().slice(0, 1024);
+    const kind = wa.mediaTypeOf(req.file.mimetype);
+    // What the thread shows: the caption when the operator wrote one, the
+    // filename otherwise, so a column of attachments still reads as what was
+    // sent rather than a row of identical placeholders.
+    const label = caption || req.file.originalname;
+
+    const record = async (status, { metaId = null, error = null, path = null } = {}) => {
+      const row = await prisma.whatsAppMessage.create({
+        data: {
+          conversation_id: conversation.id,
+          direction: 'out',
+          body: label,
+          message_type: 'media',
+          kind,
+          media_mime: req.file.mimetype || null,
+          media_name: req.file.originalname || null,
+          media_size: req.file.size || null,
+          media_path: path,
+          status,
+          error,
+          meta_id: metaId,
+        },
+      });
+      await prisma.whatsAppConversation.update({
+        where: { id: conversation.id },
+        data: { last_message_at: new Date() },
+      });
+      return row;
+    };
+
+    const account = await wa.getAccount();
+    if (!wa.canSend(account)) {
+      const row = await record('failed', { error: 'WhatsApp is not connected' });
+      return res.status(201).json({
+        success: true,
+        data: { message: withId(row), delivered: false, error: 'WhatsApp is not connected' },
+      });
+    }
+
+    // Media is a free-form message like any other, so it obeys the same window.
+    const lastInbound = await prisma.whatsAppMessage.findFirst({
+      where: { conversation_id: conversation.id, direction: 'in' },
+      orderBy: { created_at: 'desc' },
+      select: { created_at: true },
+    });
+    const windowOpen = Boolean(lastInbound)
+      && Date.now() - new Date(lastInbound.created_at).getTime() < CUSTOMER_WINDOW_MS;
+
+    if (!windowOpen) {
+      const error = 'Outside the 24-hour window — send an approved template instead.';
+      const row = await record('failed', { error });
+      return res.status(201).json({ success: true, data: { message: withId(row), delivered: false, error } });
+    }
+
+    try {
+      const mediaId = await wa.uploadMedia(account, {
+        buffer: req.file.buffer,
+        mime: req.file.mimetype,
+        filename: req.file.originalname,
+      });
+      const metaId = await wa.sendMedia(account, conversation.contact.phone, {
+        mediaId,
+        type: kind,
+        caption,
+        filename: req.file.originalname,
+      });
+      // Keep our own copy as well, so the thread can show this file again long
+      // after Meta's handle for it has expired. A storage failure never
+      // downgrades a message the customer already received.
+      const path = await putWhatsAppObject(
+        `${conversation.id}/${Date.now()}-${req.file.originalname}`,
+        req.file.buffer,
+        req.file.mimetype,
+      );
+      const row = await record('sent', { metaId, path });
+      return res.status(201).json({ success: true, data: { message: withId(row), delivered: true } });
+    } catch (err) {
+      console.error('[WhatsApp] Attachment send failed:', err.message);
+      const error = String(err.message || 'The file could not be sent').slice(0, 300);
+      const row = await record('failed', { error });
+      return res.status(201).json({ success: true, data: { message: withId(row), delivered: false, error } });
     }
   } catch (err) { next(err); }
 });

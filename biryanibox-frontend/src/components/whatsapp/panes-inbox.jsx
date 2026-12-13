@@ -1,7 +1,7 @@
 // Automation → Inbox, AI Assistant, Analytics.
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ArrowLeft, Bot, Check, CheckCheck, Inbox, MessageSquare, Send, Sparkles, User, BarChart3, RefreshCw, Search,
+  ArrowLeft, Bot, Check, CheckCheck, FileText, Image as ImageIcon, Inbox, MessageSquare, Paperclip, Send, Sparkles, User, BarChart3, RefreshCw, Search, X,
 } from 'lucide-react';
 import { whatsappAutomationAPI } from '../../services/api';
 import {
@@ -16,6 +16,63 @@ const FILTERS = [
   { value: 'unread', label: 'Unread' },
   { value: 'read', label: 'Read' },
 ];
+
+/**
+ * What the conversation list says for a message whose body is empty because it
+ * was a file. The stored body is the caption alone, so the list needs its own
+ * word for the kind.
+ */
+const KIND_LABELS = {
+  image: 'Photo',
+  video: 'Video',
+  audio: 'Voice message',
+  document: 'Document',
+  sticker: 'Sticker',
+  location: 'Location',
+  contacts: 'Contact card',
+  reaction: 'Reaction',
+};
+
+/** True when there are bytes behind this bubble that can be opened. */
+const hasAttachment = (message) => Boolean(message.media_id || message.media_path);
+
+/**
+ * A file inside a bubble. The address is minted per view and expires in
+ * minutes, so it is asked for once when the bubble appears and never reused:
+ * the token that would let anyone fetch it directly stays on the server.
+ */
+const MediaAttachment = ({ message }) => {
+  const [link, setLink] = useState(null);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    let alive = true;
+    whatsappAutomationAPI.inbox.media(message._id)
+      .then((answer) => { if (alive) setLink(answer.data); })
+      .catch(() => { if (alive) setFailed(true); });
+    return () => { alive = false; };
+  }, [message._id]);
+
+  if (failed) return <span className="wa-media wa-media--down">The attachment could not be opened.</span>;
+  if (!link?.url) return <span className="wa-media wa-media--loading">Opening the attachment…</span>;
+
+  if (link.kind === 'image' || link.kind === 'sticker') {
+    return <img className="wa-media wa-media--image" src={link.url} alt={link.name || 'Attachment'} loading="lazy" />;
+  }
+  if (link.kind === 'video') {
+    return <video className="wa-media wa-media--video" src={link.url} controls preload="metadata" />;
+  }
+  if (link.kind === 'audio') {
+    return <audio className="wa-media wa-media--audio" src={link.url} controls preload="metadata" />;
+  }
+
+  return (
+    <a className="wa-media wa-media--file" href={link.url} target="_blank" rel="noreferrer">
+      <FileText size={13} />
+      <span>{link.name || 'Open the file'}</span>
+    </a>
+  );
+};
 
 /** One bubble. Failed sends keep their reason instead of a delivery tick. */
 const Bubble = ({ message }) => {
@@ -34,6 +91,18 @@ const Bubble = ({ message }) => {
           <div style={{ fontSize: 9.5, fontWeight: 800, letterSpacing: '0.08em', textTransform: 'uppercase', color: 'var(--gl-accent-hover)', marginBottom: 4 }}>
             <Sparkles size={10} style={{ display: 'inline', marginRight: 3 }} /> Assistant
           </div>
+        )}
+        {/* A file opens in place of the word for it; anything this deployment
+            cannot reach falls back to a quiet label rather than a broken box. */}
+        {hasAttachment(message) ? (
+          <MediaAttachment message={message} />
+        ) : (
+          message.message_type === 'media' && (
+            <div className="gl-row" style={{ gap: 5, marginBottom: 3, color: 'var(--gl-ink-muted)', flexWrap: 'nowrap' }}>
+              <Paperclip size={11} />
+              <span style={{ fontSize: 9.5, fontWeight: 800, letterSpacing: '0.07em', textTransform: 'uppercase' }}>attachment</span>
+            </div>
+          )
         )}
         {message.body}
         <div className="gl-row" style={{ gap: 6, justifyContent: 'flex-end', flexWrap: 'nowrap', marginTop: 4 }}>
@@ -116,7 +185,7 @@ const ConversationRow = ({ row, active, onOpen }) => {
             <span style={{ fontSize: 9.5, color: 'var(--gl-ink-faint)', flexShrink: 0 }}>{timeAgo(row.last_message_at)}</span>
           </span>
           <span style={{ display: 'block', fontSize: 11.5, color: 'var(--gl-ink-muted)', marginTop: 2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-            {row.last_message?.direction === 'out' ? 'You: ' : ''}{row.last_message?.body || 'No messages yet'}
+            {row.last_message?.direction === 'out' ? 'You: ' : ''}{row.last_message?.body || KIND_LABELS[row.last_message?.kind] || 'No messages yet'}
           </span>
           <span className="gl-row" style={{ gap: 6, marginTop: 4, flexWrap: 'nowrap' }}>
             <span className="gl-mono" style={{ fontSize: 10 }}>{prettyPhone(row.contact?.phone)}</span>
@@ -129,6 +198,17 @@ const ConversationRow = ({ row, active, onOpen }) => {
       </span>
     </button>
   );
+};
+
+/** Meta's own ceiling for pictures, video and voice notes. */
+const MAX_FILE_BYTES = 16 * 1024 * 1024;
+
+/** A filename the picker chose, described the way a person reads it. */
+const fileSize = (bytes) => {
+  const value = Number(bytes) || 0;
+  if (value < 1024) return `${value} B`;
+  if (value < 1024 * 1024) return `${Math.round(value / 1024)} KB`;
+  return `${(value / (1024 * 1024)).toFixed(1)} MB`;
 };
 
 export const InboxPane = ({ connected }) => {
@@ -147,6 +227,9 @@ export const InboxPane = ({ connected }) => {
   const { busy, flash, setFlash, run } = useAction();
   const scroller = useRef(null);
   const area = useRef(null);
+  const picker = useRef(null);
+  // The file waiting to go out with the draft, if one was chosen.
+  const [attachment, setAttachment] = useState(null);
   /** When we last told Meta an operator was typing; it drops the bubble on its own. */
   const announced = useRef(0);
 
@@ -205,6 +288,10 @@ export const InboxPane = ({ connected }) => {
     // A new thread has not been announced as typing yet.
     announced.current = 0;
     setTypingSent(false);
+    // A file belongs to one thread: switching cuts it loose rather than
+    // attaching it to whoever gets opened next.
+    setAttachment(null);
+    if (picker.current) picker.current.value = '';
     try {
       const answer = await whatsappAutomationAPI.inbox.get(id);
       setThread(answer.data);
@@ -240,21 +327,46 @@ export const InboxPane = ({ connected }) => {
 
   const send = async () => {
     const body = text.trim();
-    if (!body) return;
-    const result = await run(() => whatsappAutomationAPI.inbox.reply(activeId, body));
-    if (result) {
-      setText('');
-      if (result.delivered === false) setFlash({ tone: 'bad', text: `Saved, but Meta refused it: ${result.error}` });
-      openThread(activeId);
-      reload(true);
+    if (!body && !attachment) return;
+
+    // A file is sent as media, with whatever was typed as its caption; text
+    // alone goes down the reply path.
+    const answer = attachment
+      ? await run(() => whatsappAutomationAPI.inbox.sendMedia(activeId, attachment, body))
+      : await run(() => whatsappAutomationAPI.inbox.reply(activeId, body));
+
+    if (!answer) return;
+
+    // The route answers { success, data } and `run` hands back the whole body,
+    // so the delivery verdict sits one level down.
+    const result = answer.data || {};
+
+    setText('');
+    setAttachment(null);
+    if (picker.current) picker.current.value = '';
+    if (result.delivered === false) setFlash({ tone: 'bad', text: `Saved, but Meta refused it: ${result.error}` });
+    openThread(activeId);
+    reload(true);
+  };
+
+  /** The picker's answer: one file, held until Send, never uploaded on choose. */
+  const pick = (event) => {
+    const chosen = event.target.files?.[0] || null;
+    if (chosen && chosen.size > MAX_FILE_BYTES) {
+      setFlash({ tone: 'bad', text: 'Files are limited to 16 MB.' });
+      event.target.value = '';
+      return;
     }
+    setAttachment(chosen);
+    area.current?.focus();
   };
 
   const askAssistant = async () => {
-    const result = await run(() => whatsappAutomationAPI.inbox.aiReply(activeId));
-    if (result) {
+    const answer = await run(() => whatsappAutomationAPI.inbox.aiReply(activeId));
+    if (answer) {
+      const result = answer.data || {};
       if (result.delivered === false) setFlash({ tone: 'bad', text: `Draft saved, not delivered: ${result.error}` });
-      else setFlash({ tone: 'ok', text: `Reply written by ${result.provider}` });
+      else setFlash({ tone: 'ok', text: `Reply written by ${result.provider || 'the assistant'}` });
       openThread(activeId);
       reload(true);
     }
@@ -431,9 +543,47 @@ export const InboxPane = ({ connected }) => {
                   WhatsApp is not connected — replies are saved but will not be delivered.
                 </p>
               )}
-              {/* One bar: the field and the send button share a single rounded
+              {/* The file waiting to go out. It sits above the bar so the
+                  draft stays typed text, and Send is the one action that
+                  carries it — a picture with no caption is still a message. */}
+              {attachment && (
+                <div className="wa-composer__file">
+                  {attachment.type.startsWith('image/') ? <ImageIcon size={13} /> : <FileText size={13} />}
+                  <span className="wa-composer__file-name">{attachment.name}</span>
+                  <span className="wa-composer__file-size">{fileSize(attachment.size)}</span>
+                  <button
+                    type="button"
+                    onClick={() => { setAttachment(null); if (picker.current) picker.current.value = ''; }}
+                    aria-label="Remove the attachment"
+                    title="Remove the attachment"
+                  >
+                    <X size={12} />
+                  </button>
+                </div>
+              )}
+
+              {/* One bar: attach, the field and send share a single rounded
                   frame, so a draft reads like the message it becomes. */}
               <div className="wa-composer">
+                <input
+                  ref={picker}
+                  className="wa-composer__picker"
+                  type="file"
+                  accept="image/*,video/*,audio/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv"
+                  onChange={pick}
+                  aria-hidden="true"
+                  tabIndex={-1}
+                />
+                <button
+                  type="button"
+                  className="wa-composer__attach"
+                  onClick={() => picker.current?.click()}
+                  disabled={busy}
+                  aria-label="Attach a picture or a file"
+                  title="Attach a picture or a file"
+                >
+                  <Paperclip size={15} />
+                </button>
                 <textarea
                   ref={area}
                   className="wa-composer__input"
@@ -444,16 +594,16 @@ export const InboxPane = ({ connected }) => {
                     if (e.target.value.trim()) announceTyping();
                   }}
                   onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } }}
-                  placeholder="Type a reply…"
+                  placeholder={attachment ? 'Add a caption…' : 'Type a reply…'}
                   aria-label="Reply to this conversation"
                 />
                 <button
                   type="button"
                   className="wa-composer__send"
                   onClick={send}
-                  disabled={busy || !text.trim()}
-                  aria-label="Send reply"
-                  title="Send reply"
+                  disabled={busy || (!text.trim() && !attachment)}
+                  aria-label={attachment ? 'Send the attachment' : 'Send reply'}
+                  title={attachment ? 'Send the attachment' : 'Send reply'}
                 >
                   {busy ? <Busy busy /> : <Send size={15} />}
                 </button>
@@ -470,7 +620,11 @@ export const InboxPane = ({ connected }) => {
                   <Sparkles size={12} /> Suggest
                 </button>
                 <span style={{ fontSize: 9.5, color: typingSent ? 'var(--gl-success)' : 'var(--gl-ink-faint)' }}>
-                  {typingSent ? 'Customer sees typing…' : 'Enter sends · Shift+Enter adds a line'}
+                  {typingSent
+                    ? 'Customer sees typing…'
+                    : attachment
+                      ? 'Enter sends the file · the caption travels with it'
+                      : 'Enter sends · Shift+Enter adds a line'}
                 </span>
               </div>
             </div>

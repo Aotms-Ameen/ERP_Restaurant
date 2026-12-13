@@ -578,8 +578,19 @@ export const whatsappAutomationAPI = {
     list:     (status = '') => request(`${WA}/inbox${status ? `?status=${status}` : ''}`),
     get:      (id) => request(`${WA}/inbox/${id}`),
     reply:    (id, text) => waPost(`/inbox/${id}/reply`, { text }),
+    // A file leaves as multipart so the browser owns the boundary; whatever is
+    // typed becomes the caption WhatsApp shows underneath it.
+    sendMedia: (id, file, caption = '') => {
+      const form = new FormData();
+      form.append('file', file, file.name);
+      if (caption.trim()) form.append('caption', caption.trim());
+      return request(`${WA}/inbox/${id}/media`, { method: 'POST', body: form });
+    },
     aiReply:  (id) => waPost(`/inbox/${id}/ai-reply`),
     markRead: (id) => waPost(`/inbox/${id}/read`),
+    // One attachment, opened in the thread. The answer carries a signed URL that
+    // lives for minutes, so it is never cached by the caller.
+    media:    (messageId) => request(`${WA}/inbox/messages/${messageId}/media`),
     // "typing…" in the customer's chat; throttled by the caller.
     typing:   (id) => waPost(`/inbox/${id}/typing`),
     update:   (id, body) => waPatch(`/inbox/${id}`, body),

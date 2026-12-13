@@ -47,6 +47,7 @@ That produces the routes:
 | `/dashboard?tab=automation` | Overview |
 | `/dashboard?tab=automation&sub=inbox` | Inbox |
 | `/dashboard?tab=automation&sub=campaigns` | Campaigns |
+| `/dashboard?tab=automation&sub=leads` | Leads |
 | `/dashboard?tab=automation&sub=templates` | Templates |
 | `/dashboard?tab=automation&sub=chatbots` | Chat bots |
 | `/dashboard?tab=automation&sub=assistant` | AI Assistant |
@@ -69,19 +70,22 @@ module.
 
 | File | Lines | Exports |
 |---|---|---|
-| `WhatsAppAutomation.jsx` | 1067 | `AUTOMATION_SUBS`, default shell |
-| `panes-engagement.jsx` | 1248 | `TemplatesPane` (91), `campaignNumbers` (632), `ProgressBar` (650), `CampaignDetail` (692), `CampaignsPane` (801), `ChatBotsPane` (1108) |
-| `panes-inbox.jsx` | 1859 | `InboxPane` (530), `AssistantPane` (1548), `AnalyticsPane` (1707) + 10 internal helpers |
-| `ui.jsx` | 244 | `Pane`, `Kpi`, `Field`, `INPUT`/`SELECT`/`TEXTAREA`, `Toggle`, `Status`, `Empty`, `Loading`, `Flash`, `useLoader`, `useAction`, `Busy`, `timeAgo`, `when`, `useNow`, `countdown`, `prettyPhone` |
-| `services/api.js` | `whatsappAutomationAPI` @ 526 | the whole client surface |
+| `whatsapp/WhatsAppAutomation.jsx` | 1060 | `AUTOMATION_SUBS`, default shell, `OverviewPane`, `WhatsAppPane`, `TeamPane`, `ProfilePane` |
+| `whatsapp/panes-inbox.jsx` | 1859 | `InboxPane` (530), `AssistantPane` (1548), `AnalyticsPane` (1707) + 10 internal helpers |
+| `whatsapp/ui.jsx` | 244 | `Pane`, `Kpi`, `Field`, `INPUT`/`SELECT`/`TEXTAREA`, `Toggle`, `Status`, `Empty`, `Loading`, `Flash`, `useLoader`, `useAction`, `Busy`, `timeAgo`, `when`, `useNow`, `countdown`, `prettyPhone` |
+| `features/templates/` | 16 files | `TemplatesPane` — the builder, detail, preview, charts, language and rule helpers |
+| `features/campaigns/` | 11 files | `CampaignsPane` — form, recipient editor, spreadsheet import, detail, preview |
+| `features/chatbots/` | 8 files, 1515 | `ChatbotsPane` — the flow builder: cards, rules, preview, media library |
+| `features/leads/` | 2 files | `LeadsPane` |
+| `services/api.js` | `whatsappAutomationAPI` @ 543 | the whole client surface |
 
 `panes-inbox.jsx` also holds the rendering primitives for a thread: `hasAttachment`,
 `previewOf`, `mergePage`, `MediaAttachment`, `QuotedRef`, `Bubble`, `initials`, `dayKey`,
 `dayLabel`, `ConversationRow`, `fileSize`, `TemplateSheet`.
 
-Why four files and not ten: the split is by *transport*, not by menu item. Engagement panes
-are plain CRUD forms; the inbox owns a stream, a poll, optimistic rows and drafts; the shell
-owns the account and the wizard.
+The split is by *transport*, not by menu item: panes that own a stream, a poll, optimistic
+rows or a draft document live in their own folder under `features/`; the inbox keeps its own
+file because its transport is the largest; the shell owns the account and the wizard.
 
 ---
 
@@ -393,14 +397,45 @@ builder now carries it all the way to Meta and back.
 
 ---
 
-## 11. ChatBotsPane
+## 11. ChatbotsPane — the flow builder
 
-- List of bots: name, keyword, `enabled` toggle, hit count, edit / delete.
-- **New**: name, keyword, `trigger_type`, reply.
-- The toggle PATCHes immediately — disabling a bot takes effect on the next inbound message
-  without a save.
-- `trigger_type` offers the stored values; only `keyword` has behaviour. The pane does not
-  pretend otherwise.
+`features/chatbots/` — 8 files. The screen edits **one document** (`{rootCardId,
+returnCardId, handoffMessage, cards[], rules[]}`) and saves it whole, because a bot is a tree
+and a tree saved card-by-card can be observed half-written.
+
+| File | Lines | Role |
+|---|---|---|
+| `chatbots-pane.jsx` | 356 | state, load, save/discard, welcome settings, layout |
+| `model.js` | 246 | the client half of the document: limits, normalisers, `withoutCard`, `reorderCards`, `shapeNote`, `usesList` |
+| `api.js` | 36 | `fetchFlow`, `saveFlow`, `fetchLibrary`, `uploadMedia`, `removeMedia` |
+| `components/cards-panel.jsx` | 117 | the card list: order, Entry/Returning badges, delete |
+| `components/card-editor.jsx` | 291 | one card: heading, pictures, files, body, options |
+| `components/rules-panel.jsx` | 167 | keyword rules: triggers, target card, per-rule on/off |
+| `components/media-field.jsx` | 158 | picker + upload into the public library |
+| `components/card-preview.jsx` | 144 | the WhatsApp bubble, drawn in WhatsApp's own colours |
+
+State: `draft` and `saved` are two copies of the same document, and
+`dirty = JSON.stringify(draft) !== JSON.stringify(saved)`. That one comparison drives the
+"Unsaved changes" badge and the Discard/Save pair — no per-field dirty flags to fall out of
+step.
+
+Loading is `Promise.all([fetchFlow(), fetchLibrary().catch(() => [])])`: a storage outage
+costs the owner the image picker, not the builder. `stored: false` renders a draft **derived
+from the legacy keyword bots**, with a note saying so, so the first visit shows the bot the
+workspace already has rather than a blank canvas.
+
+The layout is a two-column grid — `minmax(0,1.35fr) minmax(300px,1fr)` — with cards and the
+editor on the left and the sticky preview, rules and library on the right. On a narrow screen
+the columns stack; the preview goes last because it is the least actionable.
+
+Saving is one `PUT /bots/flow`. A refusal is the server's sentence, verbatim, in the flash
+banner — `flowProblem` was written to be read by a person, so the client never paraphrases
+it.
+
+Deleting a card asks first and drops every reference to it (`withoutCard`): a button whose
+only job was to open it disappears, it is removed from every `cards` run, a rule that replied
+with it is removed, and it stops being the entry or returning card. The alternative — a
+pointer to a card nobody can see — is exactly what the save validator would refuse.
 
 ---
 
@@ -505,6 +540,7 @@ templates.uploadHeader(id, file) / headerMedia(id)
 campaigns.list() / get(id) / create() / update(id) / remove(id)
 campaigns.preview(id) / send(id) / cancel(id) / retry(id) / recipients(id, status)
 bots.list() / create() / update(id) / remove(id)
+bots.flow() / saveFlow(flow)      bots.media.list() / upload(file) / remove(path)
 contacts.list(search) / create() / update(id) / remove(id) / import(contacts)
 inbox.list({limit,before,status}) / get(id, before) / reply(id, text, quotedId)
 inbox.sendMedia(formData)      inbox.note(id, text)          inbox.updateNote(id, noteId, text)
@@ -525,7 +561,9 @@ query-string token with the same secret and the same user lookup.
 
 - Every colour, radius and shadow is a `.gl-*` token from `src/styles/glass-system.css` /
   `tokens.css`. No pane hard-codes a hex value except the error text `#b91c1c`, which is the
-  established danger tone in the design system.
+  established danger tone in the design system — and `card-preview.jsx`, which draws
+  WhatsApp's own bubble (canvas `#e6dfd6`, bubble `#ffffff`, ink `#111b21`) on purpose: the
+  point of that panel is to look like the customer's phone, not like the dashboard.
 - The palette is the module's white glassmorphism: `#FFFFFF` surfaces, `#F8FAFC` sunken,
   `#EA580C` accent. `--gl-ink-strong` / `--gl-ink-faint` / `--gl-line` do the typographic
   hierarchy.
@@ -541,8 +579,8 @@ query-string token with the same secret and the same user lookup.
 
 ## 17. Performance notes
 
-Measured: production build exit 0, **2051 modules, 22.3 s**. `WhatsAppAutomation` is bundled
-in the `dashboard` chunk (`vite.config.js` `manualChunks`), so it costs nothing on the
+Measured: production build exit 0, **2093 modules**. `WhatsAppAutomation` is bundled
+in the `dashboard` chunk (`vite.config.js` `manualChunks`, 667 kB), so it costs nothing on the
 customer-facing routes.
 
 In the running app, on the local API with an empty database: every pane rendered with
@@ -584,9 +622,15 @@ Where it will strain:
 | Template validation | Validate on a 2-placeholder body → "1 thing to fix…" plus inline "Give one sample value for each of the 2 placeholders"; after filling samples → "Meta should accept this template"; an IMAGE header with no file → error on `header_media_path` |
 | Approved template is read-only | Edit on an approved row → one disabled fieldset (7 of 7 controls match `:disabled`), Save draft and Submit disabled, "Duplicate as draft" offered; a new draft stays fully editable |
 | No Meta write | the template checks used Save draft / Validate / duplicate / delete only; the real number and the approved `insternship` template were never submitted to or messaged |
+| Bot flow round-trip | `botFlow.save` → `botFlow.read` returned 2 cards, the entry card, 1 button and the hand-off line; deleting the row took `read` back to `stored:false` |
+| Bot flow refuses a dead end | a rule with no trigger → "A rule has no trigger, so no customer message can ever fire it."; a rule pointing at a missing card → "A rule replies with a card that is not part of this flow."; the stored flow was unchanged both times |
+| Bot media library | uploaded a 70-byte PNG to `cards/`, listed it, deleted it (list back to 0), and the guard refused `elsewhere/x.png` with "That file is not part of the card library" |
+| Bot routes are declared before `/bots/:id` | `router.stack` order: GET/PUT `/bots/flow` and the three media routes, then GET/POST `/bots`, then PUT/DELETE `/bots/:id` |
+| Frontend build | `npm run build` exit 0, 2093 modules, `dist/assets/dashboard-*.js` 667 kB |
 
-Not exercised in a browser: the SSE stream with a real inbound delivery, and media
-rendering for an attachment Meta actually hosts.
+Not exercised in a browser: the SSE stream with a real inbound delivery, media
+rendering for an attachment Meta actually hosts, and the bot builder's own screen — that one
+is verified by the build, the service round-trip and the route table above, not by clicks.
 
 ---
 

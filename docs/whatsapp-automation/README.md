@@ -1,7 +1,7 @@
 # WhatsApp Automation — Biryani Box ERP
 
 The WhatsApp automation surface of the Biryani Box ERP: one Meta Cloud API number per
-restaurant workspace, with a live inbox, templates, campaigns, keyword bots, an AI
+restaurant workspace, with a live inbox, templates, campaigns, a card-flow chat bot, an AI
 assistant, analytics, connection management, team labels and a business profile.
 
 It is not a separate application. It is a module inside the existing owner/manager
@@ -24,24 +24,28 @@ panel, mounted at `?tab=automation&sub=<section>` and served by one Express rout
 
 | File | Lines | Responsibility |
 |---|---|---|
-| `routes/whatsappAutomation.js` | 2805 | The entire HTTP surface — 70 routes across 13 sections |
+| `routes/whatsappAutomation.js` | 2819 | The entire HTTP surface — 80 route handlers across 13 sections |
 | `services/whatsappCampaignRunner.js` | 479 | Campaign drain loop — claim, pace, retry, counters, resume |
 | `services/whatsappService.js` | 1377 | The Graph client: secrets, checks, sending, AI |
+| `services/botFlow.js` | 697 | The chat-bot document — cards, rules, validation, tap routing, snapshots |
+| `services/botRender.js` | 228 | Card → buttons, list, or numbered text |
+| `services/whatsappBotFlow.js` | 295 | Flow persistence, the public card-media library, sending |
 | `services/whatsappTemplateRules.js` | 233 | Meta's template rules, checked before the call |
 | `services/whatsappTemplateSubmit.js` | 221 | Template submission, header handle, verdict sync |
 | `services/whatsappReceipts.js` | 94 | Background repair job: stale receipts + subscription repair |
 | `utils/secretBox.js` | 91 | AES-256-GCM sealing for the three credentials |
 | `utils/inboxBus.js` | 42 | In-process fan-out for the inbox SSE stream |
 | `server.js` | — | Raw body parser for the webhook, router mount, startup warnings, job start |
-| `prisma/schema.prisma` | — | 10 `WhatsApp*` models, 8 dedicated migrations |
+| `prisma/schema.prisma` | — | 12 `WhatsApp*` models, 15 dedicated migrations |
 
 ### Frontend — `biryanibox-frontend/src/`
 
 | File | Lines | Responsibility |
 |---|---|---|
-| `components/whatsapp/WhatsAppAutomation.jsx` | 1067 | Shell, sub-nav, Overview, WhatsApp wizard, Team, Profile |
+| `components/whatsapp/WhatsAppAutomation.jsx` | 1060 | Shell, sub-nav, Overview, WhatsApp wizard, Team, Profile |
 | `components/whatsapp/panes-inbox.jsx` | 1859 | Inbox thread UI, AI assistant, analytics |
-| `components/whatsapp/panes-engagement.jsx` | 1248 | Templates (builder), campaigns (progress, spend, countdown, recipient detail), chat bots |
+| `features/templates/`, `features/campaigns/`, `features/leads/` | 16 + 11 + 2 files | Templates (builder), campaigns (progress, spend, countdown, recipient detail), leads |
+| `features/chatbots/` | 1515 across 8 files | Chat bots: the flow builder, cards/rules panels, WhatsApp preview, media library |
 | `components/whatsapp/ui.jsx` | 244 | Pane, Kpi, Field, inputs, Toggle, Status, hooks |
 | `services/api.js` | `whatsappAutomationAPI` @ 526 | The typed client for every automation surface |
 | `pages/Dashboard.jsx` | — | Sidebar entry, `?tab=`/`?sub=` deep links, render branch |
@@ -61,7 +65,7 @@ Meta number. "Gap" means the behaviour does not exist yet and is scoped in
 | 2 | Inbox | `inbox` | 15 routes | `InboxPane` (1018 ln) | **Live** — SSE, cursor paging, media, notes, reactions, quoting, template send, AI reply |
 | 3 | Campaigns | `campaigns` | 10 routes | `CampaignsPane` | **Live** — queued sends, per-recipient progress, unschedule, spend estimate, live countdown, cancel, retry, resume |
 | 4 | Templates | `templates` | 11 routes | `TemplatesPane` | **Live** — builder + rules, submit for review, media header, verdict sync, duplicate |
-| 5 | Chat bots | `chatbots` | 4 routes | `ChatBotsPane` | **Live** — keyword match on inbound, reply queued as AI message |
+| 5 | Chat bots | `chatbots` | 9 routes | `ChatBotsPane` (`features/chatbots/`) | **Live** — card flow, keyword rules, tap routing, hand-off, public media library. Legacy keyword rows answer until the first save |
 | 6 | AI Assistant | `assistant` | 3 routes | `AssistantPane` | **Live (provider optional)** — see gap 3 |
 | 7 | Analytics | `analytics` | 1 route | `AnalyticsPane` | **Live** — windowed totals, series, breakdowns |
 | 8 | WhatsApp | `whatsapp` | 13 routes | `WhatsAppPane` (495 ln) | **Live (needs a number)** — 3-stage wizard, 8 checks |
@@ -130,7 +134,7 @@ Meta → POST /webhook (raw body)
                                      else SIGNATURE_INVALID (403)
   → recordInbound: upsert contact, reopen conversation, append message, bump unread
   → statuses[] → update delivered/read counters
-  → auto-reply: enabled bot keyword match, else AI when configured
+  → auto-reply: the saved card flow (tap → rule → greeting), else the legacy keyword rows, else AI
   → 200 always (so Meta never replays)
 ```
 

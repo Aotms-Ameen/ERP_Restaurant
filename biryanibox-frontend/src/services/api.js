@@ -633,11 +633,68 @@ export const whatsappAutomationAPI = {
   },
 
   // Chat bots
+  //
+  // `flow` is the whole authored bot — cards, rules and its settings — saved in
+  // one document. The keyword rows under it are the shape the module shipped
+  // with: they are read once to seed the first draft, and answer only until
+  // that draft is saved.
   bots: {
     list:   () => request(`${WA}/bots`),
     create: (body) => waPost('/bots', body),
     update: (id, body) => waPut(`/bots/${id}`, body),
     remove: (id) => waDel(`/bots/${id}`),
+    flow:   () => request(`${WA}/bots/flow`),
+    saveFlow: (flow) => waPut('/bots/flow', { flow }),
+    // Card pictures and files live in their own public bucket: Meta fetches the
+    // link when it delivers the card, so it cannot be private.
+    media: {
+      list:   () => request(`${WA}/bots/flow/media`),
+      upload: (file) => {
+        const form = new FormData();
+        form.append('file', file, file.name);
+        return request(`${WA}/bots/flow/media`, { method: 'POST', body: form });
+      },
+      // A key contains slashes, so it rides as a query parameter.
+      remove: (path) => waDel(`/bots/flow/media?path=${encodeURIComponent(path)}`),
+    },
+  },
+
+  // AI assistant
+  //
+  // One assistant per number, and the number is the account. `state` is the
+  // whole screen in one read; every write answers with that same shape, so a
+  // save never leaves a stale panel behind. `ask` answers from the indexed
+  // material without sending anything to a customer.
+  //
+  // Indexing here is synchronous: a source is READY or FAILED before the
+  // response returns, so the screen does not poll for it.
+  ai: {
+    state:      () => request(`${WA}/ai`),
+    // Name, description, instructions, reply ceiling and escalation words in
+    // one body — a partial send would make "unchanged" and "cleared" alike.
+    save:       (body) => waPut('/ai/assistant', body),
+    activate:   () => waPost('/ai/assistant/activate'),
+    deactivate: () => waPost('/ai/assistant/deactivate'),
+    replyMode:  (body) => waPut('/ai/reply-mode', body),
+    note:       (body) => waPost('/ai/sources/text', body),
+    // The browser owns the multipart boundary; the file is the only field.
+    upload: (file) => {
+      const form = new FormData();
+      form.append('file', file, file.name);
+      return request(`${WA}/ai/sources/file`, { method: 'POST', body: form });
+    },
+    // A new version of one file; the older row answers until this one is READY.
+    replace: (id, file) => {
+      const form = new FormData();
+      form.append('file', file, file.name);
+      return request(`${WA}/ai/sources/${id}/file`, { method: 'PUT', body: form });
+    },
+    remove:     (id) => waDel(`/ai/sources/${id}`),
+    retry:      (id) => waPost(`/ai/sources/${id}/retry`),
+    download:   (id) => request(`${WA}/ai/sources/${id}/download`),
+    ask:        (question) => waPost('/ai/ask', { question }),
+    // `kind`/`status` filters and the `cursor` are the endpoint's own paging.
+    runs:       (query = '') => request(`${WA}/ai/runs${query ? `?${query}` : ''}`),
   },
 
   // Contacts

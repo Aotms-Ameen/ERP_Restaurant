@@ -21,6 +21,9 @@ const wa = require('../services/whatsappService');
 const campaignRunner = require('../services/whatsappCampaignRunner');
 const campaignService = require('../services/whatsappCampaigns');
 const leadService = require('../services/whatsappLeads');
+const botFlow = require('../services/botFlow');
+const botFlowService = require('../services/whatsappBotFlow');
+const aiAgent = require('../services/aiAgent');
 const templateLibrary = require('../services/whatsappTemplateLibrary');
 const templateMedia = require('../services/whatsappTemplateMedia');
 const templateSend = require('../services/whatsappTemplateSend');
@@ -307,6 +310,15 @@ const recordInbound = async (value, message) => {
       : '')
     || '';
 
+  // An interactive reply names the button or row that was tapped, next to the
+  // title the thread shows. The title is enough to read the message; the id is
+  // what lets the card router answer the menu the customer actually saw, even
+  // after the owner has renamed the button under it.
+  const reply = message.interactive?.button_reply || message.interactive?.list_reply || null;
+  const payload = reply?.id
+    ? { tap: { id: String(reply.id), title: String(reply.title || '') } }
+    : null;
+
   // A reply quotes an earlier message. Meta only returns that message's wamid,
   // so it is resolved back to the row the thread already shows.
   let quotedId = null;
@@ -331,6 +343,7 @@ const recordInbound = async (value, message) => {
       quoted_id: quotedId,
       status: 'received',
       meta_id: message.id || null,
+      ...(payload ? { payload } : {}),
     },
   });
 
@@ -339,35 +352,82 @@ const recordInbound = async (value, message) => {
     data: { unread: { increment: 1 }, status: 'open', last_message_at: new Date() },
   });
 
-  return { contact, conversation, row, body: String(body), isNewContact: !existing };
+  return { contact, conversation, row, body: String(body), payload, isNewContact: !existing };
 };
 
-/** Bot first (deterministic), assistant second, nothing when both are off. */
-const autoReply = async ({ contact, conversation, body, isNewContact }) => {
+/**
+ * Bot first (deterministic), assistant second, nothing when both are off.
+ *
+ * Once the workspace has saved a card flow, that flow owns the reply path: a tap
+ * is answered by the card it came from, a keyword rule by its card, and anything
+ * else by the assistant — or, when there is none, by the flow's greeting. Until
+ * the first save the keyword bots this module shipped with keep answering, so
+ * nothing about the customer's experience changes behind the owner's back.
+ */
+const autoReply = async ({ contact, conversation, row, body, payload, isNewContact }) => {
   const settings = await ensureSettings();
   if (!settings.auto_reply && !settings.ai_enabled) return null;
+
+  // A card asked for a person. The bot stays quiet on this thread until the
+  // pause lapses; an operator's own reply lifts it sooner.
+  if (conversation.bot_paused_until && new Date(conversation.bot_paused_until).getTime() > Date.now()) {
+    return null;
+  }
 
   const account = await wa.getAccount();
   // The same gate every other send path uses: a number id and a token that still
   // opens. Replying into a disconnected account only produces failed rows.
   if (!wa.canSend(account)) return null;
 
-  let text = null;
-  let type = 'text';
+  const { flow, stored } = await botFlowService.read();
 
-  if (settings.auto_reply) {
+  if (stored && settings.auto_reply) {
+    // What we sent to this thread, newest first. A tap is answered by the menu
+    // it was drawn on, even when that menu is no longer the latest message.
+    const outbound = await prisma.whatsAppMessage.findMany({
+      where: { conversation_id: conversation.id, direction: 'out' },
+      orderBy: { created_at: 'desc' },
+      take: 20,
+      select: { payload: true },
+    });
+
+    const turn = botFlow.cardTurn({
+      body,
+      payload: payload || row?.payload || null,
+      outbound: outbound.map((sent) => sent.payload),
+      flow,
+    });
+
+    if (turn.kind !== 'none') {
+      return botFlowService.perform({ account, contact, conversation, flow, turn });
+    }
+
+    const matched = botFlow.ruleReply(flow, body);
+    if (matched) {
+      return botFlowService.perform({
+        account,
+        contact,
+        conversation,
+        flow,
+        turn: { kind: 'card', flow, card: matched.card },
+      });
+    }
+  }
+
+  // The keyword bots, exactly as they ran before cards existed.
+  if (!stored && settings.auto_reply) {
     const bot = isNewContact
       ? await prisma.whatsAppBot.findFirst({ where: { enabled: true, trigger_type: 'new_contact' } })
         || await wa.matchBot(body)
       : await wa.matchBot(body);
 
     if (bot) {
-      text = bot.reply;
       await prisma.whatsAppBot.update({ where: { id: bot.id }, data: { hits: { increment: 1 } } });
+      return botFlowService.sendLine({ account, contact, conversation, text: bot.reply });
     }
   }
 
-  if (!text && settings.ai_enabled) {
+  if (settings.ai_enabled) {
     // Internal notes are excluded: they are the team talking about the
     // customer, and feeding them to the model risks echoing one back.
     const history = await prisma.whatsAppMessage.findMany({
@@ -376,37 +436,46 @@ const autoReply = async ({ contact, conversation, body, isNewContact }) => {
       take: 10,
       select: { direction: true, body: true },
     });
-    const answer = await wa.aiReply({
-      question: body,
-      settings,
-      history: history.reverse(),
-      businessName: account.business_name,
-    });
-    text = answer.text;
-    type = 'ai';
+
+    // The assistant quotes the indexed material and records what it said. A
+    // failure here must never swallow the customer's message: the error is
+    // logged, and the flow's greeting is what they get instead.
+    let reply = null;
+    try {
+      reply = await aiAgent.reply({
+        question: body,
+        history: history.reverse(),
+        businessName: account.business_name,
+        conversationId: conversation.id,
+        contactPhone: contact.phone,
+      });
+    } catch (err) {
+      console.error('[Assistant] reply could not be produced:', err.message);
+    }
+
+    if (reply?.text) {
+      return botFlowService.sendLine({ account, contact, conversation, text: reply.text, type: 'ai' });
+    }
   }
 
-  if (!text) return null;
+  // Nothing matched. A stored flow still has an honest answer: its greeting,
+  // which is the returning-customer card for someone who has written before.
+  if (stored && settings.auto_reply) {
+    const greetingId = isNewContact ? flow.rootCardId : (flow.returnCardId || flow.rootCardId);
+    const card = greetingId ? flow.cards.find((rowAt) => rowAt.id === greetingId) : null;
 
-  let metaId = null;
-  let status = 'sent';
-  let error = null;
-  try {
-    metaId = await wa.sendText(account, contact.phone, text);
-  } catch (err) {
-    status = 'failed';
-    error = err.message;
+    if (card) {
+      return botFlowService.perform({
+        account,
+        contact,
+        conversation,
+        flow,
+        turn: { kind: 'card', flow, card },
+      });
+    }
   }
 
-  await prisma.whatsAppMessage.create({
-    data: { conversation_id: conversation.id, direction: 'out', body: text, message_type: type, status, error, meta_id: metaId },
-  });
-  await prisma.whatsAppConversation.update({
-    where: { id: conversation.id },
-    data: { last_message_at: new Date() },
-  });
-
-  return { text, status };
+  return null;
 };
 
 /** Meta names the account in every delivery: the WABA on the entry, the phone
@@ -1080,20 +1149,28 @@ router.put('/settings', ...admin, async (req, res, next) => {
 /** The AI screen needs its own read: switches plus what the model will be told. */
 router.get('/ai', ...admin, async (req, res, next) => {
   try {
-    const [settings, account, aiMessages] = await Promise.all([
+    const [settings, account, aiMessages, assistant] = await Promise.all([
       ensureSettings(),
       wa.getAccount(),
       prisma.whatsAppMessage.count({ where: { message_type: 'ai', direction: 'out' } }),
+      aiAgent.state(),
     ]);
     res.json({
       success: true,
       data: {
+        // The legacy block still answers when the assistant has no material,
+        // so it keeps being reported until the owner retires it by hand.
         settings: withId(settings),
         configured: wa.aiConfigured(),
         provider: wa.aiVendor()?.name || null,
         business_name: account.business_name || '',
+        business_number: account.display_phone_number || '',
         ai_messages_sent: aiMessages,
         knowledge_chars: (settings.knowledge || '').length,
+        available: assistant.available,
+        assistant: withId(assistant.assistant),
+        sources: withIds(assistant.sources),
+        usage: assistant.usage,
       },
     });
   } catch (err) { next(err); }
@@ -1117,6 +1194,183 @@ router.post('/ai/test', ...admin, async (req, res, next) => {
         detail: answer.detail || null,
       },
     });
+  } catch (err) { next(err); }
+});
+
+// ── The assistant's material, reply mode and activity ───────────────────────
+//
+// `GET /ai` above is the screen's one read; these are its edits. Every write
+// answers with the state the screen should now show, so a save never leaves a
+// stale panel behind. Ordering is safe: no `/ai/:id` route exists.
+
+// The assistant's own upload limit. It is separate from the inbox's 16 MB
+// because its copy promises 25 MB, and a limit a screen states must be true.
+const assistantUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 25 * 1024 * 1024, files: 1 },
+});
+
+const sourceSingle = (req, res, next) => assistantUpload.single('file')(req, res, (err) => {
+  if (!err) return next();
+  const message = err.code === 'LIMIT_FILE_SIZE'
+    ? 'Files are limited to 25 MB'
+    : String(err.message || 'That file could not be read');
+  return res.status(400).json({ success: false, message });
+});
+
+/** A refusal from the assistant carries its own status and code. */
+const assistantFailure = (res, err) => {
+  if (!(err instanceof aiAgent.AssistantError)) return false;
+  res.status(err.status).json({
+    success: false,
+    message: err.message,
+    ...(err.code ? { code: err.code } : {}),
+  });
+  return true;
+};
+
+const sendAssistantState = async (res, message) => {
+  const next = await aiAgent.state();
+  res.json({ success: true, data: withId(next), message });
+};
+
+router.put('/ai/assistant', ...admin, async (req, res, next) => {
+  try {
+    await aiAgent.save(req.body || {});
+    await sendAssistantState(res, 'Assistant saved');
+  } catch (err) {
+    if (assistantFailure(res, err)) return;
+    next(err);
+  }
+});
+
+router.post('/ai/assistant/activate', ...admin, async (req, res, next) => {
+  try {
+    await aiAgent.setActive(true);
+    await sendAssistantState(res, 'Assistant is answering');
+  } catch (err) {
+    if (assistantFailure(res, err)) return;
+    next(err);
+  }
+});
+
+router.post('/ai/assistant/deactivate', ...admin, async (req, res, next) => {
+  try {
+    await aiAgent.setActive(false);
+    await sendAssistantState(res, 'Assistant paused');
+  } catch (err) {
+    if (assistantFailure(res, err)) return;
+    next(err);
+  }
+});
+
+/** Who gets an automatic reply. The server stores digits, and answers with them. */
+router.put('/ai/reply-mode', ...admin, async (req, res, next) => {
+  try {
+    await aiAgent.replyMode({ mode: req.body?.mode, numbers: req.body?.numbers });
+    await sendAssistantState(res, 'Reply mode saved');
+  } catch (err) {
+    if (assistantFailure(res, err)) return;
+    next(err);
+  }
+});
+
+/** A note the owner typed. `text` is the material; `title` is its label. */
+router.post('/ai/sources/text', ...admin, async (req, res, next) => {
+  try {
+    const source = await aiAgent.addNote({ title: req.body?.title, text: req.body?.text });
+    res.status(201).json({ success: true, data: withId(source), message: 'Note added and indexed' });
+  } catch (err) {
+    if (assistantFailure(res, err)) return;
+    next(err);
+  }
+});
+
+router.post('/ai/sources/file', ...admin, sourceSingle, async (req, res, next) => {
+  try {
+    if (!req.file) return res.status(400).json({ success: false, message: 'Choose a file to upload' });
+
+    const source = await aiAgent.addFile({
+      buffer: req.file.buffer,
+      mime: req.file.mimetype,
+      filename: req.file.originalname,
+    });
+
+    res.status(201).json({ success: true, data: withId(source), message: 'File uploaded and indexed' });
+  } catch (err) {
+    if (assistantFailure(res, err)) return;
+    next(err);
+  }
+});
+
+/** A new version of one file; the older copy answers until this one is READY. */
+router.put('/ai/sources/:id/file', ...admin, sourceSingle, async (req, res, next) => {
+  try {
+    if (!req.file) return res.status(400).json({ success: false, message: 'Choose a file to upload' });
+
+    const source = await aiAgent.replaceFile(req.params.id, {
+      buffer: req.file.buffer,
+      mime: req.file.mimetype,
+      filename: req.file.originalname,
+    });
+
+    res.json({ success: true, data: withId(source), message: 'New version uploaded' });
+  } catch (err) {
+    if (assistantFailure(res, err)) return;
+    next(err);
+  }
+});
+
+router.delete('/ai/sources/:id', ...admin, async (req, res, next) => {
+  try {
+    await aiAgent.remove(req.params.id);
+    await sendAssistantState(res, 'Source removed');
+  } catch (err) {
+    if (assistantFailure(res, err)) return;
+    next(err);
+  }
+});
+
+router.post('/ai/sources/:id/retry', ...admin, async (req, res, next) => {
+  try {
+    const source = await aiAgent.retry(req.params.id);
+    res.json({ success: true, data: withId(source), message: 'Queued again' });
+  } catch (err) {
+    if (assistantFailure(res, err)) return;
+    next(err);
+  }
+});
+
+/** A short-lived link to the original file; the bytes are never made public. */
+router.get('/ai/sources/:id/download', ...admin, async (req, res, next) => {
+  try {
+    res.json({ success: true, data: await aiAgent.downloadUrl(req.params.id) });
+  } catch (err) {
+    if (assistantFailure(res, err)) return;
+    next(err);
+  }
+});
+
+/** The playground: an answer with citations, sent nowhere. */
+router.post('/ai/ask', ...admin, async (req, res, next) => {
+  try {
+    res.json({ success: true, data: await aiAgent.ask({ question: req.body?.question }) });
+  } catch (err) {
+    if (assistantFailure(res, err)) return;
+    next(err);
+  }
+});
+
+/** The activity table: newest first, a page at a time. */
+router.get('/ai/runs', ...admin, async (req, res, next) => {
+  try {
+    const page = await aiAgent.runs({
+      kind: req.query.kind,
+      status: req.query.status,
+      limit: req.query.limit,
+      cursor: req.query.cursor,
+    });
+    res.json({ success: true, data: page });
   } catch (err) { next(err); }
 });
 
@@ -1492,6 +1746,82 @@ router.delete('/campaigns/:id/recipients/:recipientId', ...admin, async (req, re
 });
 
 // ── Chat bots ───────────────────────────────────────────────────────────────
+//
+// `/bots/flow` is declared before `/bots/:id` on purpose: Express matches in
+// declaration order, so the id route would otherwise receive "flow" as an id.
+
+/** Turns a refused save into its own status instead of a generic 500. */
+const flowFailure = (res, err) => {
+  if (!(err instanceof botFlowService.BotFlowError)) return false;
+  res.status(err.status).json({ success: false, message: err.message });
+  return true;
+};
+
+router.get('/bots/flow', ...admin, async (req, res, next) => {
+  try {
+    // Deliberately not passed through `withId`: the flow is one JSON document,
+    // and an `_id` added to every card, button and rule would be written back
+    // into it on the next save.
+    res.json({ success: true, data: await botFlowService.read() });
+  } catch (err) { next(err); }
+});
+
+router.put('/bots/flow', ...admin, async (req, res, next) => {
+  try {
+    res.json({ success: true, data: await botFlowService.save(req.body), message: 'Bot saved' });
+  } catch (err) {
+    if (flowFailure(res, err)) return;
+    next(err);
+  }
+});
+
+/** What a card may attach: the shapes Meta delivers and Storage may hold. */
+const BOT_MEDIA_MIME = new Set([
+  'image/jpeg', 'image/png', 'image/webp', 'image/avif',
+  'application/pdf', 'video/mp4', 'video/3gpp',
+]);
+
+router.post('/bots/flow/media', ...admin, singleFile, async (req, res, next) => {
+  try {
+    if (!req.file) return res.status(400).json({ success: false, message: 'Choose a file to upload' });
+    if (!BOT_MEDIA_MIME.has(String(req.file.mimetype || '').toLowerCase())) {
+      return res.status(400).json({ success: false, message: 'Pictures, PDFs and videos only' });
+    }
+
+    res.status(201).json({
+      success: true,
+      data: await botFlowService.uploadMedia({
+        buffer: req.file.buffer,
+        mime: req.file.mimetype,
+        filename: req.file.originalname,
+      }),
+    });
+  } catch (err) {
+    if (flowFailure(res, err)) return;
+    next(err);
+  }
+});
+
+router.get('/bots/flow/media', ...admin, async (req, res, next) => {
+  try {
+    res.json({ success: true, data: await botFlowService.listMedia() });
+  } catch (err) { next(err); }
+});
+
+/** The path is a query parameter because a key contains slashes. */
+router.delete('/bots/flow/media', ...admin, async (req, res, next) => {
+  try {
+    await botFlowService.removeMedia(req.query.path);
+    res.json({ success: true, message: 'File deleted' });
+  } catch (err) {
+    if (flowFailure(res, err)) return;
+    next(err);
+  }
+});
+
+// The keyword bots the module shipped with. Nothing new is authored here — the
+// builder turns these rows into the first draft of a card flow — but the rows
+// keep answering until that draft is saved, so the screens and the old API stay.
 
 router.get('/bots', ...admin, async (req, res, next) => {
   try {
@@ -2051,7 +2381,12 @@ const sendReply = async ({ conversationId, text, type, quotedId = null }) => {
       meta_id: metaId,
     },
   });
-  await prisma.whatsAppConversation.update({ where: { id: conversation.id }, data: { last_message_at: new Date() } });
+  await prisma.whatsAppConversation.update({
+    where: { id: conversation.id },
+    // An operator answering ends any hand-off. The bot does not resume talking
+    // over a person who is already in the thread.
+    data: { last_message_at: new Date(), bot_paused_until: null },
+  });
   // Every send path lands here, including the assistant, so one announcement
   // covers a reply typed in this tab and one typed in another.
   announce(conversation.id);

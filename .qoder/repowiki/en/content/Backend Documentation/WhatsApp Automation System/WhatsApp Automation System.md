@@ -20,6 +20,11 @@
 - Added connection-status, forced-check, verify-token rotation, subscription resubscribe, and dedicated connection endpoints.
 - Updated the frontend wizard to show the eight-check verdict, poll for Meta's handshake, rotate verify tokens, test the webhook, and display live stats.
 - Enforced the 24-hour free-text reply window in the reply engine and gated auto-replies on `canSend()`.
+- Introduced a full campaign management system with audience sources (list or segment), personalization variables, URL button support, opt-in compliance, pause/resume/cancel lifecycle, recipient tracking, CSV export, and cost estimation through Meta template analytics.
+- Integrated Supabase media handling for template samples and inbox attachments, replacing local disk storage with private bucket objects and signed URLs.
+- Consolidated legacy `whatsappTemplateRules.js` and `whatsappTemplateSubmit.js` services into the new `whatsappTemplateLibrary`, `whatsappTemplatePayload`, `whatsappTemplateSend`, `whatsappTemplateAnalytics`, and `whatsappTemplateMedia` modules.
+- Refactored API routes under `/templates`, `/campaigns`, `/bots`, `/contacts`, `/leads`, and `/ai` with comprehensive validation, error mapping, and typed responses.
+- Enhanced the React admin interface with campaign creation, audience selection, variable editing, recipient management, progress tracking, and accessibility improvements across panes.
 
 ## Table of Contents
 1. [Introduction](#introduction)
@@ -37,6 +42,8 @@ This document explains the WhatsApp Automation System embedded in the Biryani Bo
 
 The current implementation uses a secure, ordered connection workflow: credentials are validated against Meta before any row is written, secrets are stored as AES-256-GCM ciphertext, webhook signatures are verified with per-account keys, and the UI distinguishes details, webhook, and live stages rather than treating a saved token as proof of delivery. A 24-hour reply rule gates free-text responses, and a cached liveness check keeps the sidebar chip responsive without hammering Graph.
 
+The system now includes a complete campaign management layer with audience segmentation, personalization variables, URL buttons, opt-in confirmation, pause/resume control, recipient-level tracking, CSV export, and integrated Meta template analytics for cost estimation. Template handling has been consolidated into dedicated service modules with Supabase-backed media storage, and the frontend provides a full campaign builder with accessibility improvements.
+
 ## Project Structure
 The automation feature spans four main layers:
 
@@ -51,55 +58,78 @@ graph TB
 subgraph "Frontend"
 WAUI["WhatsAppAutomation.jsx"]
 APIClient["api.js<br/>whatsappAutomationAPI"]
+CampaignPane["campaigns-pane.jsx"]
+TemplatesPane["templates-pane.jsx"]
 end
 subgraph "Express Backend"
 Server["server.js"]
 Routes["routes/whatsappAutomation.js"]
 Service["services/whatsappService.js"]
 SecretBox["utils/secretBox.js"]
+CampaignRunner["services/whatsappCampaignRunner.js"]
+CampaignService["services/whatsappCampaigns.js"]
+LeadService["services/whatsappLeads.js"]
+TemplateLibrary["services/whatsappTemplateLibrary.js"]
+TemplateMedia["services/whatsappTemplateMedia.js"]
+TemplateSend["services/whatsappTemplateSend.js"]
+TemplateAnalytics["services/whatsappTemplateAnalytics.js"]
 end
 subgraph "Data & External APIs"
 DB["Postgres via Prisma"]
 Meta["Meta Cloud API"]
+Supabase["Supabase Storage"]
 AI["OpenAI / OpenRouter"]
 end
 WAUI --> APIClient
+CampaignPane --> APIClient
+TemplatesPane --> APIClient
 APIClient --> Server
 Server --> Routes
 Routes --> Service
 Routes --> SecretBox
+Routes --> CampaignRunner
+Routes --> CampaignService
+Routes --> LeadService
+Routes --> TemplateLibrary
+Routes --> TemplateMedia
+Routes --> TemplateSend
+Routes --> TemplateAnalytics
 Service --> Meta
 Service --> DB
-Routes --> DB
 Service --> AI
+TemplateLibrary --> Supabase
+TemplateMedia --> Supabase
+Routes --> DB
 ```
 
 **Diagram sources**
 - [server.js:44-86](file://biryanibox-backend/server.js#L44-L86)
-- [whatsappAutomation.js:11-20](file://biryanibox-backend/routes/whatsappAutomation.js#L11-L20)
-- [whatsappService.js:10-13](file://biryanibox-backend/services/whatsappService.js#L10-L13)
+- [whatsappAutomation.js:11-33](file://biryanibox-backend/routes/whatsappAutomation.js#L11-L33)
+- [whatsappService.js:10-20](file://biryanibox-backend/services/whatsappService.js#L10-L20)
 - [secretBox.js:1-92](file://biryanibox-backend/utils/secretBox.js#L1-L92)
 - [WhatsAppAutomation.jsx:1-17](file://biryanibox-frontend/src/components/whatsapp/WhatsAppAutomation.jsx#L1-L17)
 - [api.js:489-571](file://biryanibox-frontend/src/services/api.js#L489-L571)
 
 **Section sources**
 - [server.js:44-86](file://biryanibox-backend/server.js#L44-L86)
-- [whatsappAutomation.js:1-20](file://biryanibox-backend/routes/whatsappAutomation.js#L1-L20)
-- [whatsappService.js:1-13](file://biryanibox-backend/services/whatsappService.js#L1-L13)
+- [whatsappAutomation.js:1-33](file://biryanibox-backend/routes/whatsappAutomation.js#L1-L33)
+- [whatsappService.js:1-20](file://biryanibox-backend/services/whatsappService.js#L1-L20)
 - [secretBox.js:1-92](file://biryanibox-backend/utils/secretBox.js#L1-L92)
 - [WhatsAppAutomation.jsx:1-30](file://biryanibox-frontend/src/components/whatsapp/WhatsAppAutomation.jsx#L1-L30)
 - [api.js:489-571](file://biryanibox-frontend/src/services/api.js#L489-L571)
 
 ## Core Components
-- **Express route module**: Provides protected admin endpoints and a public Meta webhook. It normalizes requests, validates inputs, persists data through Prisma, delegates Meta and AI calls to the service layer, and now implements the complete connect, status, rotation, subscribe, and webhook-probe workflows.
+- **Express route module**: Provides protected admin endpoints and a public Meta webhook. It normalizes requests, validates inputs, persists data through Prisma, delegates Meta and AI calls to the service layer, and now implements the complete connect, status, rotation, subscribe, webhook-probe, template, campaign, bot, contact, lead, and AI workflows.
 - **WhatsApp service**: Encapsulates Meta Graph calls, phone normalization, the eight-field verification pipeline, sealed secret migration, liveness caching, token rotation, subscription management, text/template sending, business profile updates, and AI reply logic with a knowledge fallback.
+- **Template library services**: Consolidated template management including `whatsappTemplateLibrary` for catalog operations, `whatsappTemplatePayload` for message building, `whatsappTemplateSend` for sending, `whatsappTemplateAnalytics` for performance metrics, and `whatsappTemplateMedia` for Supabase-backed file handling.
+- **Campaign management services**: `whatsappCampaigns` owns audience rules, recipient tracking, and send lifecycle; `whatsappCampaignRunner` handles batch processing and resume capability; `whatsappLeads` manages contact imports and spreadsheet processing.
 - **Secret box utility**: Provides AES-256-GCM envelope encryption for storing sensitive credentials like Meta App Secrets, access tokens, and verify tokens, with automatic key derivation from environment variables.
-- **React admin UI**: Renders overview, connection, inbox, templates, campaigns, bots, assistant, analytics, team, and profile panes. The connection pane now shows the ordered verification verdict, polls for Meta's handshake, rotates verify tokens, tests the webhook, and displays live delivery metrics.
-- **Shared API client**: Centralizes base URL, authorization headers, error handling, and typed helper methods for every automation endpoint, including the new connection and status helpers.
-- **Prisma schema**: Defines the Postgres models used by the automation module, including the expanded `WhatsAppAccount` model with sealed token columns, graph version, webhook proof, event counters, liveness cache, token expiry, and failure reason.
+- **React admin UI**: Renders overview, connection, inbox, templates, campaigns, bots, assistant, analytics, team, and profile panes. The connection pane now shows the ordered verification verdict, polls for Meta's handshake, rotates verify tokens, tests the webhook, and displays live delivery metrics. The campaign pane provides full audience selection, variable editing, recipient management, and progress tracking.
+- **Shared API client**: Centralizes base URL, authorization headers, error handling, and typed helper methods for every automation endpoint, including the new connection, status, check, webhook probe, rotation, subscription, template, campaign, and analytics helpers.
+- **Prisma schema**: Defines the Postgres models used by the automation module, including the expanded `WhatsAppAccount` model with sealed token columns, graph version, webhook proof, event counters, liveness cache, token expiry, and failure reason, plus new `WhatsAppCampaign` and `WhatsAppCampaignRecipient` models.
 
 **Section sources**
-- [whatsappAutomation.js:20-23](file://biryanibox-backend/routes/whatsappAutomation.js#L20-L23)
+- [whatsappAutomation.js:20-33](file://biryanibox-backend/routes/whatsappAutomation.js#L20-L33)
 - [whatsappService.js:18-34](file://biryanibox-backend/services/whatsappService.js#L18-L34)
 - [secretBox.js:1-92](file://biryanibox-backend/utils/secretBox.js#L1-L92)
 - [WhatsAppAutomation.jsx:19-30](file://biryanibox-frontend/src/components/whatsapp/WhatsAppAutomation.jsx#L19-L30)
@@ -116,6 +146,8 @@ The system follows a layered request flow:
 5. For connection, the service runs eight ordered checks against Meta before writing anything.
 6. Liveness is cached and refreshed only when the TTL expires or the operator forces a re-check.
 7. Inbound messages arrive at the public webhook, are deduplicated, verified using per-account secrets, recorded, and may trigger auto-replies within the 24-hour window.
+8. Campaigns are created with audience sources, personalization variables, and URL buttons, then run asynchronously with pause/resume capability and recipient-level tracking.
+9. Templates are managed through consolidated services with Supabase media storage and Meta integration for approval status and analytics.
 
 ```mermaid
 sequenceDiagram
@@ -126,7 +158,10 @@ participant Server as "server.js"
 participant Router as "whatsappAutomation.js"
 participant SecretBox as "secretBox.js"
 participant Service as "whatsappService.js"
+participant TemplateLib as "whatsappTemplateLibrary.js"
+participant CampaignSvc as "whatsappCampaigns.js"
 participant Meta as "Meta Cloud API"
+participant Supabase as "Supabase Storage"
 participant AI as "OpenAI/OpenRouter"
 participant DB as "Postgres (Prisma)"
 Browser->>WAUI : Open Automation tab
@@ -147,7 +182,28 @@ Meta-->>Service : Phone and business facts
 Service->>DB : Seal and store cipher columns
 Service-->>Router : Verdict with checks
 Router-->>Client : Checks, summary, fresh account
-Note over Browser,Meta : Inbound customer message
+Note over Browser,Meta : Template upload and submission
+WAUI->>Client : POST /whatsapp-automation/templates/media
+Client->>Server : Multipart image upload
+Server->>Router : Template media handler
+Router->>TemplateLib : uploadMedia(file)
+TemplateLib->>Supabase : Store file in private bucket
+Supabase-->>TemplateLib : Object key and signed URL
+TemplateLib->>Meta : Upload template sample
+Meta-->>TemplateLib : Handle reference
+TemplateLib-->>Router : Media result
+Router-->>Client : Signed URL and handle
+Note over Browser,Meta : Campaign creation and execution
+WAUI->>Client : POST /whatsapp-automation/campaigns
+Client->>Server : Campaign payload with audience and variables
+Server->>Router : Campaign create handler
+Router->>CampaignSvc : create(campaign)
+CampaignSvc->>DB : Create campaign and recipients
+CampaignSvc->>Meta : Validate template and opt-in
+Meta-->>CampaignSvc : Approval status
+CampaignSvc-->>Router : Created campaign
+Router-->>Client : Campaign with recipients
+Note over Browser,Meta : Webhook delivery and receipt
 Meta->>Server : POST /whatsapp-automation/webhook (raw body)
 Server->>Router : Webhook handler
 Router->>DB : Resolve account by phone/waba id
@@ -215,12 +271,18 @@ The route module now implements:
 - New endpoints for cached status, forced check, webhook probe, verify-token rotation, and subscription resubscribe.
 - Deterministic keyword-bot matching before AI replies.
 - Robust error mapping for Prisma not-found, duplicate errors, and `WhatsappError` verdicts.
+- Complete template management endpoints with media upload, submission, analytics, and deletion.
+- Full campaign lifecycle endpoints including creation, audience management, start/pause/resume/cancel, testing, and CSV export.
+- Contact import and management with spreadsheet processing.
+- Bot CRUD operations with keyword matching.
+- AI assistant settings and test endpoints.
 
 Webhook processing:
 - Verifies optional HMAC signature using per-account `app_secret_cipher` decrypted via `secretBox.open()`.
 - Stamps delivery proof immediately, then deduplicates by `meta_id`.
 - Records inbound messages, upserts contacts and conversations, bumps unread counters, and triggers auto-reply.
 - Updates delivery/read/failure statuses from Meta receipts.
+- Applies template status updates from Meta's insights feed.
 
 Auto-reply logic:
 - If keyword bots are enabled, matches first.
@@ -495,6 +557,7 @@ The service layer centralizes:
 - Text and template sending with per-call version resolution.
 - Business profile push.
 - AI vendor detection, prompt assembly, fallback answer generation, and degraded-mode behavior.
+- Template catalog operations, media upload, analytics retrieval, and insights management.
 
 Important characteristics:
 - All Graph calls use a configurable base URL and per-account graph version.
@@ -502,6 +565,7 @@ Important characteristics:
 - Errors carry machine-readable codes such as `META_UNREACHABLE`, `META_REJECTED`, `WHATSAPP_NOT_CONNECTED`, `SECRET_UNREADABLE`, and `ENCRYPTION_KEY_MISSING`.
 - AI replies fall back to stored knowledge lines when no provider is configured or the model fails.
 - `canSend()` is the non-throwing gate used by auto-reply, campaign, and profile paths.
+- Template operations integrate with Supabase for media storage and Meta for approval status.
 
 ```mermaid
 classDiagram
@@ -534,6 +598,10 @@ class WhatsAppService {
 +matchBot(text) Bot?
 +canSend(account) boolean
 +stageOf(row) string
++listMessageTemplates(account, options) Array
++uploadTemplateMedia(params) string
++getTemplateAnalytics(params) Analytics
++enableTemplateInsights(params) boolean
 }
 class Account {
 +string id
@@ -570,9 +638,14 @@ class Reply {
 +string text
 +string detail
 }
+class Analytics {
++Array points
++string currency
+}
 WhatsAppService --> Account : "reads/writes"
 WhatsAppService --> Vendor : "selects"
 WhatsAppService --> Reply : "returns"
+WhatsAppService --> Analytics : "returns"
 WhatsappError <.. WhatsAppService : "throws"
 ```
 
@@ -589,6 +662,10 @@ WhatsappError <.. WhatsAppService : "throws"
 - [whatsappService.js:619-683](file://biryanibox-backend/services/whatsappService.js#L619-L683)
 - [whatsappService.js:685-708](file://biryanibox-backend/services/whatsappService.js#L685-L708)
 - [whatsappService.js:747-798](file://biryanibox-backend/services/whatsappService.js#L747-L798)
+- [whatsappService.js:1184-1222](file://biryanibox-backend/services/whatsappService.js#L1184-L1222)
+- [whatsappService.js:1326-1349](file://biryanibox-backend/services/whatsappService.js#L1326-L1349)
+- [whatsappService.js:1376-1438](file://biryanibox-backend/services/whatsappService.js#L1376-L1438)
+- [whatsappService.js:1447-1454](file://biryanibox-backend/services/whatsappService.js#L1447-L1454)
 
 **Section sources**
 - [whatsappService.js:18-34](file://biryanibox-backend/services/whatsappService.js#L18-L34)
@@ -603,6 +680,10 @@ WhatsappError <.. WhatsAppService : "throws"
 - [whatsappService.js:619-683](file://biryanibox-backend/services/whatsappService.js#L619-L683)
 - [whatsappService.js:685-708](file://biryanibox-backend/services/whatsappService.js#L685-L708)
 - [whatsappService.js:747-798](file://biryanibox-backend/services/whatsappService.js#L747-L798)
+- [whatsappService.js:1184-1222](file://biryanibox-backend/services/whatsappService.js#L1184-L1222)
+- [whatsappService.js:1326-1349](file://biryanibox-backend/services/whatsappService.js#L1326-L1349)
+- [whatsappService.js:1376-1438](file://biryanibox-backend/services/whatsappService.js#L1376-L1438)
+- [whatsappService.js:1447-1454](file://biryanibox-backend/services/whatsappService.js#L1447-L1454)
 
 ### Frontend Admin Module
 The React component organizes ten sub-sections behind one dashboard tab:
@@ -614,6 +695,8 @@ The React component organizes ten sub-sections behind one dashboard tab:
 - The live section offers disconnect, webhook setup, subscription resubscribe, edit details, and force check.
 - The team pane lists members, candidates, roles, and removal actions.
 - The profile pane saves local values and reports whether Meta accepted the push.
+- The campaign pane provides audience selection, variable editing, recipient management, and progress tracking.
+- The templates pane consolidates template creation, media upload, submission, and analytics viewing.
 
 ```mermaid
 flowchart TD
@@ -655,7 +738,7 @@ The frontend API client:
 - Builds the base URL from environment or defaults.
 - Attaches the bearer token from localStorage.
 - Normalizes network and server errors, carrying `code` and `data` for callers.
-- Exposes a grouped `whatsappAutomationAPI` object covering all automation endpoints, including the new connection, status, check, webhook probe, rotation, and subscription helpers.
+- Exposes a grouped `whatsappAutomationAPI` object covering all automation endpoints, including the new connection, status, check, webhook probe, rotation, subscription, template, campaign, and analytics helpers.
 
 ```mermaid
 flowchart TD
@@ -680,7 +763,7 @@ JSON --> Caller
 - [api.js:489-571](file://biryanibox-frontend/src/services/api.js#L489-L571)
 
 ### Data Model Relationships
-The automation module relies on these Prisma models, with the `WhatsAppAccount` model expanded for sealed tokens, graph version, webhook proof, delivery counters, liveness cache, token expiry, and failure reason:
+The automation module relies on these Prisma models, with the `WhatsAppAccount` model expanded for sealed tokens, graph version, webhook proof, delivery counters, liveness cache, token expiry, and failure reason, plus new campaign and recipient models:
 
 ```mermaid
 erDiagram
@@ -769,6 +852,27 @@ string status
 int recipients
 int delivered
 int failed
+string audience_source
+json variables
+json button_urls
+boolean opt_in_confirmed
+datetime paused_at
+}
+WHATSAPP_CAMPAIGN_RECIPIENT {
+string id PK
+string campaign_id FK
+string contact_id FK
+string phone
+string name
+string email
+string external_id
+string status
+int attempts
+string error
+string meta_id
+datetime sent_at
+datetime delivered_at
+datetime read_at
 }
 WHATSAPP_BOT {
 string id PK
@@ -796,6 +900,8 @@ WHATSAPP_ACCOUNT ||--o| WHATSAPP_SETTINGS : "singleton"
 WHATSAPP_CONTACT ||--o{ WHATSAPP_CONVERSATION : "has"
 WHATSAPP_CONVERSATION ||--o{ WHATSAPP_MESSAGE : "contains"
 WHATSAPP_TEMPLATE ||--o{ WHATSAPP_CAMPAIGN : "used_by"
+WHATSAPP_CAMPAIGN ||--o{ WHATSAPP_CAMPAIGN_RECIPIENT : "has"
+WHATSAPP_CAMPAIGN_RECIPIENT }o--|| WHATSAPP_CONTACT : "links"
 WHATSAPP_TEAM_MEMBER }o--|| USER : "links"
 ```
 
@@ -815,6 +921,16 @@ High-level dependencies:
   - `utils/serialize` for ID normalization.
   - `utils/secretBox` for envelope encryption.
   - `services/whatsappService.js` for Meta, verification, liveness, rotation, and AI calls.
+  - `services/whatsappCampaignRunner.js` for campaign execution.
+  - `services/whatsappCampaigns.js` for campaign rules and lifecycle.
+  - `services/whatsappLeads.js` for contact imports.
+  - `services/whatsappTemplateLibrary.js` for template catalog operations.
+  - `services/whatsappTemplateMedia.js` for Supabase media handling.
+  - `services/whatsappTemplateSend.js` for template message building.
+  - `services/whatsappTemplateAnalytics.js` for performance metrics.
+  - `utils/inboxBus` for real-time conversation updates.
+  - `utils/notify` for notifications.
+  - `config/supabase` for storage operations.
 - `services/whatsappService.js` depends on:
   - Environment variables for Meta base URL/version, status TTL, and encryption key.
   - Prisma for account, settings, bots, and knowledge persistence.
@@ -834,8 +950,17 @@ Routes --> Auth["auth middleware"]
 Routes --> Serialize["serialize utils"]
 Routes --> SecretBox["secretBox.js"]
 Routes --> Service["whatsappService.js"]
+Routes --> CampaignRunner["whatsappCampaignRunner.js"]
+Routes --> CampaignService["whatsappCampaigns.js"]
+Routes --> LeadService["whatsappLeads.js"]
+Routes --> TemplateLibrary["whatsappTemplateLibrary.js"]
+Routes --> TemplateMedia["whatsappTemplateMedia.js"]
+Routes --> TemplateSend["whatsappTemplateSend.js"]
+Routes --> TemplateAnalytics["whatsappTemplateAnalytics.js"]
 Service --> Meta["Meta Graph API"]
 Service --> AI["OpenAI/OpenRouter"]
+TemplateLibrary --> Supabase["Supabase Storage"]
+TemplateMedia --> Supabase
 SecretBox --> Crypto["Node crypto"]
 WAUI["WhatsAppAutomation.jsx"] --> APIClient["api.js"]
 APIClient --> Server
@@ -843,16 +968,16 @@ APIClient --> Server
 
 **Diagram sources**
 - [server.js:86-86](file://biryanibox-backend/server.js#L86-L86)
-- [whatsappAutomation.js:11-20](file://biryanibox-backend/routes/whatsappAutomation.js#L11-L20)
-- [whatsappService.js:10-13](file://biryanibox-backend/services/whatsappService.js#L10-L13)
+- [whatsappAutomation.js:11-33](file://biryanibox-backend/routes/whatsappAutomation.js#L11-L33)
+- [whatsappService.js:10-20](file://biryanibox-backend/services/whatsappService.js#L10-L20)
 - [secretBox.js:8-8](file://biryanibox-backend/utils/secretBox.js#L8-L8)
 - [WhatsAppAutomation.jsx:1-17](file://biryanibox-frontend/src/components/whatsapp/WhatsAppAutomation.jsx#L1-L17)
 - [api.js:489-571](file://biryanibox-frontend/src/services/api.js#L489-L571)
 
 **Section sources**
 - [server.js:86-86](file://biryanibox-backend/server.js#L86-86)
-- [whatsappAutomation.js:11-20](file://biryanibox-backend/routes/whatsappAutomation.js#L11-L20)
-- [whatsappService.js:10-13](file://biryanibox-backend/services/whatsappService.js#L10-L13)
+- [whatsappAutomation.js:11-33](file://biryanibox-backend/routes/whatsappAutomation.js#L11-L33)
+- [whatsappService.js:10-20](file://biryanibox-backend/services/whatsappService.js#L10-L20)
 - [secretBox.js:8-8](file://biryanibox-backend/utils/secretBox.js#L8-L8)
 - [WhatsAppAutomation.jsx:1-17](file://biryanibox-frontend/src/components/whatsapp/WhatsAppAutomation.jsx#L1-L17)
 - [api.js:489-571](file://biryanibox-frontend/src/services/api.js#L489-L571)
@@ -870,6 +995,10 @@ APIClient --> Server
 - Liveness checks are cached for the configured TTL and only hit Graph when the operator forces a refresh.
 - The 24-hour reply window is evaluated locally against the most recent inbound timestamp before attempting a Graph call.
 - Message deduplication prevents duplicate contacts, conversations, unread counters, and replies on Meta replays.
+- Template catalog operations use pagination and field optimization to minimize API calls.
+- Supabase media uploads use resumable sessions for large files and signed URLs for secure access.
+- Campaign recipient tracking enables resume capability and granular progress reporting.
+- Template analytics batching limits Meta API calls to 10 template IDs per request.
 
 ## Troubleshooting Guide
 Common issues and remedies:
@@ -891,6 +1020,11 @@ Common issues and remedies:
 - **Free-text reply blocked outside the window**: The reply engine refuses text more than 24 hours after the customer's last inbound message. Use an approved template instead.
 - **Delivery counter stuck at zero**: The counter increments on every authenticated webhook delivery. A zero value means no delivery has been stamped yet, not necessarily that signing failed.
 - **Token expiry shown as never or unknown**: Meta only reports expiry when the token was issued with metadata. The UI does not guess; use Check again to refresh the cached verdict.
+- **Template upload fails**: Ensure the image is under 5 MB and supported formats. Check Supabase configuration and bucket permissions.
+- **Campaign cannot start**: Verify the template is approved, opt-in is confirmed for marketing templates, and audience contains valid contacts.
+- **Pause/resume not working**: Check campaign status transitions and ensure the runner process is active.
+- **CSV export unavailable**: Ensure the campaign has recipients and the export service is functioning.
+- **Template analytics unavailable**: Enable Meta insights for the WABA and wait for data collection to begin.
 
 **Section sources**
 - [whatsappAutomation.js:57-87](file://biryanibox-backend/routes/whatsappAutomation.js#L57-L87)
@@ -909,3 +1043,5 @@ Common issues and remedies:
 
 ## Conclusion
 The WhatsApp Automation System integrates Meta Cloud API messaging, deterministic keyword bots, and an optional AI assistant into a single restaurant workspace. The Express backend secures admin endpoints, handles public webhooks reliably with per-account secret validation and delivery deduplication, and persists all activity in Postgres. The React admin UI guides operators through a secure eight-field connection workflow, webhook setup, live delivery monitoring, templates, campaigns, and analytics. With sealed access and verify tokens, per-account graph version handling, ordered verification checks, cached liveness, token rotation, subscription management, and 24-hour reply gating, the system balances responsiveness with resilience while providing enterprise-grade security for WhatsApp Business communications.
+
+The enhanced campaign management system provides comprehensive audience targeting with list or segment sources, personalization variables, URL button support, opt-in compliance, pause/resume functionality, recipient-level tracking, CSV export, and integrated Meta template analytics for cost estimation. Template handling has been consolidated into dedicated service modules with Supabase-backed media storage, and the frontend provides a full campaign builder with accessibility improvements. The refactored API routes offer comprehensive validation, error mapping, and typed responses across all automation endpoints.

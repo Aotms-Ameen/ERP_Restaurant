@@ -1,14 +1,14 @@
-// Automation → Inbox, AI Assistant, Analytics.
+// Automation → Inbox and Analytics.
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ArrowDown, ArrowLeft, Bot, Check, CheckCheck, Clock, FileText, Image as ImageIcon, Inbox, MapPin,
+  ArrowDown, ArrowLeft, Check, CheckCheck, Clock, FileText, Image as ImageIcon, Inbox, MapPin,
   MessageSquare, Paperclip, Pencil, Quote, RefreshCw, Search, Send, SmilePlus, Sparkles, StickyNote, Trash2, User, BarChart3, X,
 } from 'lucide-react';
 import { whatsappAutomationAPI } from '../../services/api';
 import { templateParts, urlButtonsOf } from '../../features/templates/components-shape';
 import { fillVariables, variablesOf } from '../../features/templates/format';
 import {
-  Pane, Field, INPUT, SELECT, TEXTAREA, Status, Empty, Loading, Toggle, Kpi,
+  Pane, Field, INPUT, SELECT, Status, Empty, Loading,
   useLoader, useAction, Flash, Busy, timeAgo, when, prettyPhone, useNow, countdown,
 } from './ui';
 
@@ -1595,163 +1595,6 @@ export const InboxPane = ({ connected }) => {
         )}
       </section>
     </div>
-  );
-};
-
-// ── AI assistant ────────────────────────────────────────────────────────────
-
-export const AssistantPane = () => {
-  const { data, loading, error, reload } = useLoader(() => whatsappAutomationAPI.getAi());
-  const { busy, flash, setFlash, run } = useAction();
-  const [draft, setDraft] = useState(null);
-  const [question, setQuestion] = useState('');
-  const [answer, setAnswer] = useState(null);
-  const [asking, setAsking] = useState(false);
-
-  useEffect(() => {
-    if (!data?.settings) return;
-    setDraft({
-      ai_enabled: Boolean(data.settings.ai_enabled),
-      auto_reply: Boolean(data.settings.auto_reply),
-      business_hours_only: Boolean(data.settings.business_hours_only),
-      ai_tone: data.settings.ai_tone || 'friendly',
-      greeting: data.settings.greeting || '',
-      knowledge: data.settings.knowledge || '',
-    });
-  }, [data]);
-
-  const save = async () => {
-    const result = await run(() => whatsappAutomationAPI.updateSettings(draft), 'Assistant settings saved');
-    if (result) reload(true);
-  };
-
-  const test = async () => {
-    if (!question.trim()) return;
-    setAsking(true);
-    setAnswer(null);
-    try {
-      const result = await whatsappAutomationAPI.testAi(question.trim());
-      setAnswer(result.data);
-    } catch (err) {
-      setFlash({ tone: 'bad', text: err.message });
-    } finally {
-      setAsking(false);
-    }
-  };
-
-  if (loading && !draft) return <Loading rows={4} />;
-  if (error) return <Empty icon={Bot} title="Could not load the assistant" body={error} />;
-  if (!draft) return null;
-
-  return (
-    <Pane
-      eyebrow="Replies"
-      title="AI assistant"
-      description="Answers routine questions from the facts you write below. With no model key on the server it answers from those facts alone — it never invents a price or an offer."
-    >
-      <Flash flash={flash} onDismiss={() => setFlash(null)} />
-
-      <div className="gl-row" style={{ gap: 8, flexWrap: 'wrap' }}>
-        <span className={`gl-badge gl-badge--${data.configured ? 'success' : 'warning'}`}>
-          {data.configured ? `Model: ${data.provider}` : 'Knowledge base only'}
-        </span>
-        <span className="gl-badge gl-badge--neutral">{data.ai_messages_sent} AI replies sent</span>
-        <span className="gl-badge gl-badge--neutral">{data.knowledge_chars} characters of business facts</span>
-      </div>
-
-      {!data.configured && (
-        <p className="gl-help">
-          No OPENAI_API_KEY or OPENROUTER_API_KEY is set on the server, so replies are built from the facts below.
-          Add either key to the backend .env to let a model phrase the answers.
-        </p>
-      )}
-
-      <div className="gl-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))' }}>
-        <Toggle
-          checked={draft.ai_enabled}
-          onChange={(next) => setDraft({ ...draft, ai_enabled: next })}
-          label="Assistant answers customers"
-          help="When a keyword bot has no match, the assistant writes the reply."
-        />
-        <Toggle
-          checked={draft.auto_reply}
-          onChange={(next) => setDraft({ ...draft, auto_reply: next })}
-          label="Auto-reply with chat bot rules"
-          help="Keyword bots fire even when the assistant is off."
-        />
-        <Toggle
-          checked={draft.business_hours_only}
-          onChange={(next) => setDraft({ ...draft, business_hours_only: next })}
-          label="Outside hours, promise a callback"
-          help="Tell customers the team will reply when the restaurant opens."
-        />
-      </div>
-
-      <div className="gl-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))' }}>
-        <Field label="Tone">
-          <select className={SELECT} value={draft.ai_tone} onChange={(e) => setDraft({ ...draft, ai_tone: e.target.value })}>
-            <option value="friendly">Friendly</option>
-            <option value="concise">Concise</option>
-            <option value="formal">Formal</option>
-          </select>
-        </Field>
-        <Field label="Greeting" help="Prepended to the first reply of a conversation.">
-          <input className={INPUT} value={draft.greeting} onChange={(e) => setDraft({ ...draft, greeting: e.target.value })} placeholder="Welcome to Biryani Box!" />
-        </Field>
-      </div>
-
-      <Field
-        label="Business facts"
-        help="One fact per line: timings, delivery areas, parking, payment modes, signature dishes. The assistant is only allowed to use these."
-      >
-        <textarea
-          className={TEXTAREA}
-          rows={6}
-          value={draft.knowledge}
-          onChange={(e) => setDraft({ ...draft, knowledge: e.target.value })}
-          placeholder={'Open 11:00 to 23:00 every day.\nWe deliver within 6 km of Anna Nagar.\nUPI, cards and cash accepted.\nMutton biryani is the house speciality.'}
-        />
-      </Field>
-
-      <div className="gl-row" style={{ justifyContent: 'flex-end', gap: 8 }}>
-        <button type="button" className="gl-btn gl-btn-primary" onClick={save} disabled={busy}><Busy busy={busy} /> Save settings</button>
-      </div>
-
-      <div className="gl-panel">
-        <div className="gl-panel-head">
-          <div>
-            <span className="gl-eyebrow">Try it</span>
-            <h4 className="gl-h3" style={{ fontSize: 15 }}>Ask what a customer would ask</h4>
-          </div>
-        </div>
-        <div className="gl-row" style={{ gap: 8, flexWrap: 'wrap' }}>
-          <input
-            className={INPUT}
-            style={{ flex: 1, minWidth: 200 }}
-            value={question}
-            onChange={(e) => setQuestion(e.target.value)}
-            onKeyDown={(e) => { if (e.key === 'Enter') test(); }}
-            placeholder="Do you deliver to Anna Nagar?"
-          />
-          <button type="button" className="gl-btn gl-btn-secondary" onClick={test} disabled={asking || !question.trim()}>
-            {asking ? <Busy busy /> : <Sparkles size={14} />} Ask
-          </button>
-        </div>
-
-        {answer && (
-          <div style={{ marginTop: 12, padding: 12, borderRadius: 'var(--gl-r-md)', background: 'var(--gl-surface-sunken)', border: '1px solid var(--gl-line)' }}>
-            <div className="gl-row" style={{ gap: 8, marginBottom: 6 }}>
-              <span className={`gl-badge gl-badge--${answer.degraded ? 'warning' : 'success'}`}>
-                {answer.configured ? answer.provider : 'knowledge base'}
-              </span>
-              {answer.degraded && <span className="gl-help">The model did not answer — this came from your facts instead.</span>}
-            </div>
-            <p style={{ fontSize: 13, lineHeight: 1.6, color: 'var(--gl-ink-strong)', whiteSpace: 'pre-wrap' }}>{answer.reply}</p>
-            {answer.detail && <p className="gl-help" style={{ marginTop: 6 }}>{answer.detail}</p>}
-          </div>
-        )}
-      </div>
-    </Pane>
   );
 };
 

@@ -1049,6 +1049,68 @@ const sendMedia = async (account, to, { mediaId, type, caption, filename, contex
 };
 
 /**
+ * An interactive message: up to three reply buttons, or a list of up to ten
+ * rows. The shape is the caller's — `services/botRender.js` decides which of the
+ * two a card can be sent as — and this only puts it on the wire.
+ *
+ * Meta answers a tap with the `id` of the button or row, which is why the
+ * builder gives every button an id of its own: the id is what survives a rename.
+ */
+const sendInteractive = async (account, to, interactive) => {
+  requireConnected(account);
+  if (!interactive || !interactive.type || !interactive.action) {
+    throw new WhatsappError('There is nothing to send', 'EMPTY_MESSAGE');
+  }
+
+  const payload = await graphRequest(`${account.phone_number_id}/messages`, {
+    method: 'POST',
+    token: accessTokenOf(account),
+    version: graphVersionOf(account),
+    body: {
+      messaging_product: 'whatsapp',
+      recipient_type: 'individual',
+      to: normalizePhone(to),
+      type: 'interactive',
+      interactive,
+    },
+  });
+
+  return payload?.messages?.[0]?.id || null;
+};
+
+/**
+ * A file already sitting at a public address. Unlike `sendMedia`, nothing is
+ * uploaded first: a card's picture and files are workspace assets, and Meta
+ * fetches the link itself.
+ */
+const sendLinkMedia = async (account, to, { type, link, caption, filename }) => {
+  requireConnected(account);
+  if (!link) throw new WhatsappError('There is no file to send', 'MEDIA_REQUIRED');
+
+  const kind = MEDIA_TYPES.includes(type) ? type : 'document';
+  const media = { link: String(link) };
+  if (kind !== 'audio' && String(caption || '').trim()) {
+    media.caption = String(caption).trim().slice(0, 1024);
+  }
+  if (kind === 'document') media.filename = String(filename || 'document').slice(0, 240);
+
+  const payload = await graphRequest(`${account.phone_number_id}/messages`, {
+    method: 'POST',
+    token: accessTokenOf(account),
+    version: graphVersionOf(account),
+    body: {
+      messaging_product: 'whatsapp',
+      recipient_type: 'individual',
+      to: normalizePhone(to),
+      type: kind,
+      [kind]: media,
+    },
+  });
+
+  return payload?.messages?.[0]?.id || null;
+};
+
+/**
  * Fetches one file Meta is holding for the business.
  *
  * Two hops: the media id resolves to a CDN address that expires in minutes,
@@ -1606,6 +1668,54 @@ const aiVendor = () => {
 const aiConfigured = () => aiKey().length > 0;
 
 /**
+ * One chat completion, with no fallback of its own.
+ *
+ * The assistant service decides what to do when the model is down, slow or out
+ * of credit — it has material to quote, and this call does not. Keeping the
+ * vendor, the key and the timeout here is what lets that decision be made
+ * without knowing which vendor it is.
+ *
+ * Answers `{ ok: true, text, provider }` or `{ ok: false, reason }`; a failure
+ * never throws, because a model that cannot answer must not become the reason
+ * a customer waits.
+ */
+const aiChat = async ({ messages, maxTokens = 500, temperature = 0.2, timeoutMs = TIMEOUT_MS }) => {
+  const vendor = aiVendor();
+  if (!vendor) return { ok: false, reason: 'no-key' };
+
+  try {
+    const response = await fetch(`${vendor.base}/chat/completions`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${vendor.key}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({
+        model: vendor.model,
+        temperature,
+        max_tokens: maxTokens,
+        messages,
+      }),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+
+    if (!response.ok) return { ok: false, reason: `${vendor.name} answered ${response.status}` };
+
+    const payload = await response.json().catch(() => null);
+    const text = String(payload?.choices?.[0]?.message?.content || '').trim();
+
+    if (!text) return { ok: false, reason: 'The model returned no text.' };
+
+    return { ok: true, text, provider: vendor.name };
+  } catch (err) {
+    return {
+      ok: false,
+      reason: err?.name === 'TimeoutError' ? `${vendor.name} did not answer in time.` : `${vendor.name} could not be reached.`,
+    };
+  }
+};
+
+/**
  * Splits the knowledge block into lines. Kept tiny — this is not a RAG
  * pipeline; the extractive fallback picks the line that shares the most words.
  */
@@ -1778,6 +1888,8 @@ module.exports = {
   mediaTypeOf,
   uploadMedia,
   sendMedia,
+  sendInteractive,
+  sendLinkMedia,
   fetchMedia,
   markReadOnMeta,
   sendTyping,
@@ -1796,6 +1908,7 @@ module.exports = {
   // assistant
   aiConfigured,
   aiVendor,
+  aiChat,
   aiReply,
   fallbackAnswer,
   matchBot,

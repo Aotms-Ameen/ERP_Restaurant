@@ -10,6 +10,7 @@ import {
 } from '../api';
 import { normalisePhone } from '../recipients';
 import { istClock, istWhen } from '../time';
+import { AddNumbersSheet } from './add-numbers-sheet';
 import { CampaignForm } from './campaign-form';
 import { RecipientEditor } from './recipient-editor';
 import { StatusPill } from './status-pill';
@@ -657,6 +658,17 @@ export function CampaignDetail({ id, onBack, notify }) {
           </p>
         </div>
 
+        {/* A campaign that has left draft keeps the audience it started with, so
+            the Add numbers button is gone; say why instead of leaving a reader
+            hunting for it. */}
+        {listAudience && !editable ? (
+          <p className="gl-help" style={{ margin: '0 0 8px' }}>
+            {campaign.status === 'RUNNING' || campaign.status === 'PAUSED'
+              ? 'This campaign is already sending, so its audience is fixed. Add numbers to a draft or a scheduled campaign instead.'
+              : 'This campaign has finished, so its audience is fixed. Add numbers to a draft or a scheduled campaign instead.'}
+          </p>
+        ) : null}
+
         <Table
           columns={recipientColumns}
           empty={(
@@ -760,30 +772,19 @@ export function CampaignDetail({ id, onBack, notify }) {
         ) : null}
       </section>
 
+      {/* Opened from Add numbers, above the fold, the way AOTMS slides its
+          sheet in — the table underneath can be long, so a panel appended to
+          the page reads as though the button did nothing. */}
       {adding ? (
-        <div className="gl-panel">
-          <div className="gl-panel-head">
-            <div>
-              <span className="gl-eyebrow">Add numbers</span>
-              <h3 className="gl-h3" style={{ margin: 0, fontSize: 15 }}>Add numbers</h3>
-              <p className="gl-muted" style={{ margin: '4px 0 0', fontSize: 12 }}>
-                Numbers added here join “{campaign.name}” straight away. A number
-                the campaign already has is dropped as it arrives, and the panel
-                says how many.
-              </p>
-            </div>
-            <button
-              className="gl-btn gl-btn-ghost gl-btn-sm"
-              onClick={() => {
-                setAdding(false);
-                setNewRows([]);
-              }}
-              type="button"
-            >
-              Close
-            </button>
-          </div>
-
+        <AddNumbersSheet
+          ariaLabel={`Add numbers to ${campaign.name}`}
+          onClose={() => {
+            setAdding(false);
+            setNewRows([]);
+          }}
+          subtitle={`Numbers added here join “${campaign.name}” straight away. A number the campaign already has is dropped as it arrives, and the sheet says how many.`}
+          title="Add numbers"
+        >
           <RecipientEditor
             action={{
               label: newRows.length > 0
@@ -797,7 +798,7 @@ export function CampaignDetail({ id, onBack, notify }) {
             onChange={setNewRows}
             rows={newRows}
           />
-        </div>
+        </AddNumbersSheet>
       ) : null}
 
       {editing && options ? (

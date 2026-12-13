@@ -23,6 +23,12 @@ const MENU_IMAGE_BUCKET = process.env.SUPABASE_MENU_BUCKET || 'menu-images';
 // short-lived signed URL minted by the API for one authenticated operator.
 const WHATSAPP_MEDIA_BUCKET = process.env.SUPABASE_WHATSAPP_BUCKET || 'whatsapp-media';
 
+// Pictures, documents and videos an owner attaches to a bot card. Meta has to
+// fetch these by URL when it delivers the card, so unlike the inbox bucket this
+// one is public — which is also why the upload route accepts only the handful
+// of kinds a card may carry.
+const BOT_MEDIA_BUCKET = process.env.SUPABASE_BOT_BUCKET || 'whatsapp-bot-media';
+
 const isConfigured = Boolean(SUPABASE_URL && SERVICE_KEY);
 
 // Service role: uploads must bypass the bucket's row-level policies. This client
@@ -93,6 +99,91 @@ const ensureWhatsAppBucket = async () => {
 };
 
 /**
+ * The card library's bucket. Public for the same reason the menu's is: the URL
+ * is handed to Meta, and Meta fetches it without a credential.
+ */
+let botBucketReady = null;
+const ensureBotMediaBucket = async () => {
+  if (!client) throw new Error('Supabase Storage is not configured');
+  if (!botBucketReady) {
+    botBucketReady = (async () => {
+      const { error } = await client.storage.getBucket(BOT_MEDIA_BUCKET);
+      if (!error) return true;
+
+      const created = await client.storage.createBucket(BOT_MEDIA_BUCKET, {
+        public: true,
+        fileSizeLimit: '20MB',
+        allowedMimeTypes: [
+          'image/jpeg', 'image/png', 'image/webp', 'image/avif',
+          'application/pdf', 'video/mp4', 'video/3gpp',
+        ],
+      });
+      if (created.error && !/exist/i.test(created.error.message)) {
+        throw new Error(created.error.message);
+      }
+      return true;
+    })().catch((err) => {
+      botBucketReady = null; // allow a retry on the next upload
+      throw err;
+    });
+  }
+  return botBucketReady;
+};
+
+/** Stores one card asset and answers its public address. */
+const putBotMediaObject = async (path, buffer, mime) => {
+  if (!client) throw new Error('Supabase Storage is not configured');
+  await ensureBotMediaBucket();
+
+  const { error } = await client.storage.from(BOT_MEDIA_BUCKET).upload(path, buffer, {
+    contentType: mime || 'application/octet-stream',
+    upsert: true,
+  });
+  if (error) throw new Error(error.message);
+
+  const { data } = client.storage.from(BOT_MEDIA_BUCKET).getPublicUrl(path);
+  return data?.publicUrl || null;
+};
+
+/**
+ * Everything in the library, newest first.
+ *
+ * Supabase lists a folder, not a bucket, so the caller names the folder it
+ * writes into; a flat walk of the bucket is not offered by the API.
+ */
+const listBotMediaObjects = async (prefix = '') => {
+  if (!client) return [];
+  await ensureBotMediaBucket();
+
+  const { data, error } = await client.storage.from(BOT_MEDIA_BUCKET).list(prefix, {
+    limit: 200,
+    sortBy: { column: 'created_at', order: 'desc' },
+  });
+  if (error) throw new Error(error.message);
+
+  return (data || [])
+    .filter((row) => row.id) // folders come back with a null id
+    .map((row) => ({
+      path: prefix ? `${prefix}/${row.name}` : row.name,
+      name: row.name,
+      size: row.metadata?.size || 0,
+      mime: row.metadata?.mimetype || '',
+      created_at: row.created_at || null,
+      url: client.storage.from(BOT_MEDIA_BUCKET).getPublicUrl(prefix ? `${prefix}/${row.name}` : row.name).data?.publicUrl || '',
+    }));
+};
+
+/** Removes one card asset; a missing object is not an error. */
+const removeBotMediaObject = async (path) => {
+  if (!client || !path) return false;
+  await ensureBotMediaBucket();
+
+  const { error } = await client.storage.from(BOT_MEDIA_BUCKET).remove([path]);
+  if (error) throw new Error(error.message);
+  return true;
+};
+
+/**
  * Stores one attachment and answers the object key it was written under.
  *
  * Answers null rather than throwing when storage is unconfigured or refuses
@@ -128,6 +219,20 @@ const signWhatsAppObject = async (path, seconds = 600) => {
   }
 };
 
+/** Removes one stored object; a missing object is not an error. */
+const removeWhatsAppObject = async (path) => {
+  if (!client || !path) return false;
+  try {
+    await ensureWhatsAppBucket();
+    const { error } = await client.storage.from(WHATSAPP_MEDIA_BUCKET).remove([path]);
+    if (error) throw new Error(error.message);
+    return true;
+  } catch (err) {
+    console.error('[Storage] WhatsApp object could not be removed:', err.message);
+    return false;
+  }
+};
+
 /**
  * Reads a stored object back as bytes.
  *
@@ -158,4 +263,10 @@ module.exports = {
   putWhatsAppObject,
   signWhatsAppObject,
   readWhatsAppObject,
+  removeWhatsAppObject,
+  BOT_MEDIA_BUCKET,
+  ensureBotMediaBucket,
+  putBotMediaObject,
+  listBotMediaObjects,
+  removeBotMediaObject,
 };

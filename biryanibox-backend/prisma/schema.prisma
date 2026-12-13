@@ -1230,6 +1230,11 @@ model WhatsAppConversation {
   // the history of who answered whom.
   assigned_to String?
 
+  // While this is in the future the bot stays quiet on the thread. A card's
+  // hand-off action sets it so a person can take the conversation over; the
+  // reply desk clears it the moment a human answers.
+  bot_paused_until DateTime?
+
   contact  WhatsAppContact   @relation(fields: [contact_id], references: [id], onDelete: Cascade)
   messages WhatsAppMessage[]
 
@@ -1282,6 +1287,10 @@ model WhatsAppMessage {
   // still identify the template after it is edited.
   template_name     String?
   template_language String?
+  // The interactive card that was sent, exactly as the customer saw it, so a
+  // later tap can be answered by the menu it actually came from rather than by
+  // whatever the flow has become since.
+  payload Json?
   error  String?
   // Who wrote an internal note, and when it was last changed. Both stay null on
   // everything that travels, because only a note has an author to credit.
@@ -1473,6 +1482,126 @@ model WhatsAppBot {
   updated_at DateTime @updatedAt
 
   @@map("whatsapp_bots")
+}
+
+// The bot itself: one authored tree of cards and keyword rules for the whole
+// workspace, stored as JSON because it is read whole and can only be replaced
+// whole. `scope` keeps the door open for per-number flows without a migration.
+model WhatsAppBotFlow {
+  id String @id @default(dbgenerated("substr(replace(gen_random_uuid()::text, '-', ''), 1, 24)"))
+
+  scope String @unique @default("account")
+  data  Json
+
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  @@map("whatsapp_bot_flows")
+}
+
+// The assistant that reads the material below. One row for the restaurant, the
+// same singleton shape as the settings row: `id` is always 'assistant'.
+//
+// The free-text `knowledge` column on WhatsAppSettings still answers when this
+// row cannot be read — a deployment that has not run the migration keeps its
+// old assistant — but everything new is authored here.
+model WhatsAppAssistant {
+  id String @id @default("assistant")
+
+  name            String @default("Biryani Box assistant")
+  description     String @default("")
+  // The owner's own instruction, appended to the built-in prompt.
+  system_prompt   String @default("")
+  max_reply_chars Int    @default(900)
+  // A message containing one of these goes to a person instead of an answer.
+  escalate_keywords String[] @default([])
+  is_active       Boolean  @default(false)
+  // TEST answers only allowed_numbers; LIVE answers everyone.
+  reply_mode      String   @default("LIVE")
+  allowed_numbers String[] @default([])
+
+  updated_at DateTime @updatedAt
+
+  @@map("whatsapp_assistant")
+}
+
+// One piece of material the assistant may quote: a note the owner typed, or a
+// file whose text was extracted. `body` is what the chunker reads; the original
+// file stays in the private bucket under `storage_path` so it can be opened.
+model WhatsAppAssistantSource {
+  id String @id @default(dbgenerated("substr(replace(gen_random_uuid()::text, '-', ''), 1, 24)"))
+
+  // TEXT | FILE
+  kind         String  @default("TEXT")
+  title        String
+  mime         String?
+  size         Int     @default(0)
+  body         String  @default("")
+  storage_path String?
+  // PENDING | PROCESSING | READY | FAILED
+  status       String  @default("READY")
+  error        String?
+  char_count   Int     @default(0)
+  chunk_count  Int     @default(0)
+  indexed_at   DateTime?
+  meta         Json?
+  // A new version of an older file. The older row is retired once this one is
+  // READY, so a half-indexed replacement never silences a working document.
+  replaces_source_id String?
+
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  chunks WhatsAppAssistantChunk[]
+
+  @@index([status])
+  @@map("whatsapp_assistant_sources")
+}
+
+model WhatsAppAssistantChunk {
+  id String @id @default(dbgenerated("substr(replace(gen_random_uuid()::text, '-', ''), 1, 24)"))
+
+  source_id String
+  source    WhatsAppAssistantSource @relation(fields: [source_id], references: [id], onDelete: Cascade)
+
+  text     String
+  page     Int?
+  sheet    String?
+  row_from Int?
+  row_to   Int?
+  heading  String?
+
+  created_at DateTime @default(now())
+
+  @@index([source_id])
+  @@map("whatsapp_assistant_chunks")
+}
+
+// One question asked, whether it was answered or skipped. The activity table
+// reads these; a skip keeps its reason so an empty answer is explainable.
+model WhatsAppAssistantRun {
+  id String @id @default(dbgenerated("substr(replace(gen_random_uuid()::text, '-', ''), 1, 24)"))
+
+  // PLAYGROUND asks without sending; REPLY answers a customer.
+  kind   String @default("PLAYGROUND")
+  // QUEUED | CLAIMED | SENT | SKIPPED | FAILED
+  status String @default("SENT")
+  // paused | superseded | window-closed | no-context | unavailable | test-mode | handoff
+  reason String?
+
+  conversation_id String?
+  question        String  @default("")
+  answer          String  @default("")
+  citations       Json?
+  // model | extractive | legacy
+  via             String?
+  latency_ms      Int     @default(0)
+  error           String?
+
+  created_at DateTime @default(now())
+
+  @@index([created_at])
+  @@map("whatsapp_assistant_runs")
 }
 
 model WhatsAppTeamMember {

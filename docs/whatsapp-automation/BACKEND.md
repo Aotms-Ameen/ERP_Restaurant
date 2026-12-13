@@ -23,7 +23,7 @@ The module owns:
 - templates (a builder that checks Meta's rules, submission for review, import, status sync)
 - campaigns (audience selection, variable derivation, queued send, parking, unscheduling,
   per-recipient progress, a priced estimate)
-- keyword chat bots
+- chat bots: a card flow with keyword rules, tap routing and a hand-off
 - the AI assistant (provider resolution, knowledge prompt, degradation)
 - analytics over raw message rows
 - team labels
@@ -38,15 +38,18 @@ It does **not** own authentication. `protect` and `authorize` come from
 
 | File | Lines | Role |
 |---|---|---|
-| `routes/whatsappAutomation.js` | 2805 | HTTP surface, validation, Prisma, response shaping |
+| `routes/whatsappAutomation.js` | 2819 | HTTP surface, validation, Prisma, response shaping |
 | `services/whatsappCampaignRunner.js` | 479 | Campaign drain loop: claim, pace, retry, counters |
 | `services/whatsappService.js` | 1377 | The only module that performs HTTP calls to Meta |
+| `services/botFlow.js` | 697 | The chat-bot document: shape, validation, snapshots, trigger matching, tap routing |
+| `services/botRender.js` | 228 | Card → Meta message: buttons, list, or numbered text |
+| `services/whatsappBotFlow.js` | 295 | Flow persistence, the public card-media library, and sending |
 | `services/whatsappTemplateRules.js` | 233 | What Meta will accept, checked before the call |
 | `services/whatsappTemplateSubmit.js` | 221 | Submit a template, mint the header handle, poll the verdict |
 | `services/whatsappReceipts.js` | 94 | Repair job: stale receipts, lost subscription |
 | `utils/secretBox.js` | 91 | AES-256-GCM seal/open for credentials |
 | `utils/inboxBus.js` | 42 | SSE fan-out registry |
-| `config/supabase.js` | — | `putWhatsAppObject`, `signWhatsAppObject`, private bucket |
+| `config/supabase.js` | — | `putWhatsAppObject`, `signWhatsAppObject`, private bucket; `putBotMediaObject` + friends, public bot bucket |
 
 `server.js`:
 
@@ -77,7 +80,14 @@ require('./services/whatsappTemplateSubmit').start();
 | `20261213120000_whatsapp_inbox_media` | `media_id`, `media_mime`, `media_name`, `media_size`, `media_path` |
 | `20261213150000_whatsapp_thread_tools` | `quoted_id`, `reaction`, `kind`, `edited_at` |
 | `20261213170000_whatsapp_note_authorship` | note `author_id` |
+| `20261214090000_whatsapp_campaign_recipients` | `whatsapp_campaign_recipients` (+ two indexes and a cascade FK); campaign `queued`/`sent`/`read_count`/`skipped`, `started_at`, `finished_at`, `last_error`, `batch_size`, `rating_per_s` |
 | `20261214120000_whatsapp_template_submission` | template `meta_id`, `meta_status`, `rejected_reason`, `submitted_at`, `synced_at`, `header_type`, `header_media_path`, `header_media_id`, `buttons`, `body_examples` (+ `status` index); settings `cost_per_message` |
+| `20261214140000_whatsapp_template_library` | template `parameter_format`, `quality_score`, `components`, `last_synced_at`, `media_mime`, `media_size`, `media_handle`, `media_uploaded_at`; account `insights_enabled_at`; rewrites local `status` words into Meta's |
+| `20261214141000_whatsapp_message_template_ref` | message `template_name` (+ index) |
+| `20261215100000_whatsapp_campaign_audience` | campaign `audience_source`, `audience_tags`, `variables`, `button_urls`, `opt_in_confirmed`, `paused_at`, `template_name`, `template_language`, `template_category`; contact `external_id` |
+| `20261215101000_whatsapp_campaign_recipient_receipts` | recipient `email`, `external_id`, `delivered_at`, `read_at` |
+| `20261216090000_whatsapp_bot_flows` | the `whatsapp_bot_flows` table, message `payload`, conversation `bot_paused_until` |
+| `20261216090500_whatsapp_bot_flows_id_default` | the DB-side id default the model's `@default(dbgenerated(…))` relies on |
 
 > Render runs `npm install` with `postinstall: prisma generate || exit 0`. It never runs
 > `prisma migrate deploy`. A migration that is committed but not applied means every query
@@ -138,6 +148,10 @@ install renders an empty form rather than a 404.
 `contact_id` (cascade), `status @default("open")`, `unread Int`, `last_message_at`,
 `assigned_to String?` (an ERP `User.id`, not a foreign key), `messages[]`.
 
+`bot_paused_until DateTime?` holds the bot's silence. A card button with the `handoff`
+action stamps it two minutes ahead; an operator reply nulls it. While it is in the future
+`autoReply` returns before matching anything, so the customer reaches the team, not a menu.
+
 ### `WhatsAppMessage`
 
 `conversation_id` (cascade), `direction` (`in`/`out`), `body`, `message_type`
@@ -146,6 +160,11 @@ install renders an empty form rather than a 404.
 `media_size`, `media_path`, `quoted_id`, `reaction`, `status`
 (`sent`/`delivered`/`read`/`failed`/`unconfirmed`), `meta_id` (wamid, the idempotency
 key), `error`, `author_id`, `edited_at`, `created_at`.
+
+`payload Json?` is the evidence a tap needs. An inbound button/list reply stores
+`{ tap: { id, title } }`; an outbound card stores the whole flow snapshot it was rendered
+from (`{ card: { id, … }, rules: n, at }`). Routing reads the last 20 outbound payloads, so
+a tap is answered by the menu the customer actually saw rather than the one that exists now.
 
 ### `WhatsAppTemplate`
 
@@ -158,6 +177,9 @@ The workflow column is `status` (`draft`/`submitted`/`approved`/`rejected`/`paus
 Meta's own verdict is `meta_status` (`PENDING`/`APPROVED`/`REJECTED`/`PAUSED`/`DISABLED`).
 They are never written into each other without `mapMetaStatus`: "not submitted" and
 "rejected" are different states, and a local draft has no Meta opinion at all.
+Since `20261214140000_whatsapp_template_library` the catalogue mirrors Meta's own list, so
+`status` holds Meta's vocabulary and `components` is the authority the flat columns are
+derived from.
 `meta_id` is the id Meta answered with, `rejected_reason` the sentence it gave,
 `submitted_at`/`synced_at` the two timestamps the screen shows.
 
@@ -190,7 +212,15 @@ delivery receipt find the row back.
 ### `WhatsAppBot`
 
 `name`, `keyword`, `trigger_type @default("keyword")`, `reply`, `enabled @default(true)`,
-`hits Int`.
+`hits Int`. These rows are the module's legacy keyword bots. They still answer a workspace
+that has never saved a flow, and they seed the builder's first draft.
+
+### `WhatsAppBotFlow`
+
+One row per workspace: `scope String @unique @default("account")`, `data Json`, timestamps.
+The whole authored bot lives inside `data` — `{ id, rootCardId, returnCardId, handoffMessage,
+cards[], rules[] }`. A single document is what makes "save every card and rule at once" one
+upsert instead of a cascade of partial writes that could be observed half-applied.
 
 ### `WhatsAppTeamMember`
 
@@ -286,10 +316,9 @@ const from = wa.normalizePhone(message.from);   // digits only; null → skip
 
 Idempotency is `meta_id`. A replayed wamid hits the existing row rather than a second one.
 
-Auto-reply resolution (same request, best-effort, never changes the response code):
-`ai_enabled` + a matching enabled bot (`matchBot`) → the bot's reply; else when
-`ai_configured()` and `settings.auto_reply` → `aiReply()`; both are stored as outbound
-`message_type: 'ai'`.
+Auto-reply resolution (same request, best-effort, never changes the response code). The
+order is the whole design, and it is spelled out in §5.8 because the first branch asks a
+question about the workspace: has a flow ever been saved?
 
 ### 5.2 Overview
 
@@ -523,17 +552,117 @@ rather than hidden.
 
 ### 5.8 Chat bots
 
+Two layers. Which one answers depends on one fact — has this workspace ever saved a flow?
+
+| Layer | Storage | Answers when |
+|---|---|---|
+| the **flow** — cards, rules, settings | one `WhatsAppBotFlow.data` document | a flow has been saved |
+| the **keyword rows** | `WhatsAppBot` | no flow has been saved, i.e. every workspace that has not opened the builder yet |
+
+#### The document (`services/botFlow.js`)
+
+```json
+{
+  "id": "f…", "rootCardId": "c…", "returnCardId": "c…", "handoffMessage": "…",
+  "cards": [{ "id": "c…", "name": "Drinks", "title": "…", "info": "…",
+              "imageUrls": [], "files": [{ "url": "", "name": "", "kind": "document" }],
+              "buttons": [{ "id": "b…", "label": "…", "action": { "kind": "card", "cardId": "c…" } }],
+              "bulletChoices": false, "openLabel": "" }],
+  "rules": [{ "id": "r…", "triggers": ["menu"], "replyCardId": "c…", "enabled": true }]
+}
+```
+
+A button's `action.kind` is one of `card` (one sibling), `cards` (up to `MAX_TAP_CARDS` = 5,
+all-or-nothing), `link`, `text` (a fixed line) or `handoff` (the owner's line, then silence).
+
+Ceilings are Meta's, plus two this app adds so one card stays one screen: `MAX_CARDS` 60,
+`MAX_BUTTONS` 3 (the ceiling for reply buttons — beyond it the renderer switches shape),
+`MAX_CARD_IMAGES` 10, `MAX_CARD_FILES` 3, `MAX_BODY_CHARS` 1024, `MAX_TEXT_CHARS` 4096.
+
+`flowProblem(flow)` returns a **sentence**, or null. It is used as both the form message and
+the refusal, and every rule in it is a dead end a customer could walk into: an entry card
+outside the flow, a button that opens itself, a `cards` run that sends nothing, a rule that
+replies with a card nobody wrote, a rule with no trigger. `PUT /bots/flow` refuses with 400
+and that sentence; nothing is written.
+
+Rules match **words**, not characters: `wordsOf()` NFKC-normalises, lowercases and collapses
+every run of non-letters to one space, then the trigger is matched inside a space-padded
+string. So `hi` fires on "HI!!" and never inside "this", and "good morning" is a phrase.
+First match in stored order wins, because the owner orders rules the way they want
+precedence. A disabled rule, a blank trigger or a deleted card is simply not an answer.
+
+#### Tap routing (`cardTurn`)
+
+A tap carries three kinds of evidence, and they fail independently:
+
+| Evidence | Source | Trusted |
+|---|---|---|
+| button `id` | `payload.tap.id` (Meta's `button_reply`/`list_reply` id) | first |
+| number | a whole message that is `2`, `#2`, `2)`, `2.` | second |
+| label | the tap title, or the typed text | last |
+
+`2 people` is an answer, not a pick — `NUMBER_ONLY` is deliberately strict. A tap is answered
+by the card that **drew** the button: `sentCard()` walks the thread's last 20 outbound
+payloads, because each card was stored with a full flow snapshot (`snapshotOf`). If the
+button's card is gone, it falls back to today's flow (`presentCard`), then to positional and
+wording evidence against the newest snapshot. A message that is not a pick returns
+`{kind:'none'}`, so "do you deliver?" after a menu still reaches the assistant.
+
+#### Routes
+
 | Method | Path | Line | Behaviour |
 |---|---|---|---|
-| `GET` | `/bots` | 1307 | newest first |
-| `POST` | `/bots` | 1324 | `name` and `reply` required |
-| `PUT` | `/bots/:id` | 1334 | partial, 404 on P2025 |
-| `DELETE` | `/bots/:id` | 1347 | `deleteMany` |
+| `GET` | `/bots/flow` | 1564 | `{ flow, stored, updated_at }` — when nothing is saved, a draft **derived** from the legacy bots (`deriveFlow`) |
+| `PUT` | `/bots/flow` | 1573 | validate, then one upsert on `scope='account'`; 400 with `flowProblem`'s sentence |
+| `POST` | `/bots/flow/media` | 1588 | multipart `file` (the field name the client uses), mime whitelist, 16 MB (the shared multer limit; the bucket itself allows 20); answers `{path, url, name, mime, size, kind}` |
+| `GET` | `/bots/flow/media` | 1609 | everything under `cards/` in the public bucket |
+| `DELETE` | `/bots/flow/media?path=` | 1616 | refuses anything outside `cards/` or containing `..` |
+| `GET` | `/bots` | 1630 | legacy rows, newest first |
+| `POST` | `/bots` | 1647 | `name` and `reply` required |
+| `PUT` | `/bots/:id` | 1657 | partial, 404 on P2025 |
+| `DELETE` | `/bots/:id` | 1670 | `deleteMany` |
 
-`botData` accepts `name`, `keyword`, `trigger_type`, `reply`, `enabled`. Matching is
-`wa.matchBot(bots, text)` during inbound: enabled bots only, `keyword` compared
-case-insensitively as a substring, first match wins. `trigger_type` is stored but only
-`keyword` is implemented — `welcome`, `fallback` and similar values are inert labels today.
+Declaring order matters: `/bots/flow` is registered **before** `/bots/:id`, or Express would
+read `flow` as an id and answer 404 on P2025.
+
+The media bucket is public on purpose — Meta fetches a card's picture by URL when it delivers
+the message, so a signed link would expire before the customer's phone asked for it. The
+private inbox bucket is a different bucket with different helpers.
+
+#### Answering a customer message
+
+`autoReply()` runs after the inbound row is written, in this order, and stops at the first
+branch that has something to send:
+
+1. `!auto_reply && !ai_enabled` → nothing.
+2. `conversation.bot_paused_until` in the future → nothing. Two minutes of silence after a
+   hand-off, lifted immediately when an operator replies (`sendReply` nulls the column).
+3. `!wa.canSend(account)` → nothing; a disconnected number only makes failed rows.
+4. **flow saved** and `auto_reply`: `cardTurn` (tap) → `ruleReply` (keyword) → nothing.
+5. **no flow** and `auto_reply`: a `new_contact` bot for a first-time contact, else
+   `matchBot(body)`; its `hits` increments and the reply is sent as a plain line.
+6. `ai_enabled`: `aiReply()` over the last 10 messages, notes and reactions excluded.
+7. **flow saved** and `auto_reply`: the greeting — `rootCardId` for a new contact,
+   `returnCardId || rootCardId` for a returning one.
+
+The consequence is that saving a flow changes behaviour at exactly one moment: the owner's
+save. Until then the keyword rows answer, and the builder shows them as a draft.
+
+#### The renderer (`services/botRender.js`)
+
+One card becomes however many messages Meta allows:
+
+| Shape | When |
+|---|---|
+| plain text | no buttons |
+| bulleted text (`•`) | `bulletChoices` is on, or more than 3 buttons |
+| reply buttons | 1–3 buttons, each label clipped to 20 chars |
+| list message | 4–10 buttons; row titles clipped to 24, opener to 20 (default "More Options") |
+| numbered text + "Reply with a number." | more than 10 |
+
+One picture becomes the interactive header; any additional pictures and all files travel as
+separate messages **first**, so the card is the last thing the customer sees. A refused tap
+answers "That option is no longer available." rather than going silent.
 
 ### 5.9 Contacts
 
@@ -795,6 +924,8 @@ Routes never build a Graph URL.
 | `mediaTypeOf(mime)` | `image` / `video` / `audio` / `document` / `sticker` |
 | `uploadMedia(account, buffer, mime, name)` | `POST /{phone_number_id}/media`, returns the media id |
 | `sendMedia(account, to, {mediaId, kind, caption, quotedId, filename})` | message with a media object |
+| `sendLinkMedia(account, to, {type, link, caption, filename})` | a media message by public URL — no upload, which is how a card's files travel |
+| `sendInteractive(account, to, interactive)` | a card's buttons or list |
 | `fetchMedia(account, mediaId)` | resolves Meta's URL then downloads the bytes |
 | `markReadOnMeta(account, wamid)` | blue ticks |
 | `sendTyping(account, wamid)` | typing indicator |
@@ -965,7 +1096,7 @@ auth.
 | `inbox.controller.ts` `v1/inbox` — page, thread, send, media, notes, templates, status, card panel, mode switcher | §5.10 | **at parity** for page/thread/send/media/notes; `card-panel` and `mode-switcher` are not ported |
 | `templates.controller.ts` `v1/templates` — draft, submit for approval, media header upload, status polling, analytics | §5.6 | **at parity** for draft/submit/media/status; template analytics is not ported |
 | `campaigns.controller.ts` `v1/campaigns` — engine, runner, per-recipient rows, spend | §5.7 | **at parity** except per-campaign CSV export |
-| `bots.controller.ts` `v1/agents/:id/bot` — flows, cards, taps, rules, shifts, snapshots | §5.8 | **far below** — keyword → reply only |
+| `bots.controller.ts` `v1/agents/:id/bot` — flows, cards, taps, rules, shifts, snapshots | §5.8 | **at parity** for the flow document: cards, buttons, rules, tap routing, snapshots, hand-off. Not ported: shifts (business-hours mode switching) |
 | `agents.controller.ts` `v1/agents` — agents, runs, reply modes, pause lifecycle | §5.5 | **partially** — one assistant, no runs, no pause lifecycle |
 | `agents/knowledge.*` — sources, chunks, embeddings, sweep, OCR, language detect | none | **gap** — one 8000-char text field |
 | `analytics.controller.ts` `v1/analytics` — spend, sync state, daily rollups | §5.11 | **gap** — raw aggregation, no rollups |

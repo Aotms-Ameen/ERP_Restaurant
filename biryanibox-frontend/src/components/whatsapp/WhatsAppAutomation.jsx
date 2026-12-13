@@ -16,9 +16,10 @@ import {
 } from './ui';
 import { CampaignsPane } from '../../features/campaigns/campaigns-pane';
 import { LeadsPane } from '../../features/leads/leads-pane';
-import { ChatBotsPane } from './panes-engagement';
+import { ChatbotsPane } from '../../features/chatbots/chatbots-pane';
 import { TemplatesPane } from '../../features/templates/templates-pane';
-import { InboxPane, AssistantPane, AnalyticsPane } from './panes-inbox';
+import { AssistantPane } from '../../features/ai-assistant/assistant-pane';
+import { InboxPane, AnalyticsPane } from './panes-inbox';
 
 export const AUTOMATION_SUBS = [
   { id: 'overview', label: 'Overview', icon: LayoutDashboard },
@@ -1020,7 +1021,7 @@ export default function WhatsAppAutomation({ initialSub, onSubChange }) {
       case 'leads':
         return <LeadsPane />;
       case 'chatbots':
-        return <ChatBotsPane />;
+        return <ChatbotsPane />;
       case 'assistant':
         return <AssistantPane />;
       case 'analytics':

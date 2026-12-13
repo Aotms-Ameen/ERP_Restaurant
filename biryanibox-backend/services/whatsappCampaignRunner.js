@@ -17,6 +17,7 @@
 
 const prisma = require('../config/prisma');
 const wa = require('./whatsappService');
+const templateLibrary = require('./whatsappTemplateLibrary');
 
 /** A recipient is tried this many times before it is called failed. */
 const MAX_ATTEMPTS = 3;
@@ -162,11 +163,12 @@ const preview = async (campaign) => {
     already_queued: alreadyQueued,
     connected: wa.canSend(account),
     template_status: campaign.template?.status || null,
-    // Meta refuses a rejected template outright; a draft is only refused once
-    // it is submitted, so it is a warning rather than a block.
-    warning: campaign.template && campaign.template.status === 'rejected'
+    // Meta refuses a rejected template outright; a template still in review is
+    // only refused until the verdict lands, so it is a warning rather than a
+    // block.
+    warning: campaign.template && campaign.template.status === 'REJECTED'
       ? 'Meta rejected this template, so every send will fail until it is fixed'
-      : campaign.template && campaign.template.status !== 'approved'
+      : campaign.template && campaign.template.status !== 'APPROVED'
         ? 'This template is not approved yet — Meta may refuse every send'
         : null,
   };
@@ -216,6 +218,12 @@ const run = async (campaignId) => {
     let pace = Math.max(1, Number(campaign.rating_per_s) || 10);
     const batchSize = Math.max(1, Number(campaign.batch_size) || 25);
 
+    // An image header is owed the stored sample on every send, and a signed
+    // link outlives the loop only briefly, so it is minted once here.
+    const headerImage = campaign.template.header_media_path
+      ? await templateLibrary.mediaUrl(campaign.template.id).then((answer) => answer.url).catch(() => null)
+      : null;
+
     for (;;) {
       const batch = await claim(campaignId, batchSize);
       if (!batch.length) break;
@@ -227,6 +235,7 @@ const run = async (campaignId) => {
             recipient.phone,
             campaign.template,
             paramsFor(campaign.template, recipient),
+            { headerImage },
           );
           await prisma.whatsAppCampaignRecipient.update({
             where: { id: recipient.id },

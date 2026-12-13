@@ -19,8 +19,9 @@ const { protect, authorize } = require('../middleware/auth');
 const { withId, withIds } = require('../utils/serialize');
 const wa = require('../services/whatsappService');
 const campaignRunner = require('../services/whatsappCampaignRunner');
-const templateRules = require('../services/whatsappTemplateRules');
-const templateSubmit = require('../services/whatsappTemplateSubmit');
+const templateLibrary = require('../services/whatsappTemplateLibrary');
+const templateMedia = require('../services/whatsappTemplateMedia');
+const templateSend = require('../services/whatsappTemplateSend');
 const inboxBus = require('../utils/inboxBus');
 const { notify } = require('../utils/notify');
 const secretBox = require('../utils/secretBox');
@@ -559,6 +560,24 @@ router.post('/webhook', async (req, res) => {
       for (const change of entry.changes || []) {
         const value = change.value || {};
 
+        // A template verdict names the WABA on the entry and the template id in
+        // the value — never a phone number, which is why it is read on its own
+        // before anything that expects `value.metadata`.
+        if (change.field === 'message_template_status_update') {
+          const metaId = value.message_template_id ? String(value.message_template_id) : '';
+          if (metaId) {
+            const event = String(value.event || 'PENDING').toUpperCase();
+            try {
+              await templateLibrary.applyStatus({ metaId, event, reason: value.reason ?? null });
+            } catch (err) {
+              // A verdict that cannot be written must not make Meta replay
+              // deliveries that were already stored.
+              console.error('[WhatsApp] Template status could not be applied:', err.message);
+            }
+          }
+          continue;
+        }
+
         // Delivery / read / failed receipts for rows we sent.
         for (const status of value.statuses || []) {
           if (!status.id) continue;
@@ -1032,7 +1051,7 @@ router.get('/settings', ...admin, async (req, res, next) => {
 router.put('/settings', ...admin, async (req, res, next) => {
   try {
     await ensureSettings();
-    const { ai_enabled, auto_reply, business_hours_only, ai_tone, greeting, knowledge, cost_per_message } = req.body;
+    const { ai_enabled, auto_reply, business_hours_only, ai_tone, greeting, knowledge } = req.body;
     const data = {};
     if (ai_enabled !== undefined) data.ai_enabled = Boolean(ai_enabled);
     if (auto_reply !== undefined) data.auto_reply = Boolean(auto_reply);
@@ -1040,15 +1059,6 @@ router.put('/settings', ...admin, async (req, res, next) => {
     if (ai_tone !== undefined) data.ai_tone = String(ai_tone).slice(0, 40);
     if (greeting !== undefined) data.greeting = String(greeting).slice(0, 500);
     if (knowledge !== undefined) data.knowledge = String(knowledge).slice(0, 8000);
-    if (cost_per_message !== undefined) {
-      // A negative price would make a campaign "earn" money; zero means the
-      // operator has not set one, and the screens then show no spend at all.
-      const rate = Number(cost_per_message);
-      if (!Number.isFinite(rate) || rate < 0) {
-        return res.status(400).json({ success: false, message: 'Cost per message must be zero or more' });
-      }
-      data.cost_per_message = rate;
-    }
 
     const saved = await prisma.whatsAppSettings.update({ where: { id: 'settings' }, data });
     res.json({ success: true, data: { ...withId(saved), ai_configured: wa.aiConfigured() } });
@@ -1099,335 +1109,179 @@ router.post('/ai/test', ...admin, async (req, res, next) => {
 });
 
 // ── Templates ───────────────────────────────────────────────────────────────
+//
+// Meta is the source of truth. Every read starts from the local cache and
+// refreshes it at most once a minute; every write goes to Meta first and only
+// then over the cache, so this table can never drift ahead of what can send.
 
+/**
+ * A refusal from the library carries the status the failure implies, the code
+ * the screen switches on, and — for a refused draft — every field to fix.
+ */
+const templateFailure = (res, err) => {
+  if (!(err instanceof templateLibrary.TemplateError)) return false;
+
+  const body = { success: false, code: err.code, message: err.message };
+  if (Array.isArray(err.problems) && err.problems.length) body.errors = err.problems;
+
+  res.status(err.status).json(body);
+  return true;
+};
+
+/** `?days=` is a number or absent; anything else is treated as absent. */
+const daysOf = (query) => {
+  if (query.days === undefined) return undefined;
+  const parsed = Number(query.days);
+  return Number.isFinite(parsed) ? parsed : undefined;
+};
+
+// A template sample travels through multipart like an inbox attachment, but
+// Meta's 5 MB ceiling is enforced here as well as in the inspector.
+const templateUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: templateMedia.MAX_IMAGE_BYTES, files: 1 },
+});
+const templateImage = (req, res, next) => templateUpload.single('file')(req, res, (err) => {
+  if (!err) return next();
+  const message = err.code === 'LIMIT_FILE_SIZE'
+    ? `Images are limited to ${templateMedia.MAX_IMAGE_BYTES / (1024 * 1024)} MB.`
+    : String(err.message || 'That image could not be read');
+  return res.status(400).json({ success: false, code: 'TEMPLATE_MEDIA_INVALID', message });
+});
+
+/**
+ * The catalogue. Meta is asked when the cache is older than a minute, or
+ * always when `?refresh=1` (the Refresh button). A Meta failure still answers
+ * 200: the rows are real, and `stale` with `warning` says the list may be
+ * behind.
+ */
 router.get('/templates', ...admin, async (req, res, next) => {
   try {
-    const rows = await prisma.whatsAppTemplate.findMany({ orderBy: { created_at: 'desc' } });
-    // The stored media key is server-side bookkeeping; the screen only needs to
-    // know whether a file is attached so it can ask for a signed preview.
-    res.json({ success: true, data: rows.map(templateView) });
+    const refresh = ['1', 'true'].includes(String(req.query.refresh || ''));
+    res.json({ success: true, data: await templateLibrary.list({ refresh }) });
   } catch (err) { next(err); }
 });
-
-/** Shares the field list between POST and PUT so both accept the same body. */
-const templateData = (body) => {
-  const data = {};
-  if (body.name !== undefined) data.name = String(body.name).trim();
-  if (body.category !== undefined) data.category = String(body.category).toUpperCase();
-  if (body.language !== undefined) data.language = String(body.language).trim() || 'en';
-  if (body.header !== undefined) data.header = String(body.header).slice(0, 300);
-  if (body.body !== undefined) data.body = String(body.body);
-  if (body.footer !== undefined) data.footer = String(body.footer).slice(0, 300);
-  if (body.variables !== undefined) data.variables = Array.isArray(body.variables) ? body.variables.map(String) : [];
-  if (body.status !== undefined) data.status = String(body.status);
-  if (body.header_type !== undefined) data.header_type = String(body.header_type).toUpperCase();
-  if (body.header_media_path !== undefined) data.header_media_path = body.header_media_path ? String(body.header_media_path) : null;
-  if (body.buttons !== undefined) data.buttons = Array.isArray(body.buttons) ? body.buttons : [];
-  if (body.body_examples !== undefined) {
-    data.body_examples = Array.isArray(body.body_examples) ? body.body_examples.map((value) => String(value ?? '')) : [];
-  }
-  return data;
-};
-
-/** Meta's component list, flattened onto the columns this table stores. */
-const templateFromMeta = (item) => {
-  const parts = Array.isArray(item.components) ? item.components : [];
-  const find = (type) => parts.find((part) => String(part.type || '').toUpperCase() === type) || {};
-
-  const header = find('HEADER');
-  const body = find('BODY');
-  const footer = find('FOOTER');
-  const buttons = find('BUTTONS');
-
-  const variables = [];
-  for (const text of [body.text, header.text]) {
-    for (const match of String(text || '').matchAll(/\{\{\s*(\d+)\s*\}\}/g)) variables.push(match[1]);
-  }
-
-  const format = String(header.format || 'NONE').toUpperCase();
-
-  return {
-    name: String(item.name || '').trim(),
-    category: String(item.category || 'MARKETING').toUpperCase(),
-    language: String(item.language || 'en').trim() || 'en',
-    // A media header carries no text of its own; its format is the useful part.
-    header: format !== 'TEXT' && format !== 'NONE'
-      ? `[${format}]`
-      : String(header.text || '').slice(0, 300),
-    header_type: ['TEXT', 'IMAGE', 'VIDEO', 'DOCUMENT', 'LOCATION'].includes(format) ? format : 'NONE',
-    body: String(body.text || ''),
-    footer: String(footer.text || '').slice(0, 300),
-    variables: [...new Set(variables)],
-    buttons: Array.isArray(buttons.buttons) ? buttons.buttons : [],
-    status: String(item.status || 'pending').toLowerCase(),
-    // Meta's own record, so a fresh import already knows which id to sync.
-    meta_id: String(item.id || '') || null,
-    meta_status: String(item.status || '').toUpperCase() || null,
-    rejected_reason: item.rejected_reason || null,
-    synced_at: new Date(),
-  };
-};
 
 /**
- * Imports the business account's templates into the local cache. This is why a
- * freshly connected number showed an empty library: every template is created
- * in Meta's panel first, and nothing here could see it until it was pulled.
+ * A sample image for an IMAGE header. Stored in the private bucket; the answer
+ * names the path the create call will use plus a signed URL the builder paints
+ * immediately.
  */
-router.post('/templates/sync', ...admin, async (req, res, next) => {
+router.post('/templates/media', ...admin, templateImage, async (req, res, next) => {
   try {
-    const account = await wa.getAccount();
-    if (!wa.canSend(account)) {
-      return res.status(400).json({ success: false, message: 'Connect the WhatsApp number before syncing templates', code: 'NOT_CONNECTED' });
+    if (!req.file) {
+      // Without this the service would inspect an empty buffer and blame the
+      // file type, which is not what went wrong.
+      return res.status(400).json({ success: false, message: 'Choose an image to upload.' });
     }
 
-    const remote = await wa.listTemplates(account);
-    let imported = 0;
-
-    for (const item of remote) {
-      const data = templateFromMeta(item);
-      if (!data.name || !data.body) continue;
-
-      await prisma.whatsAppTemplate.upsert({
-        where: { name_language: { name: data.name, language: data.language } },
-        update: data,
-        create: data,
-      });
-      imported += 1;
-    }
-
-    const rows = await prisma.whatsAppTemplate.findMany({ orderBy: { created_at: 'desc' } });
-    res.json({
-      success: true,
-      data: withIds(rows),
-      message: imported
-        ? `${imported} template${imported === 1 ? '' : 's'} imported from Meta`
-        : 'Meta returned no templates for this account',
-    });
-  } catch (err) { next(err); }
+    res.status(201).json({ success: true, data: await templateLibrary.uploadMedia(req.file, req.body?.name) });
+  } catch (err) {
+    if (templateFailure(res, err)) return;
+    next(err);
+  }
 });
 
-/** The list needs the stored path gone and one boolean in its place. */
-const templateView = (row) => {
-  const { header_media_path, ...rest } = row;
-  return { ...withId(rest), has_header_media: Boolean(header_media_path) };
-};
-
+/**
+ * Submits a draft to Meta and stores the verdict. 400 lists every field to
+ * fix; a refusal from Meta carries Meta's own sentence.
+ */
 router.post('/templates', ...admin, async (req, res, next) => {
   try {
-    const data = templateData(req.body);
-    if (!data.name) return res.status(400).json({ success: false, message: 'Template name is required' });
-    if (!data.body) return res.status(400).json({ success: false, message: 'Template body is required' });
-
-    try {
-      const created = await prisma.whatsAppTemplate.create({ data });
-      return res.status(201).json({ success: true, data: templateView(created) });
-    } catch (err) {
-      if (isDuplicate(err)) return res.status(409).json({ success: false, message: 'A template with that name and language already exists' });
-      throw err;
-    }
-  } catch (err) { next(err); }
+    res.status(201).json({ success: true, data: await templateLibrary.create(req.body || {}) });
+  } catch (err) {
+    if (templateFailure(res, err)) return;
+    next(err);
+  }
 });
 
 /**
- * An approved template is immutable at Meta: editing the local copy would only
- * make this table disagree with the template that actually sends. The operator
- * is told to duplicate instead, which is offered as its own action below.
+ * Delivered count and spend for every template, for the catalogue list.
+ * Declared before `/:id` so the path is not read as a template id. A Meta
+ * refusal answers 200 with null figures and the reason; the list itself does
+ * not depend on it.
  */
-router.put('/templates/:id', ...admin, async (req, res, next) => {
+router.get('/templates/performance', ...admin, async (req, res, next) => {
   try {
-    const existing = await prisma.whatsAppTemplate.findUnique({ where: { id: req.params.id } }).catch(() => null);
-    if (!existing) return res.status(404).json({ success: false, message: 'Template not found' });
-
-    if (existing.status === 'approved' && existing.meta_id) {
-      return res.status(409).json({
-        success: false,
-        code: 'APPROVED_IS_IMMUTABLE',
-        message: 'Meta does not allow an approved template to change. Duplicate it as a draft instead.',
-      });
-    }
-
-    let updated;
-    try {
-      updated = await prisma.whatsAppTemplate.update({ where: { id: req.params.id }, data: templateData(req.body) });
-    } catch (err) {
-      if (isNotFound(err)) return res.status(404).json({ success: false, message: 'Template not found' });
-      if (isDuplicate(err)) return res.status(409).json({ success: false, message: 'A template with that name and language already exists' });
-      throw err;
-    }
-    res.json({ success: true, data: templateView(updated) });
-  } catch (err) { next(err); }
-});
-
-/** Every violation at once, tagged with the field that caused it. */
-router.post('/templates/:id/validate', ...admin, async (req, res, next) => {
-  try {
-    const template = await prisma.whatsAppTemplate.findUnique({ where: { id: req.params.id } });
-    if (!template) return res.status(404).json({ success: false, message: 'Template not found' });
-
-    const errors = templateRules.validate(template);
-    res.json({ success: true, data: { valid: errors.length === 0, errors } });
-  } catch (err) { next(err); }
+    res.json({ success: true, data: await templateLibrary.performance(daysOf(req.query)) });
+  } catch (err) {
+    if (templateFailure(res, err)) return;
+    next(err);
+  }
 });
 
 /**
- * Sends the template to Meta for review. Nothing is sent to a customer here:
- * Meta answers with an id and PENDING, and the sync below is what learns the
- * verdict.
+ * Switches Meta's per-template insights on for the WABA. One-way, which is why
+ * the screen asks before calling it; re-asking answers the stored stamp.
  */
-router.post('/templates/:id/submit', ...admin, async (req, res, next) => {
+router.post('/templates/insights', ...admin, async (req, res, next) => {
   try {
-    const template = await prisma.whatsAppTemplate.findUnique({ where: { id: req.params.id } });
-    if (!template) return res.status(404).json({ success: false, message: 'Template not found' });
-
-    const errors = templateRules.validate(template);
-    if (errors.length) {
-      return res.status(400).json({ success: false, code: 'INVALID_TEMPLATE', message: 'Fix the highlighted fields', errors });
-    }
-
-    const account = await wa.getAccount();
-    if (!wa.canSend(account)) {
-      return res.status(409).json({ success: false, message: 'Connect WhatsApp before submitting a template', code: 'WHATSAPP_NOT_CONNECTED' });
-    }
-
-    try {
-      const saved = await templateSubmit.submit(account, template);
-      res.status(202).json({ success: true, message: 'Submitted to Meta for review', data: templateView(saved) });
-    } catch (err) {
-      if (err && err.name === 'WhatsappError') {
-        return res.status(400).json({ success: false, code: err.code || 'SUBMIT_FAILED', message: err.message });
-      }
-      throw err;
-    }
-  } catch (err) { next(err); }
+    res.json({ success: true, data: await templateLibrary.enableInsights() });
+  } catch (err) {
+    if (templateFailure(res, err)) return;
+    next(err);
+  }
 });
 
-/** Asks Meta about one template instead of waiting for the 10-minute tick. */
-router.post('/templates/:id/sync-status', ...admin, async (req, res, next) => {
+/** A short-lived signed URL for the stored sample. */
+router.get('/templates/:id/media', ...admin, async (req, res, next) => {
   try {
-    const template = await prisma.whatsAppTemplate.findUnique({ where: { id: req.params.id } });
-    if (!template) return res.status(404).json({ success: false, message: 'Template not found' });
-
-    const account = await wa.getAccount();
-    if (!wa.canSend(account)) {
-      return res.status(409).json({ success: false, message: 'Connect WhatsApp before syncing a template', code: 'WHATSAPP_NOT_CONNECTED' });
-    }
-
-    const saved = await templateSubmit.syncOne(account, template);
-    res.json({
-      success: true,
-      message: saved.meta_status ? `Meta says ${saved.meta_status}` : 'Meta has no answer for this template yet',
-      data: templateView(saved),
-    });
-  } catch (err) { next(err); }
-});
-
-/** The way out of an approved template: a new draft with a name nobody holds. */
-router.post('/templates/:id/duplicate', ...admin, async (req, res, next) => {
-  try {
-    const template = await prisma.whatsAppTemplate.findUnique({ where: { id: req.params.id } });
-    if (!template) return res.status(404).json({ success: false, message: 'Template not found' });
-
-    const taken = await prisma.whatsAppTemplate.findMany({ select: { name: true } });
-    const name = templateRules.cloneName(template.name, taken.map((row) => row.name));
-
-    const created = await prisma.whatsAppTemplate.create({
-      data: {
-        name,
-        category: template.category,
-        language: template.language,
-        header: template.header,
-        header_type: template.header_type,
-        header_media_path: template.header_media_path,
-        body: template.body,
-        footer: template.footer,
-        variables: template.variables,
-        buttons: template.buttons,
-        body_examples: template.body_examples,
-        // Deliberately no meta_id: this row has never been seen by Meta.
-        status: 'draft',
-      },
-    });
-
-    res.status(201).json({ success: true, message: `Duplicated as ${name}`, data: templateView(created) });
-  } catch (err) { next(err); }
+    res.json({ success: true, data: await templateLibrary.mediaUrl(req.params.id) });
+  } catch (err) {
+    if (templateFailure(res, err)) return;
+    next(err);
+  }
 });
 
 /**
- * The picture or video a media header will carry.
- *
- * Stored in the private bucket like an inbox attachment, so the preview is a
- * short-lived signed URL rather than a public object.
+ * Spend, performance and the daily series for one template. A Meta failure
+ * answers 200 with the local half intact and `unavailable` naming what is
+ * missing.
  */
-router.post('/templates/:id/header-media', ...admin, singleFile, async (req, res, next) => {
+router.get('/templates/:id/analytics', ...admin, async (req, res, next) => {
   try {
-    if (!req.file) return res.status(400).json({ success: false, message: 'Choose a file' });
-
-    const template = await prisma.whatsAppTemplate.findUnique({ where: { id: req.params.id } });
-    if (!template) return res.status(404).json({ success: false, message: 'Template not found' });
-
-    const path = await putWhatsAppObject(
-      `templates/${template.id}/${Date.now()}-${req.file.originalname || 'header'}`,
-      req.file.buffer,
-      req.file.mimetype,
-    );
-    if (!path) {
-      return res.status(503).json({ success: false, message: 'The file could not be stored', code: 'STORAGE_MISSING' });
-    }
-
-    const saved = await prisma.whatsAppTemplate.update({
-      where: { id: template.id },
-      // A new file invalidates the handle minted for the old one.
-      data: { header_media_path: path, header_media_id: null },
-    });
-
-    res.status(201).json({ success: true, data: { ...templateView(saved), url: await signWhatsAppObject(path) } });
-  } catch (err) { next(err); }
+    res.json({ success: true, data: await templateLibrary.analytics(req.params.id, daysOf(req.query)) });
+  } catch (err) {
+    if (templateFailure(res, err)) return;
+    next(err);
+  }
 });
 
-router.get('/templates/:id/header-media', ...admin, async (req, res, next) => {
+/** One row — the detail screen's header. */
+router.get('/templates/:id', ...admin, async (req, res, next) => {
   try {
-    const template = await prisma.whatsAppTemplate.findUnique({ where: { id: req.params.id } });
-    if (!template?.header_media_path) return res.status(404).json({ success: false, message: 'This template has no header file' });
-
-    const url = await signWhatsAppObject(template.header_media_path);
-    if (!url) return res.status(503).json({ success: false, message: 'The file could not be opened', code: 'STORAGE_MISSING' });
-
-    res.json({ success: true, data: { url } });
-  } catch (err) { next(err); }
+    res.json({ success: true, data: await templateLibrary.find(req.params.id) });
+  } catch (err) {
+    if (templateFailure(res, err)) return;
+    next(err);
+  }
 });
 
 /**
- * Deleting locally is safe and reversible; deleting at Meta is not, so it only
- * happens when the caller says so.
+ * Edits a template at Meta and writes the new content over the cache. A review
+ * state or one of Meta's fixed fields blocks the change with the reason; a
+ * refused content answers with Meta's own sentence.
+ */
+router.patch('/templates/:id', ...admin, async (req, res, next) => {
+  try {
+    res.json({ success: true, data: await templateLibrary.update(req.params.id, req.body || {}) });
+  } catch (err) {
+    if (templateFailure(res, err)) return;
+    next(err);
+  }
+});
+
+/**
+ * Deletes this language at Meta and hides the row here. A disabled template is
+ * refused with the reason; already deleted is the end state the caller asked
+ * for, so it answers the same as a fresh delete.
  */
 router.delete('/templates/:id', ...admin, async (req, res, next) => {
   try {
-    const template = await prisma.whatsAppTemplate.findUnique({ where: { id: req.params.id } });
-    if (!template) return res.status(404).json({ success: false, message: 'Template not found' });
-
-    const remote = String(req.query.remote || '') === 'true';
-    if (remote) {
-      const account = await wa.getAccount();
-      if (!wa.canSend(account)) {
-        return res.status(409).json({ success: false, message: 'Connect WhatsApp before deleting at Meta', code: 'WHATSAPP_NOT_CONNECTED' });
-      }
-      const waba = String(account.waba_id || '').trim();
-      if (!waba) return res.status(409).json({ success: false, message: 'Save the WhatsApp Business Account ID first', code: 'WABA_MISSING' });
-
-      await wa.graphRequest(`${waba}/message_templates`, {
-        method: 'DELETE',
-        token: wa.accessTokenOf(account),
-        version: wa.graphVersionOf(account),
-        query: { name: template.name },
-      });
-    }
-
-    await prisma.whatsAppTemplate.deleteMany({ where: { id: template.id } });
-    res.json({ success: true, message: remote ? 'Template deleted here and at Meta' : 'Template deleted' });
+    const removed = await templateLibrary.remove(req.params.id);
+    res.json({ success: true, data: removed, message: 'Template deleted' });
   } catch (err) {
-    if (err && err.name === 'WhatsappError') {
-      return res.status(400).json({ success: false, code: err.code || 'DELETE_FAILED', message: err.message });
-    }
+    if (templateFailure(res, err)) return;
     next(err);
   }
 });
@@ -1436,24 +1290,11 @@ router.delete('/templates/:id', ...admin, async (req, res, next) => {
 
 router.get('/campaigns', ...admin, async (req, res, next) => {
   try {
-    const [rows, settings] = await Promise.all([
-      prisma.whatsAppCampaign.findMany({ orderBy: { created_at: 'desc' }, include: { template: true } }),
-      ensureSettings(),
-    ]);
-
-    // Priced on the server so the list and the detail view cannot quote two
-    // different totals for the same audience.
-    const rate = Number(settings.cost_per_message || 0);
-    const priced = (campaign) => ({
-      ...campaign,
-      template_name: campaign.template?.name || null,
-      cost_per_message: rate,
-      spend: rate > 0 ? Number((campaign.recipients || 0) * rate) : null,
-    });
+    const rows = await prisma.whatsAppCampaign.findMany({ orderBy: { created_at: 'desc' }, include: { template: true } });
 
     res.json({
       success: true,
-      data: withIds(rows.map(({ template, ...rest }) => priced({ ...rest, template }))),
+      data: withIds(rows.map(({ template, ...rest }) => ({ ...rest, template_name: template?.name || null }))),
     });
   } catch (err) { next(err); }
 });
@@ -1655,8 +1496,6 @@ router.get('/campaigns/:id', ...admin, async (req, res, next) => {
 
     const counters = await campaignRunner.countersOf(campaign.id);
     const { template, ...rest } = campaign;
-    const settings = await ensureSettings();
-    const rate = Number(settings.cost_per_message || 0);
 
     res.json({
       success: true,
@@ -1664,8 +1503,6 @@ router.get('/campaigns/:id', ...admin, async (req, res, next) => {
         ...withId(rest),
         ...countersView(counters),
         template_name: template?.name || null,
-        cost_per_message: rate,
-        spend: rate > 0 ? Number((counters.recipients || 0) * rate) : null,
         template,
       },
     });
@@ -2391,11 +2228,24 @@ router.post('/inbox/:id/react', ...admin, async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
-/** Fills `{{1}}`, `{{2}}` … in a stored template body with what was typed. */
-const fillTemplate = (body, variables) => String(body || '').replace(/\{\{(\d+)\}\}/g, (match, index) => {
-  const value = variables[Number(index) - 1];
-  return value === undefined || value === null || value === '' ? match : String(value);
-});
+/**
+ * Fills a stored template body with what was typed.
+ *
+ * The values travel in the order the row's own `variables` column lists them —
+ * body tokens first — so one pass by position fills a positional `{{1}}` and a
+ * named `{{first_name}}` the same way. Keying off the digits alone would leave
+ * a named template reading `{{first_name}}` in the transcript.
+ */
+const fillTemplate = (body, variables) => {
+  const typed = Array.isArray(variables) ? variables : [];
+  let position = 0;
+
+  return String(body || '').replace(/\{\{\s*([A-Za-z0-9_]+)\s*\}\}/g, (match) => {
+    const value = typed[position];
+    position += 1;
+    return value === undefined || value === null || value === '' ? match : String(value);
+  });
+};
 
 /**
  * Sends an approved template into the thread — the only thing that can reach a
@@ -2412,7 +2262,7 @@ router.post('/inbox/:id/templates', ...admin, async (req, res, next) => {
 
     const template = await prisma.whatsAppTemplate.findUnique({ where: { id: String(req.body?.template_id || '') } });
     if (!template) return res.status(404).json({ success: false, message: 'Template not found' });
-    if (template.status !== 'approved') {
+    if (template.status !== 'APPROVED') {
       return res.status(400).json({
         success: false,
         message: 'Only an approved template can be sent outside the 24-hour window',
@@ -2432,6 +2282,39 @@ router.post('/inbox/:id/templates', ...admin, async (req, res, next) => {
       });
     }
 
+    // A link button whose address ends in a variable opens whatever the
+    // operator types here, so the links travel with the send.
+    const buttonUrls = req.body?.button_urls && typeof req.body.button_urls === 'object'
+      ? req.body.button_urls
+      : {};
+
+    // The row's own `variables` column names the values in the order the
+    // composer asked for them, which is the order this object is built in.
+    const shape = templateSend.shapeOf(template.components);
+    const values = {};
+    (Array.isArray(template.variables) ? template.variables : []).forEach((token, index) => {
+      values[token] = variables[index];
+    });
+
+    const problems = templateSend.problemsIn({ shape, values, buttonUrls });
+    if (problems.length) {
+      return res.status(400).json({ success: false, code: 'TEMPLATE_VARIABLES', message: problems.join(' ') });
+    }
+
+    // An image header is owed the stored sample, minted now because a signed
+    // link outlives the request only briefly.
+    let headerImage = null;
+    if (shape.headerFormat === 'IMAGE') {
+      try {
+        headerImage = (await templateLibrary.mediaUrl(template.id)).url;
+      } catch { headerImage = null; }
+    }
+
+    const mediaProblem = templateSend.headerMediaProblem(shape, headerImage);
+    if (mediaProblem) {
+      return res.status(409).json({ success: false, code: 'TEMPLATE_MEDIA_MISSING', message: mediaProblem });
+    }
+
     const body = fillTemplate(template.body, variables).slice(0, 4000);
     const account = await wa.getAccount();
     let metaId = null;
@@ -2443,7 +2326,7 @@ router.post('/inbox/:id/templates', ...admin, async (req, res, next) => {
       error = 'WhatsApp is not connected';
     } else {
       try {
-        metaId = await wa.sendTemplate(account, conversation.contact.phone, template, variables);
+        metaId = await wa.sendTemplate(account, conversation.contact.phone, template, variables, { buttonUrls, headerImage });
       } catch (err) {
         status = 'failed';
         error = String(err.message || 'Meta refused the template').slice(0, 300);
@@ -2460,6 +2343,11 @@ router.post('/inbox/:id/templates', ...admin, async (req, res, next) => {
         status,
         error,
         meta_id: metaId,
+        // Named so the template's "replied" figure can count this send. A
+        // language-less match is allowed on the read side; the exact one is
+        // recorded so two languages of the same name stay apart.
+        template_name: template.name,
+        template_language: template.language,
       },
     });
     await prisma.whatsAppConversation.update({

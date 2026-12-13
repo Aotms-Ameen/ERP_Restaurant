@@ -24,9 +24,11 @@ panel, mounted at `?tab=automation&sub=<section>` and served by one Express rout
 
 | File | Lines | Responsibility |
 |---|---|---|
-| `routes/whatsappAutomation.js` | 2561 | The entire HTTP surface — 64 routes across 13 sections |
+| `routes/whatsappAutomation.js` | 2805 | The entire HTTP surface — 70 routes across 13 sections |
 | `services/whatsappCampaignRunner.js` | 479 | Campaign drain loop — claim, pace, retry, counters, resume |
-| `services/whatsappService.js` | 1377 | The only place that talks to Meta; secrets, checks, sending, AI |
+| `services/whatsappService.js` | 1377 | The Graph client: secrets, checks, sending, AI |
+| `services/whatsappTemplateRules.js` | 233 | Meta's template rules, checked before the call |
+| `services/whatsappTemplateSubmit.js` | 221 | Template submission, header handle, verdict sync |
 | `services/whatsappReceipts.js` | 94 | Background repair job: stale receipts + subscription repair |
 | `utils/secretBox.js` | 91 | AES-256-GCM sealing for the three credentials |
 | `utils/inboxBus.js` | 42 | In-process fan-out for the inbox SSE stream |
@@ -39,8 +41,8 @@ panel, mounted at `?tab=automation&sub=<section>` and served by one Express rout
 |---|---|---|
 | `components/whatsapp/WhatsAppAutomation.jsx` | 1067 | Shell, sub-nav, Overview, WhatsApp wizard, Team, Profile |
 | `components/whatsapp/panes-inbox.jsx` | 1859 | Inbox thread UI, AI assistant, analytics |
-| `components/whatsapp/panes-engagement.jsx` | 792 | Templates, campaigns (progress + recipient detail), chat bots |
-| `components/whatsapp/ui.jsx` | 243 | Pane, Kpi, Field, inputs, Toggle, Status, hooks |
+| `components/whatsapp/panes-engagement.jsx` | 1248 | Templates (builder), campaigns (progress, spend, countdown, recipient detail), chat bots |
+| `components/whatsapp/ui.jsx` | 244 | Pane, Kpi, Field, inputs, Toggle, Status, hooks |
 | `services/api.js` | `whatsappAutomationAPI` @ 526 | The typed client for every automation surface |
 | `pages/Dashboard.jsx` | — | Sidebar entry, `?tab=`/`?sub=` deep links, render branch |
 
@@ -57,8 +59,8 @@ Meta number. "Gap" means the behaviour does not exist yet and is scoped in
 |---|---|---|---|---|---|
 | 1 | Overview | `overview` | `GET /overview` | `OverviewPane` | **Live** — 6 KPIs, setup checklist, recent threads |
 | 2 | Inbox | `inbox` | 15 routes | `InboxPane` (1018 ln) | **Live** — SSE, cursor paging, media, notes, reactions, quoting, template send, AI reply |
-| 3 | Campaigns | `campaigns` | 10 routes | `CampaignsPane` | **Live** — queued sends, per-recipient progress, cancel, retry, resume |
-| 4 | Templates | `templates` | 5 routes | `TemplatesPane` | **Live (import only)** — see gap 1 |
+| 3 | Campaigns | `campaigns` | 10 routes | `CampaignsPane` | **Live** — queued sends, per-recipient progress, unschedule, spend estimate, live countdown, cancel, retry, resume |
+| 4 | Templates | `templates` | 11 routes | `TemplatesPane` | **Live** — builder + rules, submit for review, media header, verdict sync, duplicate |
 | 5 | Chat bots | `chatbots` | 4 routes | `ChatBotsPane` | **Live** — keyword match on inbound, reply queued as AI message |
 | 6 | AI Assistant | `assistant` | 3 routes | `AssistantPane` | **Live (provider optional)** — see gap 3 |
 | 7 | Analytics | `analytics` | 1 route | `AnalyticsPane` | **Live** — windowed totals, series, breakdowns |
@@ -193,7 +195,7 @@ deployed host — details in BACKEND.md §7.
 
 | Check | Result |
 |---|---|
-| `npm run build` (frontend) | exit 0, 2051 modules, 54.2 s, browserslist warning only |
+| `npm run build` (frontend) | exit 0, 2051 modules, 22.3 s, browserslist warning only |
 | `GET /health` | `{success:true, database:"up"}` |
 | `GET /overview` | 200; all 9 stat keys; `ai_configured:false`, `ai_facts:false` |
 | All 10 sub-sections render | yes, `docOverflow: 0`, console clean |
@@ -203,17 +205,20 @@ deployed host — details in BACKEND.md §7.
 | Campaign variable count | fixed — count now derived from the template body |
 | Campaign engine (stubbed Meta) | 3 rows → 2 `sent` (one after 3 attempts), 1 `failed` with its reason; counters derived; cascade delete clean |
 | Migration `20261214090000` | applied to Supabase; `prisma generate` clean; recipient table readable |
+| Campaign close-out (UI, live API) | rate ₹2 saved; Send on a future `scheduled_at` → `scheduled` + "Scheduled for 2026-12-14T04:30:00.000Z", countdown ticking, Unschedule → `draft`; 3 recipients priced ₹6 |
+| Template builder (UI, live number) | validation surfaced missing samples and a missing IMAGE header file by field; an approved template opens read-only with Duplicate as draft; **no submit to Meta was fired** |
+| Migration `20261214120000` | applied to Supabase (`npm run db:deploy`); `prisma generate` clean |
 
-Not proven, because no Meta number is attached: the handshake, inbound delivery, outbound
-send, media, template import, and a real campaign delivery. The code paths are complete;
-only the external leg is missing.
+Not proven, because the external leg was not exercised: inbound delivery, outbound send and
+media. Template submission was deliberately never fired — the submitted path is written,
+not witnessed. The rest of the code paths are complete.
 
 ---
 
 ## 8. Honest gaps
 
-1. **Templates are imported, never submitted.** `POST /templates/sync` pulls the approved
-   library from Meta. The UI cannot create a template *in Meta* or submit one for review.
+1. **Template analytics is not ported.** Submissions and verdicts are stored; how each
+   template performed once sent (delivered/read/failed per template) is not counted.
 2. **Team roles are labels.** `admin` / `agent` / `viewer` are stored and displayed; every
    route is gated identically by the ERP's `authorize('owner','manager')`. A "viewer"
    today has the same power as an "admin".
@@ -231,6 +236,6 @@ only the external leg is missing.
 
 | File | Contents |
 |---|---|
-| [BACKEND.md](./BACKEND.md) | Data model, all 64 routes with behaviour, service function index, webhook, security, jobs, performance, failure modes |
+| [BACKEND.md](./BACKEND.md) | Data model, all 70 routes with behaviour, service function index, webhook, security, jobs, performance, failure modes |
 | [FRONTEND.md](./FRONTEND.md) | Shell and routing, every pane's state and API calls, transport, styling, performance notes |
 | [MASTER_PROMPT.md](./MASTER_PROMPT.md) | The implementation brief for the remaining seven areas, with exact behaviour, contracts and acceptance criteria |

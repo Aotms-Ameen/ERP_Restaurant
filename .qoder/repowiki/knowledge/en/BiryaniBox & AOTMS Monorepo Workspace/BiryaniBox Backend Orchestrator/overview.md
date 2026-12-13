@@ -1,1 +1,0 @@
-Single-process Express server that wires domain-specific route modules, Prisma-on-Supabase Postgres, Razorpay and WhatsApp Cloud API integrations, plus background jobs into one deployable API.

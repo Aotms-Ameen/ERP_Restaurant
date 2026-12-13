@@ -158,9 +158,6 @@ app.listen(PORT, () => {
   // Start the campaign runner: resumes interrupted sends and drains scheduled
   // campaigns. Nothing waits on it — the send route answers 202.
   require('./services/whatsappCampaignRunner').start();
-  // Start the template sync: Meta's review verdict arrives without anyone
-  // pressing a button, so a submitted template stops saying "pending" on its own.
-  require('./services/whatsappTemplateSubmit').start();
 });
 
 // ── Background job: WhatsApp delivery receipts ────────────────────────────────

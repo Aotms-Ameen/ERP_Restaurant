@@ -16,12 +16,7 @@
 
 ## Update Summary
 **Changes Made**
-- Enhanced connection workflow with combined confirm and verify actions
-- Added multi-stage wizard with detailed Meta verification feedback
-- Implemented webhook information display with handshake status and live delivery metrics
-- Improved role-based access control with separate ERP and WhatsApp permissions
-- Enhanced security with better token handling and password masking
-- Updated troubleshooting guide with new validation requirements and error handling
+- Enhanced template preview system with read-only panel, cost estimation features, improved template locking behavior, keyboard navigation, and header media handling in panes-engagement.jsx. Added InfoRow and CostCard components for displaying template details and cost estimates.
 
 ## Table of Contents
 1. [Introduction](#introduction)
@@ -94,7 +89,7 @@ Shared utilities provide consistent loading, action banners, status badges, time
 **Section sources**
 - [WhatsAppAutomation.jsx:1-1045](file://biryanibox-frontend/src/components/whatsapp/WhatsAppAutomation.jsx#L1-L1045)
 - [panes-inbox.jsx:1-585](file://biryanibox-frontend/src/components/whatsapp/panes-inbox.jsx#L1-L585)
-- [panes-engagement.jsx:1-515](file://biryanibox-frontend/src/components/whatsapp/panes-engagement.jsx#L1-L515)
+- [panes-engagement.jsx:1-1528](file://biryanibox-frontend/src/components/whatsapp/panes-engagement.jsx#L1-L1528)
 - [ui.jsx:1-217](file://biryanibox-frontend/src/components/whatsapp/ui.jsx#L1-L217)
 
 ## Architecture Overview
@@ -261,42 +256,74 @@ These panes share a common pattern:
 - Create, update, delete operations
 - Status badges and helpful hints
 
-Templates:
-- Support categories, language, placeholders, variables, and approval status.
-- Validate presence of name and body.
-- Count placeholders and suggest variable names.
+#### Template Preview System
+The Templates pane now includes a comprehensive read-only preview system that enhances the template management experience:
 
-Campaigns:
-- Attach approved templates or draft templates.
-- Target audience by tag.
-- Schedule optional send time.
-- Confirm before sending and report partial failures.
-
-Chat Bots:
-- Keyword, any-message, or new-contact triggers.
-- Toggle enablement without deleting rules.
-- Track hit counts per bot.
+**New Features:**
+- **Read-only preview panel**: Clicking a template row opens a dedicated preview panel showing template details without entering edit mode
+- **Cost estimation card**: Displays per-conversation costs and estimated costs for 100 contacts based on the configured rate
+- **Template information rows**: Shows category, language, header type, placeholders, buttons, variable names, meta status, and last synced time
+- **Header media handling**: Automatically fetches and displays header media images for templates with IMAGE, VIDEO, or DOCUMENT headers
+- **Keyboard navigation**: Row cells support Enter and Space keys for accessibility
+- **Improved template locking**: Approved templates are fully locked with fieldset disabling instead of just button disabling
 
 ```mermaid
 flowchart TD
 TStart(["Open Templates"]) --> LoadT["Load templates"]
 LoadT --> Draft{"Draft open?"}
 Draft --> |No| ListT["Show table"]
+ListT --> Click{"Row clicked?"}
+Click --> |Yes| Preview["Open read-only preview"]
+Preview --> Media{"Has header media?"}
+Media --> |Yes| FetchMedia["Fetch header media URL"]
+Media --> |No| ShowInfo["Show template info"]
+FetchMedia --> ShowInfo
+ShowInfo --> ViewActions{"View actions"}
+ViewActions --> Edit["Edit template"]
+ViewActions --> Duplicate["Duplicate as draft"]
+Click --> |No| Action{"Action button"}
+Action --> Edit
+Action --> Remove["Delete template"]
 Draft --> |Yes| EditT["Inline form"]
 EditT --> SaveT{"Name + Body present?"}
 SaveT --> |No| WarnT["Show validation warning"]
 SaveT --> |Yes| APIT["Create or Update template"]
 APIT --> ReloadT["Reload list"]
-ListT --> ActionT{"Edit / Delete"}
-ActionT --> EditT
-ActionT --> RemoveT["Delete template"]
 ```
 
 **Diagram sources**
-- [panes-engagement.jsx:1-515](file://biryanibox-frontend/src/components/whatsapp/panes-engagement.jsx#L1-L515)
+- [panes-engagement.jsx:168-849](file://biryanibox-frontend/src/components/whatsapp/panes-engagement.jsx#L168-L849)
+
+#### InfoRow and CostCard Components
+Two new reusable components enhance the template display:
+
+**InfoRow Component:**
+- Displays label/value pairs with consistent styling
+- Used throughout the preview panel and editor sidebar
+- Provides clear separation between different template attributes
+
+**CostCard Component:**
+- Shows cost estimation based on the configured rate per conversation
+- Displays both per-conversation cost and estimated cost for 100 contacts
+- Includes helpful text explaining Meta's billing model
+- Gracefully handles cases where no rate is configured
+
+#### Template Locking Behavior
+The template locking mechanism has been improved:
+- **Fieldset-level locking**: Uses HTML fieldset disabled attribute to freeze all controls simultaneously
+- **Consistent approval detection**: Checks only `status === 'approved'` instead of requiring both status and meta_status
+- **Visual feedback**: Locked templates show appropriate tooltips and help text
+- **Duplicate workflow**: Approved templates can only be duplicated, not edited directly
+
+#### Header Media Handling
+Header media support has been enhanced:
+- **Automatic fetching**: When viewing a template with header media, the system automatically fetches the media URL
+- **Preview integration**: Header images appear in both the editor preview and the read-only preview panel
+- **Fallback handling**: Shows placeholder text when media is not available
+- **Type-specific handling**: Supports IMAGE, VIDEO, and DOCUMENT header types
 
 **Section sources**
-- [panes-engagement.jsx:1-515](file://biryanibox-frontend/src/components/whatsapp/panes-engagement.jsx#L1-L515)
+- [panes-engagement.jsx:1-1528](file://biryanibox-frontend/src/components/whatsapp/panes-engagement.jsx#L1-L1528)
 
 ### Assistant Pane
 The Assistant pane lets operators:
@@ -426,6 +453,9 @@ Backend --> ConfigStatus["app_secret_configured status"]
 - Password masking for sensitive inputs prevents accidental exposure of secrets in browser memory.
 - Multi-stage verification reduces network requests by batching credential validation.
 - Polling mechanism for webhook handshake optimizes polling frequency and timeout handling.
+- Template preview system uses lazy loading for header media to avoid unnecessary network requests.
+- Read-only preview panels reduce component complexity by separating view and edit modes.
+- Keyboard navigation improves accessibility without additional performance overhead.
 
 ## Troubleshooting Guide
 Common issues and resolutions:
@@ -470,6 +500,14 @@ Common issues and resolutions:
   - Verify that users have appropriate ERP roles before assigning WhatsApp roles.
   - WhatsApp roles are independent of ERP permissions and don't grant additional access.
   - Check that team members are added to the WhatsApp team separately from ERP admin access.
+- **New** Template preview issues:
+  - If header media doesn't appear in preview, ensure the template has been saved first and has a valid header file attached.
+  - Check that the template has `has_header_media` flag set to true for media headers.
+  - Verify that the template ID is valid when fetching header media URLs.
+- **New** Template locking problems:
+  - Approved templates cannot be edited directly; use the "Duplicate as draft" option instead.
+  - If template editing appears locked unexpectedly, check that the template status is actually "approved".
+  - Fieldset-level locking means all controls are disabled together; individual field validation won't work on locked templates.
 
 **Section sources**
 - [WhatsAppAutomation.jsx:187-742](file://biryanibox-frontend/src/components/whatsapp/WhatsAppAutomation.jsx#L187-L742)
@@ -489,5 +527,8 @@ The recent enhancements significantly improve security, usability, and operation
 - **Improved Security**: Enhanced token handling keeps sensitive credentials hidden while maintaining ease of use during Meta paste verification.
 - **Role-Based Access Control**: Separate ERP and WhatsApp permissions allow granular control over who can manage different aspects of the WhatsApp integration.
 - **Robust Error Handling**: Detailed verification feedback and troubleshooting guidance help users resolve issues quickly during setup.
+- **Enhanced Template Preview System**: The new read-only preview panel with cost estimation, template information rows, and header media handling provides comprehensive template insights without entering edit mode.
+- **Improved Accessibility**: Keyboard navigation support and consistent visual feedback make the template management interface more accessible and user-friendly.
+- **Better Template Locking**: Fieldset-level locking ensures approved templates are completely immutable while providing clear feedback about duplication workflows.
 
-These improvements ensure that Meta's configuration and the UI display remain synchronized, eliminating deployment-related URL mismatches while providing a more reliable and secure webhook setup experience with proper credential handling, validation, and comprehensive monitoring capabilities.
+These improvements ensure that Meta's configuration and the UI display remain synchronized, eliminating deployment-related URL mismatches while providing a more reliable and secure webhook setup experience with proper credential handling, validation, and comprehensive monitoring capabilities. The enhanced template management system now provides operators with better visibility into template costs, status, and usage patterns while maintaining the security and integrity of approved templates.

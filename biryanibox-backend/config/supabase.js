@@ -128,6 +128,26 @@ const signWhatsAppObject = async (path, seconds = 600) => {
   }
 };
 
+/**
+ * Reads a stored object back as bytes.
+ *
+ * Used when a template's sample has to be handed to Meta again: the handle
+ * minted for an upload lapses after thirty days, so the bytes — not a URL —
+ * are what gets re-sent. Null means storage is unconfigured or the object is
+ * gone, and the caller says so instead of uploading nothing.
+ */
+const readWhatsAppObject = async (path) => {
+  if (!client || !path) return null;
+  try {
+    const { data, error } = await client.storage.from(WHATSAPP_MEDIA_BUCKET).download(path);
+    if (error || !data) throw new Error(error?.message || 'The file could not be read');
+    return Buffer.from(await data.arrayBuffer());
+  } catch (err) {
+    console.error('[Storage] WhatsApp attachment could not be read:', err.message);
+    return null;
+  }
+};
+
 module.exports = {
   supabase: client,
   isConfigured,
@@ -137,4 +157,5 @@ module.exports = {
   ensureWhatsAppBucket,
   putWhatsAppObject,
   signWhatsAppObject,
+  readWhatsAppObject,
 };

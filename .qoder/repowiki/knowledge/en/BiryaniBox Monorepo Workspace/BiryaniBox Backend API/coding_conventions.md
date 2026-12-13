@@ -5,3 +5,5 @@
 - Webhook endpoints that need signature verification (e.g. /api/payments/webhook, /api/whatsapp-automation/webhook) register express.raw before express.json so the original body bytes are preserved.
 - Secrets are sealed via utils/secretBox before being written to Prisma and opened only at the call site, with plaintext columns retained only for legacy migration.
 - Storage-backed assets are uploaded through config/supabase.js helpers that lazily ensure the bucket exists and swallow errors gracefully so a failed upload does not fail the primary operation.
+- Additive-only Prisma migrations add nullable or default-valued columns so running code keeps working until the reader is deployed, and foreign keys are guarded with IF NOT EXISTS blocks.
+- Services that talk to Meta's Graph API import the shared whatsappService for token/version/account resolution and wrap external calls in try/catch so scheduler ticks never crash the process.

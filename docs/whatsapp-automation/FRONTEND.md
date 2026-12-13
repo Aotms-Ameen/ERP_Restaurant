@@ -70,9 +70,9 @@ module.
 | File | Lines | Exports |
 |---|---|---|
 | `WhatsAppAutomation.jsx` | 1067 | `AUTOMATION_SUBS`, default shell |
-| `panes-engagement.jsx` | 792 | `TemplatesPane` (20), `campaignNumbers` (240), `ProgressBar` (260), `CampaignDetail` (302), `CampaignsPane` (409), `ChatBotsPane` (652) |
+| `panes-engagement.jsx` | 1248 | `TemplatesPane` (91), `campaignNumbers` (632), `ProgressBar` (650), `CampaignDetail` (692), `CampaignsPane` (801), `ChatBotsPane` (1108) |
 | `panes-inbox.jsx` | 1859 | `InboxPane` (530), `AssistantPane` (1548), `AnalyticsPane` (1707) + 10 internal helpers |
-| `ui.jsx` | 243 | `Pane`, `Kpi`, `Field`, `INPUT`/`SELECT`/`TEXTAREA`, `Toggle`, `Status`, `Empty`, `Loading`, `Flash`, `useLoader`, `useAction`, `Busy`, `timeAgo`, `when`, `useNow`, `countdown`, `prettyPhone` |
+| `ui.jsx` | 244 | `Pane`, `Kpi`, `Field`, `INPUT`/`SELECT`/`TEXTAREA`, `Toggle`, `Status`, `Empty`, `Loading`, `Flash`, `useLoader`, `useAction`, `Busy`, `timeAgo`, `when`, `useNow`, `countdown`, `prettyPhone` |
 | `services/api.js` | `whatsappAutomationAPI` @ 526 | the whole client surface |
 
 `panes-inbox.jsx` also holds the rendering primitives for a thread: `hasAttachment`,
@@ -315,43 +315,78 @@ inside the existing bundle.
 
 ## 9. TemplatesPane
 
-- List with `status` pill, category, language, variable chips, and a preview of the body.
+The pane is a table plus one builder, and the builder is the point: a template can be
+authored here, checked against Meta's rules and submitted for review without leaving the
+ERP.
+
+- Table: name with the body underneath (and `rejected_reason` in red when there is one),
+  category, language, `status` pill (plus `Meta: <STATUS>` when the two disagree), and the
+  actions that apply to that row — `RefreshCw` on a `submitted` row (ask Meta now),
+  `Copy` on a rejected row (fix it as a new draft), Edit, Delete.
 - **Sync from Meta** → `POST /templates/sync`. The one action that requires a connection;
   disabled with an explanation when `connected` is false.
-- **New / Edit** → name, category (`MARKETING`/`UTILITY`/`AUTHENTICATION`), language, header,
-  body, footer, variables. The body is where `{{1}}` lives; the variables field names what
-  each position means (`name`, `phone`, …) so campaigns and inbox sends can fill them.
-- **Delete** → confirm, then `DELETE`.
+- **New / Edit** opens the builder: name, category, language, header type
+  (`NONE`/`TEXT`/`IMAGE`/`VIDEO`/`DOCUMENT`/`LOCATION`) with header text or an attached
+  file, body with `{{1}}`… inserters, one **sample value per placeholder** (Meta rejects
+  placeholders without samples and names no field when it does), variable names, footer,
+  and up to ten buttons (quick reply, URL, phone) — beside a live bubble that renders the
+  samples, so the operator sees what the first customer will.
+- **Validate** saves first, then asks `POST /templates/:id/validate` and prints every
+  violation at once: the flash counts them and each one sits under the field that caused
+  it (`errorFor(field)`).
+- **Submit for approval** saves, then `POST /templates/:id/submit`. It answers `202` with
+  Meta's id and `PENDING`; nothing goes to a customer. The `submitted` pill then waits on
+  the server's 10-minute sync, or on the row's `RefreshCw`.
+- **An approved template is one disabled `fieldset`.** Every field and inner button is
+  frozen, Save draft and Submit are disabled with the reason in their `title`, and the
+  footer offers **Duplicate as draft** (`POST /templates/:id/duplicate`) instead — the
+  duplicate opens in the builder. The server refuses the write too
+  (`APPROVED_IS_IMMUTABLE`), so the screen never offers a button that is certain to fail.
+- `has_header_media` (a boolean from `templateView`) decides between "Attach file" and
+  "Replace file"; the preview asks `GET /templates/:id/header-media` for a signed URL
+  rather than rendering the stored key.
+- **Delete** is local; an approved row asks first whether to delete at Meta too, because
+  that cannot be undone.
 
-The pane is explicit about the boundary: a local draft is a draft. It will send only if Meta
-already approved a template with the same name and language.
+The old boundary sentence is gone on purpose: a local draft is still a draft, but the
+builder now carries it all the way to Meta and back.
 
 ---
 
 ## 10. CampaignsPane
 
-- List: name, template name, audience tag, `status` pill, and a **progress bar** —
-  `done / total` with `delivered` and `read` on the same line, then the `failed` count in
-  its own column.
+- List: name with `All contacts · <when>` or `sends in HH:MM:SS` underneath, template name,
+  `status` pill (plus the absolute send time for a scheduled row), a **progress bar** —
+  `done / total` with `delivered` and `read` on the same line — then **Spend**, `Failed`,
+  and the row's actions.
+- **Spend** is the server's `recipients × cost_per_message`: `—` when no rate is set, with
+  a title saying why. It prices the audience, not the messages Meta actually billed, so it
+  is an estimate.
+- **Cost per conversation (₹)** sits above the table beside Save rate → `PUT /settings`
+  with `{ cost_per_message }`. The button stays disabled until the value differs from the
+  saved one, and the list reloads afterwards so every row re-prices in place.
 - **New**: name, template picker (from the shell's `templates`), audience tag, optional
-  `scheduled_at`.
-- **Send** is a two-step action. The first call is `POST /campaigns/:id/preview`: it says how
-  many contacts the tag currently selects, whether the number can send at all, and whether
-  the template is in a state Meta will accept. Only then does the real
-  `POST /campaigns/:id/send` run, and it answers `202` — the toolbar then says "Queued N".
-- **Live**: while any row's status is `sending`, the list reloads every 3 s (`reload(true)`,
-  silent). The run is server-side, so the counters move whether or not this tab is open.
-- **Stop**: a `sending` row swaps Send for Stop → `POST /campaigns/:id/cancel`; unsent rows
-  become `skipped`, which is a different outcome from `failed` and reads as such.
+  `scheduled_at` through a `datetime-local` (converted by `toLocalInput`, so editing never
+  shifts the UTC time).
+- **Send** is a two-step action. First `POST /campaigns/:id/preview`: how many contacts the
+  tag currently selects, whether the number can send at all, whether the template is in a
+  state Meta will accept. Only then does `POST /campaigns/:id/send` run, answering `202` —
+  "Queued N", or "Scheduled for …" when the time is still to come.
+- **Live**: while any row is `sending`, the list reloads every 3 s (`reload(true)`,
+  silent). While any row is `scheduled`, `useNow(1000)` ticks the countdown and the list
+  polls once a minute. An idle list does not tick at all.
+- **Unschedule / Stop** is one button: a `sending` row shows Stop, a `scheduled` row shows
+  Unschedule, and both call `POST /campaigns/:id/cancel`. A parked campaign has no rows to
+  skip, so the server puts it back to `draft` ("Unscheduled — back to draft") and Send
+  returns; a running one moves its unsent rows to `skipped`.
 - **Retry**: appears only when `failed > 0`, and only when nothing is still sending →
   `POST /campaigns/:id/retry`, which resets the failed rows' attempts and drains again.
-- **CampaignDetail** (`Users` icon): a panel with six derived counters (Total, Waiting,
-  Sent, Delivered, Read, Failed), the same progress bar, the run's `last_error`, filter chips
-  (All / Failed / Waiting / Sent / Delivered / Read / Skipped) and the recipient rows —
-  contact, status pill, the error text or `Sent <when>`, and how long ago it last moved. It
-  polls on the same 3 s rhythm while the campaign is sending.
-- A future `scheduled_at` means the send parks instead of starting; the server's minute tick
-  picks it up. The pane does not show a countdown yet.
+- **CampaignDetail** (`Users` icon): a panel with the derived counters (Total, Waiting,
+  Sent, Delivered, Read, Failed, and **Est. spend** once a rate exists), the same progress
+  bar, the run's `last_error`, filter chips (All / Failed / Waiting / Sent / Delivered /
+  Read / Skipped) and the recipient rows — contact, status pill, the error text or
+  `Sent <when>`, and how long ago it last moved. It polls on the same 3 s rhythm while the
+  campaign is sending.
 - `campaignNumbers()` reads both shapes — the list's raw columns (`read_count`) and the
   detail read's aliases (`read`, `total`) — so the table bar and the panel bar cannot
   disagree.
@@ -464,8 +499,11 @@ disconnect()                   rotateVerifyToken()           subscribe()
 status()                       check()                       checkWebhook()
 getProfile() / updateProfile() getSettings() / updateSettings()
 getAi() / testAi(question)
-templates.list() / sync() / create() / update(id) / remove(id)
-campaigns.list() / create() / update(id) / remove(id) / send(id)
+templates.list() / sync() / create() / update(id) / remove(id, remote)
+templates.validate(id) / submit(id) / syncStatus(id) / duplicate(id)
+templates.uploadHeader(id, file) / headerMedia(id)
+campaigns.list() / get(id) / create() / update(id) / remove(id)
+campaigns.preview(id) / send(id) / cancel(id) / retry(id) / recipients(id, status)
 bots.list() / create() / update(id) / remove(id)
 contacts.list(search) / create() / update(id) / remove(id)
 inbox.list({limit,before,status}) / get(id, before) / reply(id, text, quotedId)
@@ -503,7 +541,7 @@ query-string token with the same secret and the same user lookup.
 
 ## 17. Performance notes
 
-Measured: production build exit 0, **2051 modules, 54.2 s**. `WhatsAppAutomation` is bundled
+Measured: production build exit 0, **2051 modules, 22.3 s**. `WhatsAppAutomation` is bundled
 in the `dashboard` chunk (`vite.config.js` `manualChunks`), so it costs nothing on the
 customer-facing routes.
 
@@ -533,7 +571,7 @@ Where it will strain:
 
 | Step | Evidence |
 |---|---|
-| Build | `npm run build` exit 0, 2051 modules |
+| Build | `npm run build` exit 0; dashboard chunk 514.9 kB / 117.6 kB gzip |
 | Shell renders | 10 chips, sidebar group "Automation → WhatsApp Automation", heading "Overview" |
 | Every pane opens | inbox, campaigns, templates, chatbots, assistant, analytics, whatsapp, team, profile — all with a heading and no overflow |
 | Deep link on cold load | `?tab=automation&sub=team` → "Team & permission", chip `aria-selected` |
@@ -541,9 +579,14 @@ Where it will strain:
 | Write path | created `ui_check_template` through the UI → "Template saved"; deleted → "Template deleted" |
 | Console | no messages, no errors |
 | Assistant without a key | "Knowledge base only", "0 AI replies sent", "0 characters of business facts", explicit no-key notice |
+| Campaign schedule round-trip | rate ₹2 saved from the strip; Send on a future `scheduled_at` → "Scheduled for 2026-12-14T04:30:00.000Z" (10:00 IST), row `scheduled`, countdown ticking (13:45:14 → 13:45:11), then Unschedule → "Unscheduled — back to draft" with Send restored; no Graph call made |
+| Spend estimate | the same campaign with 3 recipients priced ₹6 in the table and `Est. spend ₹6` in the detail |
+| Template validation | Validate on a 2-placeholder body → "1 thing to fix…" plus inline "Give one sample value for each of the 2 placeholders"; after filling samples → "Meta should accept this template"; an IMAGE header with no file → error on `header_media_path` |
+| Approved template is read-only | Edit on an approved row → one disabled fieldset (7 of 7 controls match `:disabled`), Save draft and Submit disabled, "Duplicate as draft" offered; a new draft stays fully editable |
+| No Meta write | the template checks used Save draft / Validate / duplicate / delete only; the real number and the approved `insternship` template were never submitted to or messaged |
 
-Not exercised in a browser: the SSE stream with a real delivery, media rendering, the wizard
-past `details` (both need a Meta number).
+Not exercised in a browser: the SSE stream with a real inbound delivery, and media
+rendering for an attachment Meta actually hosts.
 
 ---
 
@@ -551,10 +594,10 @@ past `details` (both need a Meta number).
 
 | Item | Effect | Where it should go |
 |---|---|---|
-| No template submission flow | an operator must leave the ERP for Meta's panel to create or edit a template | new step in `TemplatesPane` |
+| No template analytics | the one remaining template gap against the standalone product: per-template send counts | AnalyticsPane |
+| No per-campaign CSV export | the recipient list can be read, not handed to finance | campaign detail |
 | Team roles are decorative | a "viewer" can send and disconnect | role-aware affordances + a server guard |
 | No recipient preview before a campaign send | the confirm names a count, not the people | campaign detail with a recipient list |
-| No campaign progress | a long send is one awaited request | poll or stream a campaign's counters |
 | No attachment drag-and-drop | picker only | composer |
 | No keyboard shortcuts | a chat tool without `Esc`/`Enter` habits | composer + list |
 | One draft map per tab, not persisted | refresh loses drafts | `localStorage` per conversation |

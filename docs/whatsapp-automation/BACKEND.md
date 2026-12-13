@@ -20,8 +20,9 @@ The module owns:
 - the public Meta webhook (verification `GET`, delivery `POST`)
 - connection lifecycle against the Graph API (8 pre-flight checks, 3 stages, liveness cache)
 - the inbox (contacts, conversations, messages, notes, reactions, attachments, typing, read state)
-- templates (local library + import from Meta)
-- campaigns (audience selection, variable derivation, queued send, per-recipient progress)
+- templates (a builder that checks Meta's rules, submission for review, import, status sync)
+- campaigns (audience selection, variable derivation, queued send, parking, unscheduling,
+  per-recipient progress, a priced estimate)
 - keyword chat bots
 - the AI assistant (provider resolution, knowledge prompt, degradation)
 - analytics over raw message rows
@@ -37,9 +38,11 @@ It does **not** own authentication. `protect` and `authorize` come from
 
 | File | Lines | Role |
 |---|---|---|
-| `routes/whatsappAutomation.js` | 2561 | HTTP surface, validation, Prisma, response shaping |
+| `routes/whatsappAutomation.js` | 2805 | HTTP surface, validation, Prisma, response shaping |
 | `services/whatsappCampaignRunner.js` | 479 | Campaign drain loop: claim, pace, retry, counters |
 | `services/whatsappService.js` | 1377 | The only module that performs HTTP calls to Meta |
+| `services/whatsappTemplateRules.js` | 233 | What Meta will accept, checked before the call |
+| `services/whatsappTemplateSubmit.js` | 221 | Submit a template, mint the header handle, poll the verdict |
 | `services/whatsappReceipts.js` | 94 | Repair job: stale receipts, lost subscription |
 | `utils/secretBox.js` | 91 | AES-256-GCM seal/open for credentials |
 | `utils/inboxBus.js` | 42 | SSE fan-out registry |
@@ -56,6 +59,9 @@ app.use('/api/whatsapp-automation', require('./routes/whatsappAutomation'));
 
 // inside listen(): the receipt job runs once after 15 s, then every 10 minutes
 startWhatsAppReceiptJob();
+
+// and the template status sync, 45 s after boot then every 10 minutes
+require('./services/whatsappTemplateSubmit').start();
 ```
 
 `PORT` defaults to `5000`.
@@ -71,6 +77,7 @@ startWhatsAppReceiptJob();
 | `20261213120000_whatsapp_inbox_media` | `media_id`, `media_mime`, `media_name`, `media_size`, `media_path` |
 | `20261213150000_whatsapp_thread_tools` | `quoted_id`, `reaction`, `kind`, `edited_at` |
 | `20261213170000_whatsapp_note_authorship` | note `author_id` |
+| `20261214120000_whatsapp_template_submission` | template `meta_id`, `meta_status`, `rejected_reason`, `submitted_at`, `synced_at`, `header_type`, `header_media_path`, `header_media_id`, `buttons`, `body_examples` (+ `status` index); settings `cost_per_message` |
 
 > Render runs `npm install` with `postinstall: prisma generate || exit 0`. It never runs
 > `prisma migrate deploy`. A migration that is committed but not applied means every query
@@ -114,7 +121,9 @@ There is exactly one row. `wa.getAccount()` returns `findFirst()`.
 `WhatsAppProfile(id='profile')`: `display_name`, `about`, `address`, `hours`, `website`.
 
 `WhatsAppSettings(id='settings')`: `ai_enabled`, `auto_reply`, `business_hours_only`,
-`ai_tone` (default `friendly`), `greeting`, `knowledge` (free text, capped at 8000 chars).
+`ai_tone` (default `friendly`), `greeting`, `knowledge` (free text, capped at 8000 chars),
+and `cost_per_message Float @default(0)` — rupees per accepted conversation. Zero means
+"not priced", so the screens show no spend rather than a confident ₹0.
 
 Both are created lazily by `ensureProfile()` / `ensureSettings()` — which is why a fresh
 install renders an empty form rather than a 404.
@@ -141,9 +150,23 @@ key), `error`, `author_id`, `edited_at`, `created_at`.
 ### `WhatsAppTemplate`
 
 `name`, `category` (`MARKETING`/`UTILITY`/`AUTHENTICATION`), `language`, `header`,
-`body`, `footer`, `variables String[]`, `status` (`draft`/`pending`/`approved`/`rejected`),
-and a **unique `(name, language)`** — that composite is what makes `POST /templates/sync`
-an upsert instead of a duplicate factory.
+`body`, `footer`, `variables String[]`, and a **unique `(name, language)`** — that
+composite is what makes `POST /templates/sync` an upsert instead of a duplicate
+factory.
+
+The workflow column is `status` (`draft`/`submitted`/`approved`/`rejected`/`paused`);
+Meta's own verdict is `meta_status` (`PENDING`/`APPROVED`/`REJECTED`/`PAUSED`/`DISABLED`).
+They are never written into each other without `mapMetaStatus`: "not submitted" and
+"rejected" are different states, and a local draft has no Meta opinion at all.
+`meta_id` is the id Meta answered with, `rejected_reason` the sentence it gave,
+`submitted_at`/`synced_at` the two timestamps the screen shows.
+
+A header is typed now: `header_type` (`NONE`/`TEXT`/`IMAGE`/`VIDEO`/`DOCUMENT`/
+`LOCATION`). `TEXT` keeps its words in `header`; a media header keeps the private
+bucket key in `header_media_path` and the handle Meta minted in `header_media_id`
+(a new file nulls the handle). `buttons` is `Json` (`[]`), and `body_examples String[]`
+holds one sample per body variable — Meta rejects placeholders without samples and
+names no field when it does.
 
 ### `WhatsAppCampaign`
 
@@ -151,7 +174,9 @@ an upsert instead of a duplicate factory.
 (`draft`/`scheduled`/`sending`/`sent`/`failed`/`cancelled`), `recipients` (the audience
 size), `delivered`, `failed`, and the counters written after every batch: `queued`, `sent`,
 `read_count`, `skipped`. The run's trail is `started_at`, `finished_at`, `last_error`; its
-knobs are `batch_size @default(25)` and `rating_per_s @default(10)`.
+knobs are `batch_size @default(25)` and `rating_per_s @default(10)`. `spend` is not a
+column: every read prices `recipients × WhatsAppSettings.cost_per_message`, so changing
+the rate never rewrites what a finished run cost.
 
 ### `WhatsAppCampaignRecipient`
 
@@ -336,33 +361,97 @@ The row is the source of truth. If `wa.canSend(account)` the save also calls
 
 | Method | Path | Line | Behaviour |
 |---|---|---|---|
-| `GET` | `/settings` | 977 | settings + `ai_configured` + `provider` name |
-| `PUT` | `/settings` | 984 | `ai_enabled`, `auto_reply`, `business_hours_only`, `ai_tone` (40), `greeting` (500), `knowledge` (8000) |
-| `GET` | `/ai` | 1002 | settings, `configured`, `provider`, `business_name`, `ai_messages_sent` (count of outbound `message_type='ai'`), `knowledge_chars` |
-| `POST` | `/ai/test` | 1024 | answers a question **without sending**: `{reply, provider, configured, degraded, detail}` |
+| `GET` | `/settings` | 1025 | settings + `ai_configured` + `provider` name |
+| `PUT` | `/settings` | 1032 | `ai_enabled`, `auto_reply`, `business_hours_only`, `ai_tone` (40), `greeting` (500), `knowledge` (8000), `cost_per_message` (≥ 0; 400 otherwise) |
+| `GET` | `/ai` | 1059 | settings, `configured`, `provider`, `business_name`, `ai_messages_sent` (count of outbound `message_type='ai'`), `knowledge_chars` |
+| `POST` | `/ai/test` | 1081 | answers a question **without sending**: `{reply, provider, configured, degraded, detail}` |
 
 ### 5.6 Templates
 
 | Method | Path | Line | Behaviour |
 |---|---|---|---|
-| `GET` | `/templates` | 1046 | newest first |
-| `POST` | `/templates/sync` | 1101 | import Meta's library |
-| `POST` | `/templates` | 1134 | create; 409 on `(name, language)` duplicate |
-| `PUT` | `/templates/:id` | 1150 | partial update, same 409 |
-| `DELETE` | `/templates/:id` | 1164 | `deleteMany` so a missing id is not an error |
+| `GET` | `/templates` | 1103 | newest first, every row through `templateView` |
+| `POST` | `/templates/sync` | 1176 | import Meta's library |
+| `POST` | `/templates` | 1215 | create; 409 on `(name, language)` duplicate |
+| `PUT` | `/templates/:id` | 1236 | partial update; same 409, plus 409 `APPROVED_IS_IMMUTABLE` |
+| `POST` | `/templates/:id/validate` | 1262 | every rule violation at once, tagged by field |
+| `POST` | `/templates/:id/submit` | 1277 | send to Meta for review, `202` |
+| `POST` | `/templates/:id/sync-status` | 1305 | ask Meta about one template now |
+| `POST` | `/templates/:id/duplicate` | 1325 | a new draft under a name nobody holds |
+| `POST` | `/templates/:id/header-media` | 1361 | store the file a media header carries (multipart) |
+| `GET` | `/templates/:id/header-media` | 1387 | a short-lived signed preview URL |
+| `DELETE` | `/templates/:id` | 1403 | local by default; `?remote=true` also deletes at Meta |
 
-`templateData(body)` is shared by POST and PUT: `category` is upper-cased, `language`
-falls back to `en`, `header`/`footer` cap at 300, `variables` is coerced to `String[]`.
+`templateData(body)` is shared by POST and PUT: `category`/`header_type` upper-cased,
+`language` falls back to `en`, `header`/`footer` cap at 300, `variables` coerced to
+`String[]`, `buttons` to a JSON array, `body_examples` to `String[]`.
+
+`templateView(row)` is the read shape of every template route: it drops the stored
+`header_media_path` (a bucket key) and answers `has_header_media: true|false` in its
+place, which is all the builder needs before asking for a signed preview.
 
 `POST /templates/sync` requires `canSend(account)` (400 `NOT_CONNECTED`), calls
 `wa.listTemplates(account)`, flattens each item with `templateFromMeta` and upserts on
-`name_language`. `templateFromMeta` walks `components[]` for `HEADER`/`BODY`/`FOOTER`,
-collects `{{n}}` placeholders from **body and header** into a de-duplicated `variables`
-array, and renders a media header as `[IMAGE]` / `[VIDEO]` / `[DOCUMENT]` because a media
-header has no text of its own. It returns how many were imported in `message`.
+`name_language`. `templateFromMeta` walks `components[]` for `HEADER`/`BODY`/`FOOTER`
+and `BUTTONS`, collects `{{n}}` from body **and** header into a de-duplicated
+`variables` array, keeps the header's `format` as `header_type`, renders a media
+header as `[IMAGE]` / `[VIDEO]` / `[DOCUMENT]` because it has no text of its own, and
+carries Meta's `id`, `status` and `rejected_reason` onto
+`meta_id`/`meta_status`/`rejected_reason`. It returns how many were imported in
+`message`.
 
-**What does not exist:** creating a template in Meta, or submitting one for approval. The
-module can read Meta's approved library and can create local draft rows, and nothing more.
+**Rules before the Graph call.** Meta rejects a template as a whole and names one thing
+at a time, so `validate(template)` (`services/whatsappTemplateRules.js`) returns *all*
+violations at once, each tagged with the field that caused it: `name` (lowercase
+`[a-z0-9_]`, no trailing underscore, ≤512), `language` (`en`, `en_US`, `hi`),
+`category`, `header_type`, `header` (≤60, at most one placeholder), `header_media_path`
+(a media header with no file), `body` (≤1024; numbering must run `{{1}}…{{n}}` with no
+gaps and must not start or end with a placeholder), `footer` (≤60, no placeholders),
+`buttons` (≤10, ≤3 quick replies, ≤25 characters each, a URL/phone button needs its
+target, a URL placeholder may only be `{{1}}` at the very end) and `body_examples` (one
+sample per placeholder). `components(template, {headerHandle})` then builds Meta's
+component array in Meta's order.
+
+**Submit.** 404 missing, 400 `INVALID_TEMPLATE` with the `errors` array while `validate`
+still finds something, 409 `WHATSAPP_NOT_CONNECTED`. `services/whatsappTemplateSubmit.js`
+then:
+
+1. For a media header with no `header_media_id`, reads the stored file back through a
+   signed URL (`headerFileOf`) and mints a handle with Meta's two-step resumable upload
+   (`POST {app_id}/uploads`, then the bytes at offset 0 with an `OAuth` token); only the
+   second answer carries the `h` the component quotes. That byte upload is the one Meta
+   call made outside `whatsappService`, because `graphRequest` speaks JSON.
+2. `POST {waba}/message_templates` with `name`, `language`, `category` and
+   `components`.
+3. Writes `status:'submitted'`, `meta_status:'PENDING'`, `meta_id`, `submitted_at`, the
+   handle, and clears `rejected_reason`.
+
+Nothing is sent to a customer: Meta answers with an id, and the verdict is learned by
+polling.
+
+**The verdict arrives on its own.** `syncOne` reads `{waba}/message_templates?name=…`
+and matches on name **and** language, so a same-named template in another locale cannot
+answer for this one. `mapMetaStatus` maps the answer (`APPROVED`→`approved`,
+`REJECTED`→`rejected`, `PAUSED`/`DISABLED`→`paused`, `PENDING`/`IN_APPEAL`/
+`PENDING_DELETION`→`submitted`) and `status` is only written when Meta actually named
+one — an unknown word leaves the local workflow alone. `syncPending()` walks up to 20
+rows in `submitted`/`pending`; `start()` runs it 45 s after boot and then every 10
+minutes. One unreachable answer is logged and the rest of the batch continues.
+`POST /templates/:id/sync-status` is the same call for a single row, so the screen does
+not have to wait for the tick.
+
+**An approved template is immutable.** `PUT` answers 409 `APPROVED_IS_IMMUTABLE` for a
+row that is `approved` with a `meta_id`. The way forward is
+`POST /templates/:id/duplicate`, which copies every field into a fresh `draft` under
+`cloneName(name, taken)` (`…_copy`, `…_copy_2`) and deliberately writes no `meta_id`,
+because that row has never been seen by Meta.
+
+**Header media** is stored in the private bucket at
+`templates/{id}/{timestamp}-{filename}`, like any inbox attachment, so `GET` answers a
+signed URL rather than a public object; a new file nulls `header_media_id`, because the
+handle belonged to the old bytes. Deleting is local by default: `?remote=true` also
+calls `DELETE {waba}/message_templates?name=…`, which cannot be undone, so the screen
+asks first.
 
 ### 5.7 Campaigns
 
@@ -378,10 +467,16 @@ in `services/whatsappCampaignRunner.js`.
 | `DELETE` | `/campaigns/:id` | `deleteMany`; the FK cascades the recipient rows |
 | `POST` | `/campaigns/:id/preview` | audience count, `connected`, template state, `warning` |
 | `POST` | `/campaigns/:id/send` | enqueues, `202`; a future `scheduled_at` parks it instead |
-| `POST` | `/campaigns/:id/cancel` | `queued`/`sending` rows → `skipped`, status `cancelled` |
+| `POST` | `/campaigns/:id/cancel` | unsent rows → `skipped`, status `cancelled`; `scheduled`/`draft` is parked back to `draft` |
 | `POST` | `/campaigns/:id/retry` | `failed` rows → `queued`, attempts reset, `202` |
 | `GET` | `/campaigns/:id` | the campaign plus counters derived from its rows |
 | `GET` | `/campaigns/:id/recipients` | `?status=` filter, `?take=` ≤ 500, newest change first |
+
+`cancel` carries two meanings, because a campaign that has not started has no rows to
+skip: a `scheduled` (or `draft`) row is set back to `draft` and answers "Unscheduled —
+back to draft", touching no recipient row and making no Graph call; anything else moves
+its unsent rows to `skipped` and ends `cancelled`. That is what the screen's Unschedule
+button calls — "Send" again re-parks it.
 
 `POST /campaigns/:id/send`:
 
@@ -413,6 +508,12 @@ other value from the contact's name.
 `started_at`, `finished_at` and `last_error` are the run's trail. `recipients` doubles as
 the audience total; `queued`/`sent`/`delivered`/`read_count`/`skipped`/`failed` are the
 five states the screen draws.
+
+Both the list and the detail read answer `cost_per_message` and `spend` —
+`recipients × cost_per_message`, `null` when the rate is zero. Pricing on the server is
+what keeps the table and the panel from quoting two totals for the same audience. Since
+nothing is stored, a new rate re-prices every campaign, finished runs included: the
+column is an estimate, not an invoice.
 
 Recovery: `start()` (called from `server.js` inside `listen()`) resets orphaned
 `sending` rows 20 s after boot and re-drains those campaigns, ticks `scheduled` campaigns
@@ -785,7 +886,7 @@ Measured, in this repository and this environment:
 
 | Metric | Value |
 |---|---|
-| Frontend production build | exit 0, **2051 modules, 54.2 s** (browserslist warning only) |
+| Frontend production build | exit 0, **2051 modules, 22.3 s** (browserslist warning only) |
 | `GET /api/health` | `latency_ms` **754–781**, `database: up` |
 | `/overview` cold | one `Promise.all` of 12 queries; the conversation query is the expensive one |
 | Inbox list first page | 1 query + 1 included join; 50 rows |
@@ -857,8 +958,8 @@ auth.
 | `whatsapp.controller.ts` `v1/whatsapp` — connect, status, subscribe, embedded signup, coexistence, QR codes | `routes/whatsappAutomation.js` §5.3 | **partial** — no embedded signup, no coexistence, no QR view |
 | `whatsapp-webhook.controller.ts` `v1/whatsapp/webhook` | `POST /webhook` | **at parity** — HMAC over raw bytes, per-account secret |
 | `inbox.controller.ts` `v1/inbox` — page, thread, send, media, notes, templates, status, card panel, mode switcher | §5.10 | **at parity** for page/thread/send/media/notes; `card-panel` and `mode-switcher` are not ported |
-| `templates.controller.ts` `v1/templates` — draft, submit for approval, media header upload, status polling, analytics | §5.6 | **gap** — no submission, no media-header upload, no status polling |
-| `campaigns.controller.ts` `v1/campaigns` — engine, runner, per-recipient rows, spend | §5.7 | **mostly closed** — recipient rows, 202, retry, cancel, resume and scheduling exist; **spend estimate** and per-campaign CSV export are still absent |
+| `templates.controller.ts` `v1/templates` — draft, submit for approval, media header upload, status polling, analytics | §5.6 | **at parity** for draft/submit/media/status; template analytics is not ported |
+| `campaigns.controller.ts` `v1/campaigns` — engine, runner, per-recipient rows, spend | §5.7 | **at parity** except per-campaign CSV export |
 | `bots.controller.ts` `v1/agents/:id/bot` — flows, cards, taps, rules, shifts, snapshots | §5.8 | **far below** — keyword → reply only |
 | `agents.controller.ts` `v1/agents` — agents, runs, reply modes, pause lifecycle | §5.5 | **partially** — one assistant, no runs, no pause lifecycle |
 | `agents/knowledge.*` — sources, chunks, embeddings, sweep, OCR, language detect | none | **gap** — one 8000-char text field |

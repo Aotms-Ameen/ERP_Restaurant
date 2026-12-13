@@ -85,8 +85,9 @@ Do not touch other domains' routes, other dashboard tabs, or the customer-facing
 | Secrets | AES-256-GCM, `v1.iv.tag.ct`, key ≥32 chars, `UNREADABLE` on rotation | `utils/secretBox.js` |
 | Inbox | SSE + 6 s poll, cursor paging both ways, optimistic send, media with signed URLs, notes with authorship, reactions, quoting, typing, read receipts, template send, AI draft | `InboxPane` 530–1547, routes §5.10 |
 | Receipt repair | 15-min stale sweep + subscription repair, every 10 min | `services/whatsappReceipts.js` |
-| Overview, Analytics (raw), Business profile, Team roster, Bots (keyword), Templates (import) | working, verified | this folder |
-| Campaigns | recipient-level engine: `202` send, per-row retry, cancel, resume, derived counters | BACKEND §5.7 |
+| Overview, Analytics (raw), Business profile, Team roster, Bots (keyword) | working, verified | this folder |
+| Templates | builder + rule check, submit to Meta, media header upload, verdict sync, duplicate, remote delete | BACKEND §5.6 |
+| Campaigns | recipient-level engine: `202` send, per-row retry, cancel/unschedule, resume, derived counters, priced estimate | BACKEND §5.7 |
 
 Anything marked **gap** in BACKEND.md §11 is in scope. Anything else is not.
 
@@ -96,8 +97,8 @@ Anything marked **gap** in BACKEND.md §11 is in scope. Anything else is not.
 
 | Section | Today | Target | Package |
 |---|---|---|---|
-| Campaigns | **done** — `WhatsAppCampaignRecipient`, runner, 202, cancel/retry, resume, derived counters | spend estimate and a schedule countdown in the UI | WP1 |
-| Templates | import from Meta, local CRUD | create + submit + media header + status polling + performance | WP2 |
+| Campaigns | **done** — recipient rows, runner, 202, cancel/retry/unschedule, resume, derived counters, spend estimate, live schedule countdown | per-campaign CSV export | WP1 |
+| Templates | **done** — builder + rules, submit, media header upload, status sync, duplicate, remote delete | template analytics | WP2 |
 | Chat bots | keyword → text | trigger types, priority, menu/buttons, runs, pause on human reply | WP3 |
 | AI assistant | one 8000-char field, one prompt | sources + chunks + retrieval + reply modes + runs + citation | WP4 |
 | Analytics | raw aggregation per request | daily rollups, template performance, spend | WP5 |
@@ -166,11 +167,18 @@ WP6 fills the matrix; Phase 0 only wires it so no new route is written without a
 
 ### WP1 — Campaigns ("the Wavrio campaigns" of the brief)
 
-> **Status: implemented.** `services/whatsappCampaignRunner.js`,
-> `whatsapp_campaign_recipients` (migration `20261214090000`), and the six campaign
-> routes in BACKEND §5.7. Verified by a stubbed run: 3 rows → 2 `sent` (one after three
-> attempts), 1 `failed` with its Meta reason, cascade delete clean. Still open from the
-> target below: spend estimation and a schedule countdown in the pane.
+> **Status: closed.** `services/whatsappCampaignRunner.js`,
+> `whatsapp_campaign_recipients` (migration `20261214090000`), and the campaign routes in
+> BACKEND §5.7. Verified by a stubbed run: 3 rows → 2 `sent` (one after three attempts),
+> 1 `failed` with its Meta reason, cascade delete clean.
+>
+> The close-out is in as well: `cost_per_message` on settings prices `spend` server-side,
+> the pane shows it per row and in the detail, a scheduled row ticks down to its send
+> (`useNow`/`countdown`), and `POST /campaigns/:id/cancel` now puts a parked campaign back
+> to `draft` instead of pretending to stop rows it never wrote — the pane labels it
+> Unschedule. Verified end to end: rate ₹2, Send on a future `scheduled_at` → "Scheduled
+> for 2026-12-14T04:30:00.000Z" (10:00 IST), countdown 13:45:14 → 13:45:11, Unschedule →
+> "Unscheduled — back to draft", 3 recipients priced ₹6. No Graph call was made.
 
 **Goal.** A campaign is a durable job with a row per recipient, visible progress, resumability,
 cancellation and honest counters. Today it is one `for` loop inside a request.
@@ -295,6 +303,14 @@ shown in the campaign card and in analytics.
 
 ### WP2 — Templates (submission, media headers, status)
 
+> **Status: closed.** Migration `20261214120000_whatsapp_template_submission` (applied),
+> `services/whatsappTemplateRules.js`, `services/whatsappTemplateSubmit.js` and the eleven
+> template routes in BACKEND §5.6. Verified in the browser against a live number without a
+> single Meta write: a two-placeholder draft was refused for missing samples and passed
+> once they were filled, an IMAGE header with no file failed on `header_media_path`, and
+> an approved row opens as one disabled `fieldset` with only "Duplicate as draft" live.
+> No template was submitted for review.
+
 **Goal.** A template can be authored, submitted and tracked inside the ERP. Today it can only
 be imported, which is why every real change means leaving for Meta's panel.
 
@@ -374,7 +390,7 @@ approved row is refused with 409 `APPROVED_IS_IMMUTABLE`; the UI offers **Duplic
 
 Deletion: `DELETE /templates/:id` deletes locally; `DELETE /templates/:id?remote=true` also
 calls `DELETE /{waba}/message_templates?name=`. Deletion at Meta is irreversible, so it asks
-once and writes an audit row.
+once (the audit row lands with Phase 0).
 
 #### Frontend
 

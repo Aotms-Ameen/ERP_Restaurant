@@ -1152,6 +1152,10 @@ model WhatsAppAccount {
   token_expires_at  DateTime?
   // The sentence the connection screen shows when a live re-check fails.
   failure_reason    String?
+  // Stamped the first time Meta's per-template insights switch is turned on
+  // for this WABA. The switch is one-way on Meta's side, so the stamp is what
+  // keeps the screen from offering it twice.
+  insights_enabled_at DateTime?
 
   created_at DateTime @default(now())
   updated_at DateTime @updatedAt
@@ -1184,9 +1188,9 @@ model WhatsAppSettings {
   ai_tone            String  @default("friendly")
   greeting           String  @default("")
   knowledge          String  @default("")
-  // Rupees per accepted conversation, used to price a campaign before it is
-  // sent. Zero means "not configured", so the screen shows no spend rather than
-  // a confident zero.
+  // Retired: pricing was Meta's own billing data, so no screen quotes a
+  // per-message or per-conversation rate any more. The column stays so the
+  // existing rows keep their shape; nothing reads or writes it.
   cost_per_message   Float   @default(0)
 
   updated_at DateTime @updatedAt
@@ -1270,6 +1274,11 @@ model WhatsAppMessage {
   // Meta's `wamid`, kept so delivery/read receipts in the webhook can be
   // matched back to the row that sent them. Inbound rows carry none.
   meta_id String?
+  // Which template an outgoing message carried, by the name and language it
+  // was sent under. The body above is the rendered text; these two are what
+  // still identify the template after it is edited.
+  template_name     String?
+  template_language String?
   error  String?
   // Who wrote an internal note, and when it was last changed. Both stay null on
   // everything that travels, because only a note has an author to credit.
@@ -1282,6 +1291,7 @@ model WhatsAppMessage {
 
   @@index([conversation_id, created_at])
   @@index([meta_id])
+  @@index([template_name])
   @@map("whatsapp_messages")
 }
 
@@ -1296,17 +1306,28 @@ model WhatsAppTemplate {
   body     String
   footer   String @default("")
   variables String[] @default([])
-  // draft | submitted | approved | rejected | paused
-  status   String @default("draft")
+  // Meta's own vocabulary, because Meta is the authority on what exists:
+  // APPROVED | PENDING | REJECTED | PAUSED | DISABLED | DELETED |
+  // PENDING_DELETION | IN_APPEAL | FLAGGED | LIMIT_EXCEEDED.
+  status   String @default("PENDING")
 
-  // Meta's own record of the template. `status` above is the local workflow and
-  // `meta_status` is Meta's answer; a local draft is not "rejected", so the two
-  // are never written into each other without a mapping.
+  // Meta's own record of the template. `status` above is now the same word
+  // Meta uses; `meta_status` is kept alongside it for rows written by the old
+  // workflow, and both are refreshed from the same sync.
   meta_id         String?
   meta_status     String?   // PENDING | APPROVED | REJECTED | PAUSED | DISABLED
   rejected_reason String?
   submitted_at    DateTime?
   synced_at       DateTime?
+  // NAMED | POSITIONAL. Fixed at creation on Meta's side.
+  parameter_format String  @default("POSITIONAL")
+  // GREEN | YELLOW | RED, as Meta grades the template. Null until it has one.
+  quality_score    String?
+  // Meta's component array, exactly as it was submitted or read back. This is
+  // the source the derived columns above are flattened from.
+  components       Json?
+  // When the catalogue was last read from Meta — the 60-second cache marker.
+  last_synced_at   DateTime?
 
   // NONE | TEXT | IMAGE | VIDEO | DOCUMENT | LOCATION. TEXT puts its words in
   // `header`; a media header keeps the uploaded file's path and the handle Meta
@@ -1314,6 +1335,13 @@ model WhatsAppTemplate {
   header_type       String  @default("NONE")
   header_media_path String?
   header_media_id   String?
+  // Facts about the stored sample. The handle lives 30 days on Meta's side and
+  // is re-minted immediately before every submission, so it is a record of the
+  // last upload rather than something later calls reuse.
+  media_mime        String?
+  media_size        Int?
+  media_handle      String?
+  media_uploaded_at DateTime?
 
   buttons       Json     @default("[]")
   // One sample per body variable: Meta rejects a template that has placeholders

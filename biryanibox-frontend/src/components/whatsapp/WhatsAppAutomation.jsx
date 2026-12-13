@@ -14,7 +14,8 @@ import {
   Pane, Field, INPUT, TEXTAREA, Status, Empty, Loading, Kpi, useLoader, useAction,
   Flash, Busy, timeAgo, when, prettyPhone,
 } from './ui';
-import { TemplatesPane, CampaignsPane, ChatBotsPane } from './panes-engagement';
+import { CampaignsPane, ChatBotsPane } from './panes-engagement';
+import { TemplatesPane } from '../../features/templates/templates-pane';
 import { InboxPane, AssistantPane, AnalyticsPane } from './panes-inbox';
 
 export const AUTOMATION_SUBS = [
@@ -1008,7 +1009,10 @@ export default function WhatsAppAutomation({ initialSub, onSubChange }) {
   );
 
   const overview = context.data?.overview;
-  const templates = context.data?.templates || [];
+  // The list answers with the catalogue payload — connection state, the rows,
+  // and when Meta was last read — so the rows are one level in. `_id` is kept
+  // as an alias because the campaign editor's select still speaks in `_id`.
+  const templates = (context.data?.templates?.templates || []).map((row) => ({ ...row, _id: row.id }));
   const account = overview?.account;
   const connected = Boolean(account?.phone_number_id && account?.has_access_token);
 
@@ -1026,7 +1030,7 @@ export default function WhatsAppAutomation({ initialSub, onSubChange }) {
       case 'campaigns':
         return <CampaignsPane templates={templates} connected={connected} />;
       case 'templates':
-        return <TemplatesPane connected={connected} />;
+        return <TemplatesPane connected={connected} onConnect={() => go('whatsapp')} />;
       case 'chatbots':
         return <ChatBotsPane />;
       case 'assistant':

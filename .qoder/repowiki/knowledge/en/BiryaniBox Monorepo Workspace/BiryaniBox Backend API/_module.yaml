@@ -1,6 +1,6 @@
 schema_version: 1
 module_path: biryani_box_backend
-title: BiryaniBox Backend Orchestrator
+title: BiryaniBox Backend API
 scope:
     - biryanibox-backend/
 source_files: []

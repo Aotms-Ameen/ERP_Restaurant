@@ -16,6 +16,7 @@ const { randomBytes } = require('crypto');
 
 const prisma = require('../config/prisma');
 const secretBox = require('../utils/secretBox');
+const templateSend = require('./whatsappTemplateSend');
 
 const GRAPH_BASE = (process.env.META_GRAPH_BASE_URL || 'https://graph.facebook.com').replace(/\/+$/, '');
 /** Fallback only: a stored row carries its own version. */
@@ -150,8 +151,8 @@ const graphUrl = (version, path) =>
  * and the numeric code rides along so the check engine can name the field that
  * caused the refusal.
  */
-const graphRequest = async (path, { method = 'GET', token, body, query, version = GRAPH_VERSION } = {}) => {
-  const url = new URL(graphUrl(version, path));
+const graphRequest = async (path, { method = 'GET', token, body, query, version = GRAPH_VERSION, absolute = false } = {}) => {
+  const url = absolute ? new URL(String(path)) : new URL(graphUrl(version, path));
   for (const [key, value] of Object.entries(query || {})) {
     if (value !== undefined && value !== null) url.searchParams.set(key, String(value));
   }
@@ -886,16 +887,38 @@ const sendReaction = async (account, to, messageId, emoji = '') => {
 };
 
 /**
- * Sends an approved template. `variables` fill `{{1}}`, `{{2}}` … in order;
- * Meta rejects a mismatch, so the count is the template's, never the caller's.
+ * Sends an approved template.
+ *
+ * `variables` fill the row's own `variables` column in order. The header and the
+ * body each get their own component, because Meta refuses a text header sent as
+ * if it were part of the body; a URL button that ends in a variable is given the
+ * address it opens. An image header carries the sample's link, which the caller
+ * mints because it dies in minutes.
  */
-const sendTemplate = async (account, to, template, variables = []) => {
+const sendTemplate = async (account, to, template, variables = [], options = {}) => {
   requireConnected(account);
   if (!template?.name) throw new WhatsappError('Pick a template before sending', 'TEMPLATE_REQUIRED');
 
-  const components = variables.length
-    ? [{ type: 'body', parameters: variables.map((value) => ({ type: 'text', text: String(value) })) }]
-    : [];
+  const shape = templateSend.shapeOf(template.components);
+  const tokens = Array.isArray(template.variables) && template.variables.length
+    ? template.variables
+    : shape.tokens;
+  const values = {};
+  tokens.forEach((token, index) => { values[token] = String(variables[index] ?? ''); });
+
+  const built = templateSend.buildMessage({
+    shape,
+    format: template.parameter_format || 'POSITIONAL',
+    values,
+    buttonUrls: options.buttonUrls || {},
+    headerImage: options.headerImage || null,
+  });
+
+  // A row written before components were stored has nothing to fill: sending it
+  // with one body component is still better than refusing it here.
+  const components = built.components.length || !variables.length
+    ? built.components
+    : [{ type: 'body', parameters: variables.map((value) => ({ type: 'text', text: String(value) })) }];
 
   const payload = await graphRequest(`${account.phone_number_id}/messages`, {
     method: 'POST',
@@ -1141,6 +1164,398 @@ const listTemplates = async (account, { limit = 200 } = {}) => {
   return Array.isArray(payload?.data) ? payload.data : [];
 };
 
+// ── Template library ─────────────────────────────────────────────────────────
+// The catalogue the Templates screen renders. Every call here is addressed by
+// the WABA (or by the Meta app for an image upload) rather than by the number,
+// so each one takes the three coordinates the connection row holds.
+
+/** Meta caps one analytics read at ten template ids; more is refused, not split. */
+const TEMPLATE_IDS_PER_READ = 10;
+
+/**
+ * Every template on the account, newest first as Meta orders them.
+ *
+ * `complete` matters more than it looks: a caller that mirrors deletions must
+ * not treat the page cap as "these are all of them", or every template past
+ * the cap would be marked deleted. The field list is asked for in full and
+ * retried without the newer fields on code 100, so a version that does not
+ * expose `parameter_format` still returns a usable list instead of failing.
+ */
+const listMessageTemplates = async ({ version, businessAccountId, token }) => {
+  const items = [];
+  const full = 'id,name,status,category,language,quality_score,rejected_reason,components,parameter_format';
+  const minimal = 'id,name,status,category,language,components';
+
+  const withFields = (url, fields) => {
+    const asked = new URL(url);
+    asked.searchParams.set('fields', fields);
+    asked.searchParams.set('limit', '200');
+    return asked.toString();
+  };
+
+  let next = graphUrl(version, `${businessAccountId}/message_templates`);
+  let fields = full;
+  let first = withFields(next, fields);
+
+  for (let page = 0; page < 5 && next !== null; page += 1) {
+    let payload;
+
+    try {
+      payload = await graphRequest(first, { token, absolute: true });
+    } catch (error) {
+      // Only the first page carries our field list; a later page failing is a
+      // real failure and must not silently truncate the account.
+      if (page !== 0 || error?.metaCode !== 100) throw error;
+
+      fields = minimal;
+      first = withFields(next, fields);
+      payload = await graphRequest(first, { token, absolute: true });
+    }
+
+    items.push(...(Array.isArray(payload?.data) ? payload.data : []));
+    next = payload?.paging?.next || null;
+    // Paging links are absolute and already carry the field list.
+    if (next !== null) first = next;
+  }
+
+  return { items, complete: next === null };
+};
+
+/**
+ * Creating answers `{ id, status, category }`. The template enters review
+ * immediately; `status` is Meta's first word on it, not a final verdict.
+ */
+const createMessageTemplate = ({ version, businessAccountId, token }, draft) =>
+  graphRequest(`${businessAccountId}/message_templates`, {
+    method: 'POST',
+    token,
+    version,
+    body: draft,
+  });
+
+/**
+ * Edits an existing template by its own id — not by name.
+ *
+ * Only `category` and `components` travel: name, language and
+ * `parameter_format` are fixed at creation and Meta rejects a call that tries
+ * to change them. `components` replaces the whole set, so the caller must send
+ * every part it wants to keep.
+ */
+const updateMessageTemplate = ({ version, token }, templateId, changes) =>
+  graphRequest(String(templateId), { method: 'POST', token, version, body: changes });
+
+/**
+ * Deletes one language of a template.
+ *
+ * The edge is addressed by WABA and the row by `hsm_id`, while `name` stays
+ * required alongside it — Meta keys templates on name plus language, so a name
+ * alone would delete every language at once.
+ */
+const deleteMessageTemplate = async ({ version, businessAccountId, token }, { name, id }) => {
+  await graphRequest(`${businessAccountId}/message_templates`, {
+    method: 'DELETE',
+    token,
+    version,
+    query: { name, hsm_id: id },
+  });
+};
+
+/**
+ * A Graph call whose body is bytes rather than JSON.
+ *
+ * The Resumable Upload API is the only caller: the session call carries no
+ * body, and the byte call carries the file with `file_offset: 0` and the
+ * file's own type. The token travels in the header the same way it does above.
+ */
+const binaryRequest = async (url, { method = 'POST', token, body, headers = {} } = {}) => {
+  const request = {
+    method,
+    headers: { accept: 'application/json', ...headers },
+    // A file takes longer to leave than a sentence does.
+    signal: AbortSignal.timeout(TIMEOUT_MS * 4),
+  };
+  if (token) request.headers.authorization = `Bearer ${token}`;
+  if (body !== undefined) request.body = body;
+
+  let response;
+  try {
+    response = await fetch(url, request);
+  } catch (err) {
+    const reason = err?.name === 'TimeoutError' || err?.name === 'AbortError'
+      ? `no answer within ${(TIMEOUT_MS * 4) / 1000}s`
+      : err?.message || 'unknown network failure';
+    throw new WhatsappError(`Could not reach Meta: ${reason}`, 'META_UNREACHABLE', {
+      transport: true,
+      detail: `Could not reach Meta: ${reason}`,
+    });
+  }
+
+  const text = await response.text();
+  let payload = null;
+  try { payload = text ? JSON.parse(text) : null; } catch { payload = null; }
+
+  if (!response.ok) {
+    const detail = payload?.error?.error_data?.details
+      || payload?.error?.message
+      || text.slice(0, 200)
+      || response.statusText;
+    throw new WhatsappError(`Meta rejected the call: ${detail}`, 'META_REJECTED', {
+      httpStatus: response.status,
+      metaCode: payload?.error?.code,
+      metaSubcode: payload?.error?.error_subcode,
+      detail,
+    });
+  }
+
+  if (payload === null) throw new WhatsappError('Meta returned a body that is not JSON', 'META_BAD_RESPONSE');
+  return payload;
+};
+
+/**
+ * Uploads a template's sample image and returns the handle Meta wants in
+ * `header_handle`.
+ *
+ * Two calls, not one: the first opens a session and declares the file's length
+ * and type, the second sends the bytes and answers `{ h: "4::…" }`. The handle
+ * is opaque and lives 30 days, which is why the caller mints it in the same
+ * request that creates the template instead of storing it for later use.
+ *
+ * Addressed by app id, not by number: this is the one call whose path is the
+ * Meta app rather than the WABA or the phone number.
+ */
+const uploadTemplateMedia = async ({ version, appId, token, bytes, mime, fileName }) => {
+  const sessionUrl = `${GRAPH_BASE}/${encodeURIComponent(version)}/${encodeURIComponent(appId)}/uploads`;
+  const session = await binaryRequest(sessionUrl, { method: 'POST', token });
+  const sessionId = String(session?.id || '').trim();
+
+  if (!sessionId.startsWith('upload:')) {
+    throw new WhatsappError('Meta opened no upload session for that file.', 'META_BAD_RESPONSE');
+  }
+
+  // The session id is a path segment Meta documents verbatim; encoding its
+  // colon would change which object it names.
+  const uploaded = await binaryRequest(`${GRAPH_BASE}/${encodeURIComponent(version)}/${sessionId}`, {
+    method: 'POST',
+    token,
+    body: new Uint8Array(bytes),
+    headers: { file_offset: '0', 'content-type': mime || 'application/octet-stream' },
+  });
+
+  const handle = String(uploaded?.h || '').trim();
+
+  if (!handle) throw new WhatsappError('Meta stored the file but returned no handle.', 'META_BAD_RESPONSE');
+
+  return handle;
+};
+
+/**
+ * The WABA's billing currency (`INR`, `USD`, …).
+ *
+ * Read instead of guessed: every money figure the screen renders has to be
+ * labelled with the currency the account is actually billed in. A refusal here
+ * is not fatal — the screen says the currency is unknown rather than printing a
+ * dollar sign over an amount that may be rupees.
+ */
+const getWabaCurrency = async ({ version, businessAccountId, token }) => {
+  const payload = await graphRequest(String(businessAccountId), {
+    token,
+    version,
+    query: { fields: 'currency' },
+  });
+  return textOf(payload?.currency) || null;
+};
+
+/**
+ * Per-day numbers for one or more templates over at most ninety days.
+ *
+ * Not the `analytics.…` field expression the WABA reads use: this is its own
+ * edge, and `template_ids` is a bracketed array. Metrics are asked for together
+ * because they are charged as one read, and the cost figures arrive split by
+ * name rather than as one number.
+ */
+const getTemplateAnalytics = async ({ version, businessAccountId, token, templateIds, start, end }) => {
+  if (!templateIds.length) return { points: [], currency: null };
+
+  if (templateIds.length > TEMPLATE_IDS_PER_READ) {
+    throw new WhatsappError(
+      `template_analytics accepts at most ${TEMPLATE_IDS_PER_READ} template ids per read; got ${templateIds.length}.`,
+      'INVALID_INPUT',
+    );
+  }
+
+  const payload = await graphRequest(`${businessAccountId}/template_analytics`, {
+    token,
+    version,
+    query: {
+      start: String(start),
+      end: String(end),
+      granularity: 'DAILY',
+      metric_types: 'sent,delivered,read,clicked,cost',
+      template_ids: JSON.stringify(templateIds),
+    },
+  });
+
+  // One group per metric family, each holding the days. Both wrapper keys
+  // appear in Meta's own examples, so the reader accepts either.
+  const groups = Array.isArray(payload?.data) ? payload.data : [];
+  const points = [];
+
+  for (const group of groups) {
+    if (!isRecord(group)) continue;
+
+    const raw = Array.isArray(group.data_points)
+      ? group.data_points
+      : Array.isArray(group.data)
+        ? group.data
+        : [];
+
+    for (const point of raw) {
+      if (!isRecord(point)) continue;
+
+      const cost = costOf(point.cost);
+
+      points.push({
+        templateId: textOf(point.template_id),
+        start: secondsOf(point.start),
+        end: secondsOf(point.end),
+        sent: numberOf(point.sent),
+        delivered: numberOf(point.delivered),
+        read: numberOf(point.read),
+        clicked: clicksOf(point.clicked),
+        amountSpent: cost.spent,
+        costPerDelivered: cost.perDelivered,
+        costPerClicked: cost.perClicked,
+      });
+    }
+  }
+
+  const first = groups.find(isRecord);
+
+  return {
+    points,
+    currency: textOf(payload?.currency) ?? (first ? textOf(first.currency) : null),
+  };
+};
+
+/**
+ * Turns per-template insights on for the whole WABA.
+ *
+ * One-way and irreversible, which is why the screen confirms before calling
+ * it. Meta answers the WABA node itself rather than a sub-edge, so the switch
+ * travels in the body.
+ */
+const enableTemplateInsights = async ({ version, businessAccountId, token }) => {
+  await graphRequest(String(businessAccountId), {
+    method: 'POST',
+    token,
+    version,
+    body: { is_enabled_for_insights: true },
+  });
+};
+
+/** Meta sends counts as numbers, and occasionally as numeric strings. */
+function numberOf(value) {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+
+  if (typeof value === 'string' && value.trim()) {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+
+  return null;
+}
+
+/** Analytics windows are Unix seconds; a string is parsed back to one. */
+function secondsOf(value) {
+  const parsed = numberOf(value);
+  return parsed === null ? null : Math.round(parsed);
+}
+
+function isRecord(value) {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function textOf(value) {
+  return typeof value === 'string' && value.trim() ? value.trim() : null;
+}
+
+/**
+ * URL-button clicks for one day.
+ *
+ * `clicked` arrives as a list of named rows: `url_button` counts every tap and
+ * `unique_url_button` counts distinct people who tapped. The unique row is a
+ * subset of the total, so adding the rows together nearly doubles the count and
+ * halves every cost per click derived from it. Only the total is read.
+ */
+function clicksOf(value) {
+  const direct = numberOf(value);
+  if (direct !== null) return direct;
+  if (!Array.isArray(value)) return null;
+
+  let total = null;
+  let untyped = null;
+
+  for (const entry of value) {
+    if (!isRecord(entry)) continue;
+
+    const count = numberOf(entry.count) ?? numberOf(entry.value);
+    if (count === null) continue;
+
+    const type = textOf(entry.type);
+
+    if (type === null) untyped = (untyped ?? 0) + count;
+    else if (type.toLowerCase() === 'url_button') total = count;
+  }
+
+  return total ?? untyped;
+}
+
+/**
+ * The three cost figures Meta can return for one day.
+ *
+ * `cost` is a list of `{ type, amount }` — `amount_spent`, `cost_per_delivered`
+ * and `cost_per_url_button_click` — rather than a bare number, so each is
+ * matched by name. A bare number is read as the spend itself.
+ */
+function costOf(value) {
+  const empty = { spent: null, perDelivered: null, perClicked: null };
+
+  if (value === undefined || value === null) return empty;
+
+  const bare = numberOf(value);
+  if (bare !== null) return { ...empty, spent: bare };
+
+  if (!Array.isArray(value)) {
+    if (!isRecord(value)) return empty;
+    return sortCost('', numberOf(value.amount), empty);
+  }
+
+  let result = empty;
+
+  for (const entry of value) {
+    if (!isRecord(entry)) continue;
+
+    result = sortCost(
+      textOf(entry.type) || '',
+      numberOf(entry.amount) ?? numberOf(entry.value),
+      result,
+    );
+  }
+
+  return result;
+}
+
+function sortCost(type, amount, into) {
+  if (amount === null) return into;
+
+  const name = type.toLowerCase();
+
+  if (name.includes('deliver')) return { ...into, perDelivered: amount };
+  if (name.includes('click')) return { ...into, perClicked: amount };
+
+  return { ...into, spent: amount };
+}
+
 /** Pushes the stored profile to the number customers see. */
 const pushProfile = async (account, profile) => {
   requireConnected(account);
@@ -1367,6 +1782,16 @@ module.exports = {
   markReadOnMeta,
   sendTyping,
   listTemplates,
+  // template library
+  TEMPLATE_IDS_PER_READ,
+  listMessageTemplates,
+  createMessageTemplate,
+  updateMessageTemplate,
+  deleteMessageTemplate,
+  uploadTemplateMedia,
+  getWabaCurrency,
+  getTemplateAnalytics,
+  enableTemplateInsights,
   pushProfile,
   // assistant
   aiConfigured,

@@ -5,6 +5,8 @@ import {
   MessageSquare, Paperclip, Pencil, Quote, RefreshCw, Search, Send, SmilePlus, Sparkles, StickyNote, Trash2, User, BarChart3, X,
 } from 'lucide-react';
 import { whatsappAutomationAPI } from '../../services/api';
+import { templateParts, urlButtonsOf } from '../../features/templates/components-shape';
+import { fillVariables, variablesOf } from '../../features/templates/format';
 import {
   Pane, Field, INPUT, SELECT, TEXTAREA, Status, Empty, Loading, Toggle, Kpi,
   useLoader, useAction, Flash, Busy, timeAgo, when, prettyPhone, useNow, countdown,
@@ -415,9 +417,11 @@ const fileSize = (bytes) => {
  * refused before anything leaves rather than after the customer sees it.
  */
 const TemplateSheet = ({ onClose, onSend, sending }) => {
-  const { data, loading, error, reload } = useLoader(() => whatsappAutomationAPI.templates.list(), []);
+  const { data, setData, loading, error } = useLoader(() => whatsappAutomationAPI.templates.list(), []);
   const [picked, setPicked] = useState(null);
   const [values, setValues] = useState([]);
+  // Button index → the address that button opens at the customer's tap.
+  const [links, setLinks] = useState({});
   const [syncing, setSyncing] = useState(false);
 
   // Templates are authored and approved in Meta's panel, so an empty library is
@@ -426,19 +430,51 @@ const TemplateSheet = ({ onClose, onSend, sending }) => {
   const sync = async () => {
     setSyncing(true);
     try {
-      await whatsappAutomationAPI.templates.sync();
-      reload(true);
+      // `true` forces the round trip; without it the minute-long cache answers.
+      const answer = await whatsappAutomationAPI.templates.list(true);
+      setData(answer?.data ?? null);
     } catch { /* the list's own error line reports what went wrong */ } finally {
       setSyncing(false);
     }
   };
 
-  const approved = useMemo(() => (data || []).filter((row) => row.status === 'approved'), [data]);
+  // The rows carry Meta's own components, not a flat body: the words, the
+  // tokens a send has to fill and the buttons that owe a link are read back
+  // out of them here.
+  const approved = useMemo(
+    () => (data?.templates || [])
+      .filter((row) => row.status === 'APPROVED')
+      .map((row) => {
+        const parts = templateParts(row.components);
+        // Body tokens first, then the header's: the same order the row's own
+        // `variables` column is flattened in, so the values line up at Meta.
+        return {
+          ...row,
+          ...parts,
+          tokens: variablesOf(parts.body, parts.header),
+          urlButtons: urlButtonsOf(row.components).filter((button) => button.hasVariable),
+        };
+      }),
+    [data],
+  );
 
   const choose = (template) => {
     setPicked(template);
-    setValues(new Array((template.variables || []).length).fill(''));
+    setValues(new Array(template.tokens.length).fill(''));
+    setLinks({});
   };
+
+  // The preview reads the way the customer will: typed values replace their
+  // tokens, and an unfilled one stays visible as the placeholder it is.
+  const previewOf = (template) => fillVariables(
+    template.body,
+    Object.fromEntries(template.tokens.map((token, index) => [token, values[index] ?? ''])),
+  );
+
+  // A link button whose address ends in a variable is only sent once its
+  // address is here, so the form refuses before Meta does.
+  const linksFilled = picked ? picked.urlButtons.every((button) => /^https?:\/\//i.test(links[button.index]?.trim() ?? '')) : false;
+  const valuesFilled = values.every((value) => String(value).trim());
 
   return (
     <div className="wa-sheet" role="dialog" aria-label="Send a template">
@@ -478,7 +514,7 @@ const TemplateSheet = ({ onClose, onSend, sending }) => {
           <div className="wa-sheet__list">
             {approved.map((template) => (
               <button
-                key={template._id}
+                key={template.id}
                 type="button"
                 className="wa-sheet__row"
                 onClick={() => choose(template)}
@@ -498,14 +534,33 @@ const TemplateSheet = ({ onClose, onSend, sending }) => {
             <button type="button" className="gl-btn gl-btn-ghost gl-btn-sm" onClick={() => setPicked(null)} style={{ alignSelf: 'flex-start' }}>
               <ArrowLeft size={12} /> All templates
             </button>
-            <div className="wa-sheet__preview">{picked.body}</div>
-            {values.map((value, index) => (
-              <Field key={index} label={`Value ${index + 1}`}>
+            <div className="wa-sheet__preview">{previewOf(picked)}</div>
+            {picked.headerKind === 'IMAGE' ? (
+              <p className="gl-muted" style={{ margin: 0, fontSize: 11.5 }}>
+                The header is the image stored with this template; it travels with the send.
+              </p>
+            ) : null}
+            {picked.tokens.map((token, index) => (
+              <Field key={token} label={`{{${token}}}`}>
                 <input
                   className={INPUT}
-                  value={value}
+                  value={values[index] ?? ''}
                   onChange={(e) => setValues((prev) => prev.map((item, i) => (i === index ? e.target.value : item)))}
-                  placeholder={`{{${index + 1}}}`}
+                  placeholder="Value"
+                />
+              </Field>
+            ))}
+            {picked.urlButtons.map((button) => (
+              <Field
+                key={button.index}
+                label={`Button link — ${button.url}`}
+                help="The approved address ends in a variable; type the rest of it."
+              >
+                <input
+                  className={INPUT}
+                  value={links[button.index] ?? ''}
+                  onChange={(e) => setLinks((prev) => ({ ...prev, [button.index]: e.target.value }))}
+                  placeholder="https://…"
                 />
               </Field>
             ))}
@@ -514,8 +569,8 @@ const TemplateSheet = ({ onClose, onSend, sending }) => {
               <button
                 type="button"
                 className="gl-btn gl-btn-primary"
-                onClick={() => onSend(picked, values)}
-                disabled={sending || values.some((value) => !String(value).trim())}
+                onClick={() => onSend(picked, values, links)}
+                disabled={sending || !valuesFilled || !linksFilled}
               >
                 <Busy busy={sending} /> Send template
               </button>
@@ -1010,8 +1065,8 @@ export const InboxPane = ({ connected }) => {
   };
 
   /** An approved template is the only way back into a closed window. */
-  const sendApprovedTemplate = async (template, variables) => {
-    const answer = await run(() => whatsappAutomationAPI.inbox.sendTemplate(activeId, template._id, variables));
+  const sendApprovedTemplate = async (template, variables, buttonUrls) => {
+    const answer = await run(() => whatsappAutomationAPI.inbox.sendTemplate(activeId, template.id, variables, buttonUrls));
     if (!answer) return;
 
     const result = answer.data || {};

@@ -3,11 +3,11 @@ schema_version: 1
 locale: en-US
 branch: main
 nodes_managed: true
-exported_at: "2026-12-13T13:57:52Z"
+exported_at: "2026-12-13T15:28:37Z"
 modules:
     "":
-        dir_name: BiryaniBox & AOTMS Monorepo Workspace
-        title: BiryaniBox & AOTMS Monorepo Workspace
+        dir_name: BiryaniBox Monorepo Workspace
+        title: BiryaniBox Monorepo Workspace
         scope:
             - .gitignore
             - package.json
@@ -32,8 +32,8 @@ modules:
         related_to:
             - path: biryani_box_backend
     biryani_box_backend:
-        dir_name: BiryaniBox Backend Orchestrator
-        title: BiryaniBox Backend Orchestrator
+        dir_name: BiryaniBox Backend API
+        title: BiryaniBox Backend API
         scope:
             - biryanibox-backend/
         source_files: []
@@ -135,8 +135,8 @@ modules:
         related_to:
             - path: biryani_box_backend/orders_cart_checkout
     biryani_box_frontend:
-        dir_name: BiryaniBox Frontend — React SPA with WhatsApp Automation Module
-        title: BiryaniBox Frontend — React SPA with WhatsApp Automation Module
+        dir_name: WhatsApp Automation Admin Module
+        title: WhatsApp Automation Admin Module
         scope:
             - biryanibox-frontend/
         source_files: []

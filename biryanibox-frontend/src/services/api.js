@@ -558,27 +558,33 @@ export const whatsappAutomationAPI = {
   testAi:          (question) => waPost('/ai/test', { question }),
 
   // Templates
+  //
+  // Meta is the source of truth: `list(true)` forces the round trip behind the
+  // Refresh button, while a plain read answers from the cache for a minute.
+  // A refused draft carries `errors` (one line per field) in `err.data`; a
+  // refusal from Meta carries Meta's own sentence in `err.message`.
   templates: {
-    list:   () => request(`${WA}/templates`),
-    // Pulls the business account's library from Meta. Templates are authored in
-    // Meta's panel, so this is how a connected number gets a usable list.
-    sync:   () => waPost('/templates/sync'),
+    list:   (refresh = false) => request(`${WA}/templates${refresh ? '?refresh=1' : ''}`),
+    get:    (id) => request(`${WA}/templates/${id}`),
     create: (body) => waPost('/templates', body),
-    update: (id, body) => waPut(`/templates/${id}`, body),
-    // `remote` also deletes at Meta, which cannot be undone.
-    remove: (id, remote = false) => waDel(`/templates/${id}${remote ? '?remote=true' : ''}`),
-    // Every violation at once, so the form can mark each bad field.
-    validate: (id) => waPost(`/templates/${id}/validate`),
-    // Answers 202: Meta reviewing a template is the outcome, not a customer.
-    submit: (id) => waPost(`/templates/${id}/submit`),
-    syncStatus: (id) => waPost(`/templates/${id}/sync-status`),
-    duplicate: (id) => waPost(`/templates/${id}/duplicate`),
-    uploadHeader: (id, file) => {
+    // Name and language are fixed at Meta, so an edit sends content only.
+    update: (id, body) => waPatch(`/templates/${id}`, body),
+    // Leaves a local tombstone; campaigns still point at it.
+    remove: (id) => waDel(`/templates/${id}`),
+    analytics: (id, days = 30) => request(`${WA}/templates/${id}/analytics?days=${days}`),
+    // Delivered count and spend for every template, in one read per ten.
+    performance: (days = 30) => request(`${WA}/templates/performance?days=${days}`),
+    // Turns Meta's per-template insights on for the whole account. One-way.
+    insights: () => waPost('/templates/insights'),
+    media:  (id) => request(`${WA}/templates/${id}/media`),
+    // A header sample goes to our own bucket first; Meta receives a copy only
+    // when the template is submitted. The browser owns the multipart boundary.
+    uploadMedia: (file, name) => {
       const form = new FormData();
       form.append('file', file, file.name);
-      return request(`${WA}/templates/${id}/header-media`, { method: 'POST', body: form });
+      if (name?.trim()) form.append('name', name.trim());
+      return request(`${WA}/templates/media`, { method: 'POST', body: form });
     },
-    headerMedia: (id) => request(`${WA}/templates/${id}/header-media`),
   },
 
   // Campaigns
@@ -651,8 +657,9 @@ export const whatsappAutomationAPI = {
     // customer, because a note never left this database.
     updateNote: (id, noteId, text) => waPatch(`/inbox/${id}/notes/${noteId}`, { text }),
     removeNote: (id, noteId) => waDel(`/inbox/${id}/notes/${noteId}`),
-    // The only thing that can reopen a closed 24-hour window.
-    sendTemplate: (id, templateId, variables = []) => waPost(`/inbox/${id}/templates`, { template_id: templateId, variables }),
+    // The only thing that can reopen a closed 24-hour window. A link button
+    // whose address ends in a variable opens the address typed for it.
+    sendTemplate: (id, templateId, variables = [], buttonUrls = {}) => waPost(`/inbox/${id}/templates`, { template_id: templateId, variables, button_urls: buttonUrls }),
     // An operator's own reaction, addressed to Meta by the wamid of the message
     // being reacted to; an empty emoji takes it back.
     react:    (id, messageId, emoji) => waPost(`/inbox/${id}/react`, { message_id: messageId, emoji }),

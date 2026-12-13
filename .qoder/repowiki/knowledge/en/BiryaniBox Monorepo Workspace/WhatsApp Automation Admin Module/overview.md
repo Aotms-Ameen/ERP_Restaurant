@@ -1,0 +1,1 @@
+Self-contained WhatsApp Automation admin section of the BiryaniBox dashboard, providing template authoring, campaign scheduling with per-recipient retry/cancel, and chat-bot management.

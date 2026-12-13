@@ -1,0 +1,7 @@
+- Each automation pane composes its UI from the shared `ui.jsx` primitives (`Pane`, `Field`, `Status`, `Empty`, `Loading`, `Kpi`, `useLoader`, `useAction`, `Flash`, `Busy`) so loading, error, and busy states are identical across screens.
+- Mutating calls are wrapped in `useAction().run(task, successText)` so every mutation shows the same spinner and success banner without per-call boilerplate.
+- Reads use `useLoader(() => whatsappAutomationAPI.<resource>.list(), deps)` and refresh data via `reload(true)` after mutations instead of optimistic updates.
+- All HTTP requests go through the `request()` wrapper in `api.js`; callers never invoke `fetch` directly and use the domain-scoped `*API` modules grouped by resource.
+- Secret values (access tokens, app secret, verify token) are kept only in React component state until explicitly saved via an API call and are never written to `localStorage`, URLs, or response payloads.
+- Server responses are normalized before being stored in state via `normalizeOrder` / `normalizeIngredient` helpers so components work against stable field names regardless of backend shape.
+- Long-running or multi-step flows expose progress through a server-driven stage/status value (e.g. `account.stage`, `template.status`, `campaign.status`) rather than inventing client-side state.

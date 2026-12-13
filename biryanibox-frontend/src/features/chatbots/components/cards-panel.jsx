@@ -30,6 +30,15 @@ export function CardsPanel({ flow, selectedId, onSelect, onAdd, onDelete, onMove
         </button>
       </div>
 
+      {/* The order is the owner's reading order, not WhatsApp's: the entry card
+          is found by its badge, wherever it sits. */}
+      {flow.cards.length > 1 && (
+        <p className="gl-help" style={{ marginTop: 0 }}>
+          Drag a card to move it up or down, or use the arrows. The entry card is where the bot
+          starts, wherever it sits.
+        </p>
+      )}
+
       {flow.cards.length === 0 ? (
         <p className="gl-help" style={{ margin: 0 }}>
           No cards yet. A card is one screen of the menu: a heading, a message and up to ten options.

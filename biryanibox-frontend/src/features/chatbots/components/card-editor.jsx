@@ -33,7 +33,7 @@ const defaultAction = (kind, flow, cardId) => {
   return { kind: 'text', body: '' };
 };
 
-export function CardEditor({ card, flow, onChange, onDelete, library, onUpload }) {
+export function CardEditor({ card, flow, onChange, onDelete, library, onUpload, entryCardId = null, onEntryChange }) {
   if (!card) return null;
 
   const set = (change) => onChange({ ...card, ...change });
@@ -53,14 +53,29 @@ export function CardEditor({ card, flow, onChange, onDelete, library, onUpload }
           <span className="gl-eyebrow">Card</span>
           <h4 className="gl-h3" style={{ fontSize: 15 }}>{cardLabel(card)}</h4>
         </div>
-        <button
-          type="button"
-          className="gl-btn gl-btn-ghost gl-btn-sm"
-          onClick={onDelete}
-          aria-label={`Delete ${cardLabel(card)}`}
-        >
-          <Trash2 size={13} style={{ color: 'var(--gl-error)' }} /> Delete
-        </button>
+        <div className="gl-row" style={{ gap: 10, flexWrap: 'wrap' }}>
+          {/* The entry is a fact about this card, so it is set here as well as
+              in the settings panel above. */}
+          {onEntryChange && (
+            <label className="gl-row" style={{ gap: 6, fontSize: 12, cursor: 'pointer' }}>
+              <input
+                type="radio"
+                name="bot-entry"
+                checked={Boolean(card.id === entryCardId)}
+                onChange={() => onEntryChange(card.id)}
+              />
+              Where the bot starts
+            </label>
+          )}
+          <button
+            type="button"
+            className="gl-btn gl-btn-ghost gl-btn-sm"
+            onClick={onDelete}
+            aria-label={`Delete ${cardLabel(card)}`}
+          >
+            <Trash2 size={13} style={{ color: 'var(--gl-error)' }} /> Delete
+          </button>
+        </div>
       </div>
 
       <div className="gl-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))' }}>

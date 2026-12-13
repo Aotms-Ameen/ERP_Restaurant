@@ -9,7 +9,7 @@
 // owns the save, glass panels, and no modal — a card is edited in place and its
 // preview sits beside it.
 import { useEffect, useState } from 'react';
-import { Bot, FileText, Plus, RotateCcw, Save, Trash2 } from 'lucide-react';
+import { Bot, FileText, Plus, RefreshCw, RotateCcw, Save, Trash2 } from 'lucide-react';
 
 import {
   Pane, Field, SELECT, TEXTAREA, Empty, Loading, Flash, Busy, useLoader, useAction,
@@ -69,6 +69,13 @@ export function ChatbotsPane() {
   const flowDirty = Boolean(draft) && JSON.stringify(draft) !== saved;
   const greetingDirty = greeting.trim() !== savedGreeting.trim();
   const dirty = flowDirty || greetingDirty;
+
+  /** Which of the two stores is waiting to be written, in one sentence. */
+  const pending = flowDirty && greetingDirty
+    ? 'The menu and the greeting both have changes.'
+    : flowDirty
+      ? 'The menu has changes.'
+      : 'The greeting has changes.';
   const selected = draft?.cards.find((card) => card.id === selectedId) || null;
 
   const save = async () => {
@@ -147,26 +154,23 @@ export function ChatbotsPane() {
     }, 'File deleted');
   };
 
-  const actions = draft ? (
-    <>
-      <button
-        type="button"
-        className="gl-btn gl-btn-ghost"
-        onClick={discard}
-        disabled={!dirty || busy}
-      >
-        <RotateCcw size={15} /> Discard
-      </button>
-      <button
-        type="button"
-        className="gl-btn gl-btn-primary"
-        onClick={save}
-        disabled={!dirty || busy}
-      >
-        <Busy busy={busy} /><Save size={15} /> Save bot
-      </button>
-    </>
-  ) : null;
+  // A reload replaces the draft with what is stored, so an unsaved edit is
+  // asked about first rather than lost to a single click.
+  const refresh = () => {
+    if (dirty && !window.confirm('Reload and lose the unsaved changes?')) return;
+    reload(true);
+  };
+
+  const actions = (
+    <button
+      type="button"
+      className="gl-btn gl-btn-secondary gl-btn-sm"
+      onClick={refresh}
+      disabled={loading}
+    >
+      <RefreshCw size={13} className={loading ? 'animate-spin' : undefined} /> Refresh
+    </button>
+  );
 
   return (
     <Pane
@@ -188,100 +192,116 @@ export function ChatbotsPane() {
         />
       ) : (
         <>
-          {!stored && (
-            <p className="gl-help" style={{ margin: 0 }}>
-              No menu has been saved yet. Your keyword bots are shown here as a starting draft and keep
-              answering until the first save — saving switches replies to this menu.
+          {/* One section owns the save, the way the reference product's screen
+              does: the status, the two lines a conversation opens with, and the
+              cards a stranger and a returning customer land on. */}
+          <div className="gl-panel">
+            <div className="gl-row" style={{ gap: 12, flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+              <div style={{ minWidth: 0 }}>
+                <span className="gl-eyebrow">Chat bot</span>
+                <h4 className="gl-h3" style={{ fontSize: 15 }}>This number's menu</h4>
+              </div>
+
+              <div className="gl-row" style={{ gap: 8, flexWrap: 'wrap' }}>
+                <span className={dirty ? 'gl-badge gl-badge--warning' : 'gl-badge gl-badge--success'}>
+                  {dirty ? 'Unsaved changes' : 'Saved'}
+                </span>
+                <button
+                  type="button"
+                  className="gl-btn gl-btn-ghost gl-btn-sm"
+                  onClick={discard}
+                  disabled={!dirty || busy}
+                >
+                  <RotateCcw size={14} /> Discard
+                </button>
+                <button
+                  type="button"
+                  className="gl-btn gl-btn-primary gl-btn-sm"
+                  onClick={save}
+                  disabled={!dirty || busy}
+                >
+                  <Busy busy={busy} /><Save size={14} /> Save bot
+                </button>
+              </div>
+            </div>
+
+            <p className="gl-help" style={{ margin: '8px 0 0' }}>
+              {dirty
+                ? `${pending} A customer keeps reading the last saved version until this is saved.`
+                : !stored
+                  ? 'No menu has been saved yet. Your keyword bots are shown here as a starting draft and keep answering until the first save.'
+                  : `Saved. ${draft.cards.length} card${draft.cards.length === 1 ? '' : 's'} and ${draft.rules.length} rule${draft.rules.length === 1 ? '' : 's'} answer new messages.`}
             </p>
-          )}
 
-          <div className="gl-row" style={{ gap: 8, flexWrap: 'wrap', justifyContent: 'space-between' }}>
-            <span className={dirty ? 'gl-badge gl-badge--warning' : 'gl-badge gl-badge--success'}>
-              {dirty ? 'Unsaved changes' : 'Saved'}
-            </span>
-            <span className="gl-help">{draft.cards.length} cards · {draft.rules.length} rules</span>
-          </div>
-
-          {/* The line a conversation opens with. One greeting for the whole
-              number, so the assistant screen writes the same value. */}
-          <div className="gl-panel">
-            <div className="gl-panel-head">
-              <div>
-                <span className="gl-eyebrow">When a conversation starts</span>
-                <h4 className="gl-h3" style={{ fontSize: 15 }}>Greeting message</h4>
-              </div>
-            </div>
-
-            <Field
-              label="Greeting message"
-              help="Sent as its own message the first time a number writes, before the welcome card — and before the assistant, when it answers instead. The AI assistant screen edits the same line. Left blank, nothing extra is sent."
-            >
-              <textarea
-                className={TEXTAREA}
-                maxLength={500}
-                onChange={(event) => setGreeting(event.target.value)}
-                placeholder="Hi! Welcome to Biryani Box. How can we help you today?"
-                rows={3}
-                value={greeting}
-              />
-            </Field>
-          </div>
-
-          {/* The flow's own settings: what a stranger and a returning customer see. */}
-          <div className="gl-panel">
-            <div className="gl-panel-head">
-              <div>
-                <span className="gl-eyebrow">When a conversation starts</span>
-                <h4 className="gl-h3" style={{ fontSize: 15 }}>Welcome cards</h4>
-              </div>
-            </div>
-
-            <div className="gl-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))' }}>
-              <Field label="Entry card" help="Sent when a new contact writes something no rule matches.">
-                <select
-                  className={SELECT}
-                  value={draft.rootCardId || ''}
-                  onChange={(event) => setDraft({ ...draft, rootCardId: event.target.value || null })}
-                >
-                  <option value="">No entry card</option>
-                  {draft.cards.map((card) => (
-                    <option key={card.id} value={card.id}>{cardLabel(card)}</option>
-                  ))}
-                </select>
+            <div style={{ borderTop: '1px solid var(--gl-line)', marginTop: 12, paddingTop: 12 }}>
+              <Field
+                label="Greeting message"
+                help="Sent as its own message the first time a number writes, before the welcome card — and before the assistant, when it answers instead. The AI assistant screen edits the same line. Left blank, nothing extra is sent."
+              >
+                <textarea
+                  className={TEXTAREA}
+                  maxLength={500}
+                  onChange={(event) => setGreeting(event.target.value)}
+                  placeholder="Hi! Welcome to Biryani Box. How can we help you today?"
+                  rows={3}
+                  value={greeting}
+                />
               </Field>
+            </div>
 
-              <Field label="Returning-customer card" help="Shown instead of the entry card to someone who has written before.">
-                <select
-                  className={SELECT}
-                  value={draft.returnCardId || ''}
-                  onChange={(event) => setDraft({ ...draft, returnCardId: event.target.value || null })}
-                >
-                  <option value="">Same as the entry card</option>
-                  {draft.cards
-                    .filter((card) => card.id !== draft.rootCardId)
-                    .map((card) => (
+            <div style={{ borderTop: '1px solid var(--gl-line)', marginTop: 12, paddingTop: 12 }}>
+              <Field
+                label="When we hand over to a person"
+                help="Sent when a card hands the conversation to your team. Left blank, a polite default is used."
+              >
+                <textarea
+                  className={TEXTAREA}
+                  rows={2}
+                  value={draft.handoffMessage || ''}
+                  onChange={(event) => setDraft({ ...draft, handoffMessage: event.target.value || null })}
+                  placeholder="Thank you for your message. Our team will connect with you shortly."
+                />
+              </Field>
+            </div>
+
+            <div style={{ borderTop: '1px solid var(--gl-line)', marginTop: 12, paddingTop: 12 }}>
+              <div className="gl-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))' }}>
+                <Field label="Entry card" help="Where the bot starts for someone new. The card's own editor can set this too.">
+                  <select
+                    className={SELECT}
+                    value={draft.rootCardId || ''}
+                    onChange={(event) => setDraft({ ...draft, rootCardId: event.target.value || null })}
+                  >
+                    <option value="">No entry card</option>
+                    {draft.cards.map((card) => (
                       <option key={card.id} value={card.id}>{cardLabel(card)}</option>
                     ))}
-                </select>
-              </Field>
-            </div>
+                  </select>
+                </Field>
 
-            <Field label="Hand-off line" help="Sent when a card hands the conversation to a person. Left blank, a polite default is used.">
-              <textarea
-                className={TEXTAREA}
-                rows={2}
-                value={draft.handoffMessage || ''}
-                onChange={(event) => setDraft({ ...draft, handoffMessage: event.target.value || null })}
-                placeholder="Thank you for your message. Our team will connect with you shortly."
-              />
-            </Field>
+                <Field label="Returning-customer card" help="Shown instead of the entry card to someone who has written before.">
+                  <select
+                    className={SELECT}
+                    value={draft.returnCardId || ''}
+                    onChange={(event) => setDraft({ ...draft, returnCardId: event.target.value || null })}
+                  >
+                    <option value="">Same as the entry card</option>
+                    {draft.cards
+                      .filter((card) => card.id !== draft.rootCardId)
+                      .map((card) => (
+                        <option key={card.id} value={card.id}>{cardLabel(card)}</option>
+                      ))}
+                  </select>
+                </Field>
+              </div>
+            </div>
           </div>
 
           {draft.cards.length === 0 ? (
             <Empty
               icon={Bot}
               title="No cards yet"
-              body="Start with one welcome card: a heading, a line of text and a few options. Every other card hangs off a button."
+              body="A card is one message: a picture, the information, and up to a few buttons. The first card you add becomes where the bot starts."
               action={(
                 <button type="button" className="gl-btn gl-btn-primary gl-btn-sm" onClick={addCard}>
                   <Plus size={14} /> Add the first card
@@ -293,7 +313,11 @@ export function ChatbotsPane() {
               className="gl-grid"
               style={{ gridTemplateColumns: 'minmax(0, 1.35fr) minmax(300px, 1fr)', alignItems: 'start' }}
             >
+              {/* Rules first, the way the reference screen reads it: the words
+                  that answer on their own sit above the cards they answer with. */}
               <div className="gl-stack" style={{ gap: 16 }}>
+                <RulesPanel flow={draft} onChange={setDraft} />
+
                 <CardsPanel
                   flow={draft}
                   selectedId={selectedId}
@@ -306,6 +330,8 @@ export function ChatbotsPane() {
                 <CardEditor
                   card={selected}
                   flow={draft}
+                  entryCardId={draft.rootCardId}
+                  onEntryChange={(id) => setDraft({ ...draft, rootCardId: id })}
                   library={library}
                   onUpload={upload}
                   onChange={(card) => setDraft({
@@ -318,7 +344,6 @@ export function ChatbotsPane() {
 
               <div className="gl-stack" style={{ gap: 16, position: 'sticky', top: 16 }}>
                 <CardPreview card={selected} greeting={greeting} />
-                <RulesPanel flow={draft} onChange={setDraft} />
                 <LibraryPanel
                   library={library}
                   onDelete={deleteAsset}

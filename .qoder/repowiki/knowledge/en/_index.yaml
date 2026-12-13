@@ -3,11 +3,11 @@ schema_version: 1
 locale: en-US
 branch: main
 nodes_managed: true
-exported_at: "2026-12-07T06:50:41Z"
+exported_at: "2026-12-13T13:57:52Z"
 modules:
     "":
-        dir_name: BiryaniBox Monorepo Root
-        title: BiryaniBox Monorepo Root
+        dir_name: BiryaniBox & AOTMS Monorepo Workspace
+        title: BiryaniBox & AOTMS Monorepo Workspace
         scope:
             - .gitignore
             - package.json
@@ -17,6 +17,8 @@ modules:
             - aotms_marketing_site
             - biryani_box_backend
             - biryani_box_frontend
+            - party_games
+            - whatsappaotms
         depends_on: []
         related_to: []
     aotms_marketing_site:
@@ -27,10 +29,11 @@ modules:
         source_files: []
         children: []
         depends_on: []
-        related_to: []
+        related_to:
+            - path: biryani_box_backend
     biryani_box_backend:
-        dir_name: Biryani Box Express Backend Orchestrator
-        title: Biryani Box Express Backend Orchestrator
+        dir_name: BiryaniBox Backend Orchestrator
+        title: BiryaniBox Backend Orchestrator
         scope:
             - biryanibox-backend/
         source_files: []
@@ -44,6 +47,7 @@ modules:
             - biryani_box_backend/payments_razorpay
         depends_on: []
         related_to:
+            - path: aotms_marketing_site
             - path: biryani_box_frontend
     biryani_box_backend/auth_users:
         dir_name: User Authentication & Staff Management Routes
@@ -55,8 +59,7 @@ modules:
         source_files: []
         children: []
         depends_on: []
-        related_to:
-            - path: biryani_box_backend/orders_cart_checkout
+        related_to: []
     biryani_box_backend/catering_giftcards_loyalty:
         dir_name: Catering, Gift Card & Loyalty Route Modules
         title: Catering, Gift Card & Loyalty Route Modules
@@ -80,7 +83,6 @@ modules:
         children: []
         depends_on: []
         related_to:
-            - path: biryani_box_backend/kitchen_chefs_shifts
             - path: biryani_box_backend/orders_cart_checkout
     biryani_box_backend/kitchen_chefs_shifts:
         dir_name: Kitchen Operations, Chef & Shift Management Routes
@@ -94,7 +96,7 @@ modules:
         children: []
         depends_on: []
         related_to:
-            - path: biryani_box_backend/deliveries_pricing
+            - path: biryani_box_backend/orders_cart_checkout
     biryani_box_backend/menu_recipes_ingredients:
         dir_name: Menu, Recipe & Ingredient CRUD Routes
         title: Menu, Recipe & Ingredient CRUD Routes
@@ -105,8 +107,7 @@ modules:
         source_files: []
         children: []
         depends_on: []
-        related_to:
-            - path: biryani_box_backend/orders_cart_checkout
+        related_to: []
     biryani_box_backend/orders_cart_checkout:
         dir_name: Customer Cart, Orders & Checkout Express Routers
         title: Customer Cart, Orders & Checkout Express Routers
@@ -118,10 +119,9 @@ modules:
         children: []
         depends_on: []
         related_to:
-            - path: biryani_box_backend/auth_users
             - path: biryani_box_backend/catering_giftcards_loyalty
             - path: biryani_box_backend/deliveries_pricing
-            - path: biryani_box_backend/menu_recipes_ingredients
+            - path: biryani_box_backend/kitchen_chefs_shifts
             - path: biryani_box_backend/payments_razorpay
     biryani_box_backend/payments_razorpay:
         dir_name: Razorpay Payment Integration
@@ -135,8 +135,8 @@ modules:
         related_to:
             - path: biryani_box_backend/orders_cart_checkout
     biryani_box_frontend:
-        dir_name: BiryaniBox Frontend — React Ordering & Staff Dashboard SPA
-        title: BiryaniBox Frontend — React Ordering & Staff Dashboard SPA
+        dir_name: BiryaniBox Frontend — React SPA with WhatsApp Automation Module
+        title: BiryaniBox Frontend — React SPA with WhatsApp Automation Module
         scope:
             - biryanibox-frontend/
         source_files: []
@@ -144,3 +144,21 @@ modules:
         depends_on: []
         related_to:
             - path: biryani_box_backend
+    party_games:
+        dir_name: Party Animal — Next.js Party Games App
+        title: Party Animal — Next.js Party Games App
+        scope:
+            - party-games/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    whatsappaotms:
+        dir_name: WhatsApp Automation & Omni-Channel Messaging Platform (AOTMS)
+        title: WhatsApp Automation & Omni-Channel Messaging Platform (AOTMS)
+        scope:
+            - whatsappaotms/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []

@@ -1,0 +1,8 @@
+schema_version: 1
+module_path: whatsappaotms
+title: WhatsApp Automation & Omni-Channel Messaging Platform (AOTMS)
+scope:
+    - whatsappaotms/
+source_files: []
+depends_on: []
+related_to: []

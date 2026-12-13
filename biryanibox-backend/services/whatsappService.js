@@ -1135,7 +1135,7 @@ const listTemplates = async (account, { limit = 200 } = {}) => {
   const payload = await graphRequest(`${waba}/message_templates`, {
     token: accessTokenOf(account),
     version: graphVersionOf(account),
-    query: { fields: 'id,name,language,status,category,components', limit },
+    query: { fields: 'id,name,language,status,category,components,rejected_reason', limit },
   });
 
   return Array.isArray(payload?.data) ? payload.data : [];

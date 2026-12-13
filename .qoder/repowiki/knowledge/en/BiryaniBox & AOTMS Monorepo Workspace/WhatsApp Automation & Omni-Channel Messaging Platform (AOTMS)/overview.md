@@ -1,0 +1,1 @@
+Full-stack platform that connects WhatsApp and Instagram business accounts to a NestJS control-plane API with a Next.js dashboard, providing inbox, templates, campaigns, CRM, agents, bots, analytics, and knowledge retrieval.

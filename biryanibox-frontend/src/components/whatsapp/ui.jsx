@@ -77,6 +77,7 @@ export const Toggle = ({ checked, onChange, label, help }) => (
 const TONES = {
   connected: 'success', approved: 'success', sent: 'success', read: 'success', active: 'success', open: 'success',
   pending: 'warning', draft: 'neutral', sending: 'warning', scheduled: 'info', delivered: 'info', received: 'info', closed: 'neutral',
+  cancelled: 'neutral', skipped: 'neutral', queued: 'neutral',
   unconfirmed: 'warning',
   error: 'error', failed: 'error', rejected: 'error', disconnected: 'error',
 };

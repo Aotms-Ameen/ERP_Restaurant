@@ -1,0 +1,1 @@
+Customer-facing and staff ordering web app for BiryaniBox built on React + Vite, providing public menus, cart/checkout, role-gated dashboards, and a self-contained WhatsApp Automation admin module.

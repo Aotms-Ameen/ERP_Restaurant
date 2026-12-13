@@ -18,6 +18,9 @@ const prisma = require('../config/prisma');
 const { protect, authorize } = require('../middleware/auth');
 const { withId, withIds } = require('../utils/serialize');
 const wa = require('../services/whatsappService');
+const campaignRunner = require('../services/whatsappCampaignRunner');
+const templateRules = require('../services/whatsappTemplateRules');
+const templateSubmit = require('../services/whatsappTemplateSubmit');
 const inboxBus = require('../utils/inboxBus');
 const { notify } = require('../utils/notify');
 const secretBox = require('../utils/secretBox');
@@ -456,6 +459,42 @@ const noteMissingSecret = (account) => {
   console.warn('[WhatsApp] Inbound delivery rejected: no Meta App Secret is stored for this account — save it on the WhatsApp screen');
 };
 
+// A receipt is the only thing that moves a campaign from "Meta accepted it"
+// to "the phone has it", so the row's status only ever moves forward. A late
+// `delivered` arriving after `read` must not walk it backwards.
+const RECEIPT_RANK = { sent: 1, delivered: 2, read: 3 };
+
+const advanceCampaignRecipient = async (metaId, next, errorTitle) => {
+  const row = await prisma.whatsAppCampaignRecipient.findFirst({
+    where: { meta_id: metaId },
+    select: { id: true, status: true, campaign_id: true },
+  });
+  if (!row) return null;
+
+  const current = RECEIPT_RANK[row.status] || 0;
+
+  if (next === 'failed') {
+    // "failed" here is Meta giving up on a message it already accepted; the row
+    // stays visible with the reason instead of silently reading as delivered.
+    await prisma.whatsAppCampaignRecipient.update({
+      where: { id: row.id },
+      data: { status: 'failed', error: String(errorTitle || 'Meta reported a delivery failure').slice(0, 400) },
+    });
+  } else if ((RECEIPT_RANK[next] || 0) > current) {
+    await prisma.whatsAppCampaignRecipient.update({ where: { id: row.id }, data: { status: next } });
+  } else {
+    return row.campaign_id;
+  }
+
+  // Recompute on the receipt too, so the progress bar advances without waiting
+  // for the runner to finish another batch.
+  await campaignRunner.countersOf(row.campaign_id).then((counters) => (
+    prisma.whatsAppCampaign.update({ where: { id: row.campaign_id }, data: counters })
+  )).catch(() => {});
+
+  return row.campaign_id;
+};
+
 // POST /api/whatsapp-automation/webhook — inbound messages and receipts.
 //
 // The signature is checked against the secret stored for the account the
@@ -535,6 +574,15 @@ router.post('/webhook', async (req, res) => {
             data: { status: next, ...(status.errors?.[0]?.title ? { error: status.errors[0].title } : {}) },
           });
           if (touched) announce(touched.conversation_id);
+
+          // A campaign send is not a thread message, so its receipt has to move
+          // the recipient row — that is where the campaign's progress lives.
+          try {
+            await advanceCampaignRecipient(status.id, next, status.errors?.[0]?.title);
+          } catch (err) {
+            // Bookkeeping must never cost the inbox a delivery it already stored.
+            console.error('[WhatsApp] Campaign receipt could not be applied:', err.message);
+          }
         }
 
         for (const message of value.messages || []) {
@@ -984,7 +1032,7 @@ router.get('/settings', ...admin, async (req, res, next) => {
 router.put('/settings', ...admin, async (req, res, next) => {
   try {
     await ensureSettings();
-    const { ai_enabled, auto_reply, business_hours_only, ai_tone, greeting, knowledge } = req.body;
+    const { ai_enabled, auto_reply, business_hours_only, ai_tone, greeting, knowledge, cost_per_message } = req.body;
     const data = {};
     if (ai_enabled !== undefined) data.ai_enabled = Boolean(ai_enabled);
     if (auto_reply !== undefined) data.auto_reply = Boolean(auto_reply);
@@ -992,6 +1040,15 @@ router.put('/settings', ...admin, async (req, res, next) => {
     if (ai_tone !== undefined) data.ai_tone = String(ai_tone).slice(0, 40);
     if (greeting !== undefined) data.greeting = String(greeting).slice(0, 500);
     if (knowledge !== undefined) data.knowledge = String(knowledge).slice(0, 8000);
+    if (cost_per_message !== undefined) {
+      // A negative price would make a campaign "earn" money; zero means the
+      // operator has not set one, and the screens then show no spend at all.
+      const rate = Number(cost_per_message);
+      if (!Number.isFinite(rate) || rate < 0) {
+        return res.status(400).json({ success: false, message: 'Cost per message must be zero or more' });
+      }
+      data.cost_per_message = rate;
+    }
 
     const saved = await prisma.whatsAppSettings.update({ where: { id: 'settings' }, data });
     res.json({ success: true, data: { ...withId(saved), ai_configured: wa.aiConfigured() } });
@@ -1046,7 +1103,9 @@ router.post('/ai/test', ...admin, async (req, res, next) => {
 router.get('/templates', ...admin, async (req, res, next) => {
   try {
     const rows = await prisma.whatsAppTemplate.findMany({ orderBy: { created_at: 'desc' } });
-    res.json({ success: true, data: withIds(rows) });
+    // The stored media key is server-side bookkeeping; the screen only needs to
+    // know whether a file is attached so it can ask for a signed preview.
+    res.json({ success: true, data: rows.map(templateView) });
   } catch (err) { next(err); }
 });
 
@@ -1061,6 +1120,12 @@ const templateData = (body) => {
   if (body.footer !== undefined) data.footer = String(body.footer).slice(0, 300);
   if (body.variables !== undefined) data.variables = Array.isArray(body.variables) ? body.variables.map(String) : [];
   if (body.status !== undefined) data.status = String(body.status);
+  if (body.header_type !== undefined) data.header_type = String(body.header_type).toUpperCase();
+  if (body.header_media_path !== undefined) data.header_media_path = body.header_media_path ? String(body.header_media_path) : null;
+  if (body.buttons !== undefined) data.buttons = Array.isArray(body.buttons) ? body.buttons : [];
+  if (body.body_examples !== undefined) {
+    data.body_examples = Array.isArray(body.body_examples) ? body.body_examples.map((value) => String(value ?? '')) : [];
+  }
   return data;
 };
 
@@ -1072,24 +1137,34 @@ const templateFromMeta = (item) => {
   const header = find('HEADER');
   const body = find('BODY');
   const footer = find('FOOTER');
+  const buttons = find('BUTTONS');
 
   const variables = [];
   for (const text of [body.text, header.text]) {
     for (const match of String(text || '').matchAll(/\{\{\s*(\d+)\s*\}\}/g)) variables.push(match[1]);
   }
 
+  const format = String(header.format || 'NONE').toUpperCase();
+
   return {
     name: String(item.name || '').trim(),
     category: String(item.category || 'MARKETING').toUpperCase(),
     language: String(item.language || 'en').trim() || 'en',
     // A media header carries no text of its own; its format is the useful part.
-    header: header.format && String(header.format).toUpperCase() !== 'TEXT'
-      ? `[${String(header.format).toUpperCase()}]`
+    header: format !== 'TEXT' && format !== 'NONE'
+      ? `[${format}]`
       : String(header.text || '').slice(0, 300),
+    header_type: ['TEXT', 'IMAGE', 'VIDEO', 'DOCUMENT', 'LOCATION'].includes(format) ? format : 'NONE',
     body: String(body.text || ''),
     footer: String(footer.text || '').slice(0, 300),
     variables: [...new Set(variables)],
+    buttons: Array.isArray(buttons.buttons) ? buttons.buttons : [],
     status: String(item.status || 'pending').toLowerCase(),
+    // Meta's own record, so a fresh import already knows which id to sync.
+    meta_id: String(item.id || '') || null,
+    meta_status: String(item.status || '').toUpperCase() || null,
+    rejected_reason: item.rejected_reason || null,
+    synced_at: new Date(),
   };
 };
 
@@ -1131,6 +1206,12 @@ router.post('/templates/sync', ...admin, async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+/** The list needs the stored path gone and one boolean in its place. */
+const templateView = (row) => {
+  const { header_media_path, ...rest } = row;
+  return { ...withId(rest), has_header_media: Boolean(header_media_path) };
+};
+
 router.post('/templates', ...admin, async (req, res, next) => {
   try {
     const data = templateData(req.body);
@@ -1139,7 +1220,7 @@ router.post('/templates', ...admin, async (req, res, next) => {
 
     try {
       const created = await prisma.whatsAppTemplate.create({ data });
-      return res.status(201).json({ success: true, data: withId(created) });
+      return res.status(201).json({ success: true, data: templateView(created) });
     } catch (err) {
       if (isDuplicate(err)) return res.status(409).json({ success: false, message: 'A template with that name and language already exists' });
       throw err;
@@ -1147,8 +1228,24 @@ router.post('/templates', ...admin, async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+/**
+ * An approved template is immutable at Meta: editing the local copy would only
+ * make this table disagree with the template that actually sends. The operator
+ * is told to duplicate instead, which is offered as its own action below.
+ */
 router.put('/templates/:id', ...admin, async (req, res, next) => {
   try {
+    const existing = await prisma.whatsAppTemplate.findUnique({ where: { id: req.params.id } }).catch(() => null);
+    if (!existing) return res.status(404).json({ success: false, message: 'Template not found' });
+
+    if (existing.status === 'approved' && existing.meta_id) {
+      return res.status(409).json({
+        success: false,
+        code: 'APPROVED_IS_IMMUTABLE',
+        message: 'Meta does not allow an approved template to change. Duplicate it as a draft instead.',
+      });
+    }
+
     let updated;
     try {
       updated = await prisma.whatsAppTemplate.update({ where: { id: req.params.id }, data: templateData(req.body) });
@@ -1157,30 +1254,225 @@ router.put('/templates/:id', ...admin, async (req, res, next) => {
       if (isDuplicate(err)) return res.status(409).json({ success: false, message: 'A template with that name and language already exists' });
       throw err;
     }
-    res.json({ success: true, data: withId(updated) });
+    res.json({ success: true, data: templateView(updated) });
   } catch (err) { next(err); }
 });
 
+/** Every violation at once, tagged with the field that caused it. */
+router.post('/templates/:id/validate', ...admin, async (req, res, next) => {
+  try {
+    const template = await prisma.whatsAppTemplate.findUnique({ where: { id: req.params.id } });
+    if (!template) return res.status(404).json({ success: false, message: 'Template not found' });
+
+    const errors = templateRules.validate(template);
+    res.json({ success: true, data: { valid: errors.length === 0, errors } });
+  } catch (err) { next(err); }
+});
+
+/**
+ * Sends the template to Meta for review. Nothing is sent to a customer here:
+ * Meta answers with an id and PENDING, and the sync below is what learns the
+ * verdict.
+ */
+router.post('/templates/:id/submit', ...admin, async (req, res, next) => {
+  try {
+    const template = await prisma.whatsAppTemplate.findUnique({ where: { id: req.params.id } });
+    if (!template) return res.status(404).json({ success: false, message: 'Template not found' });
+
+    const errors = templateRules.validate(template);
+    if (errors.length) {
+      return res.status(400).json({ success: false, code: 'INVALID_TEMPLATE', message: 'Fix the highlighted fields', errors });
+    }
+
+    const account = await wa.getAccount();
+    if (!wa.canSend(account)) {
+      return res.status(409).json({ success: false, message: 'Connect WhatsApp before submitting a template', code: 'WHATSAPP_NOT_CONNECTED' });
+    }
+
+    try {
+      const saved = await templateSubmit.submit(account, template);
+      res.status(202).json({ success: true, message: 'Submitted to Meta for review', data: templateView(saved) });
+    } catch (err) {
+      if (err && err.name === 'WhatsappError') {
+        return res.status(400).json({ success: false, code: err.code || 'SUBMIT_FAILED', message: err.message });
+      }
+      throw err;
+    }
+  } catch (err) { next(err); }
+});
+
+/** Asks Meta about one template instead of waiting for the 10-minute tick. */
+router.post('/templates/:id/sync-status', ...admin, async (req, res, next) => {
+  try {
+    const template = await prisma.whatsAppTemplate.findUnique({ where: { id: req.params.id } });
+    if (!template) return res.status(404).json({ success: false, message: 'Template not found' });
+
+    const account = await wa.getAccount();
+    if (!wa.canSend(account)) {
+      return res.status(409).json({ success: false, message: 'Connect WhatsApp before syncing a template', code: 'WHATSAPP_NOT_CONNECTED' });
+    }
+
+    const saved = await templateSubmit.syncOne(account, template);
+    res.json({
+      success: true,
+      message: saved.meta_status ? `Meta says ${saved.meta_status}` : 'Meta has no answer for this template yet',
+      data: templateView(saved),
+    });
+  } catch (err) { next(err); }
+});
+
+/** The way out of an approved template: a new draft with a name nobody holds. */
+router.post('/templates/:id/duplicate', ...admin, async (req, res, next) => {
+  try {
+    const template = await prisma.whatsAppTemplate.findUnique({ where: { id: req.params.id } });
+    if (!template) return res.status(404).json({ success: false, message: 'Template not found' });
+
+    const taken = await prisma.whatsAppTemplate.findMany({ select: { name: true } });
+    const name = templateRules.cloneName(template.name, taken.map((row) => row.name));
+
+    const created = await prisma.whatsAppTemplate.create({
+      data: {
+        name,
+        category: template.category,
+        language: template.language,
+        header: template.header,
+        header_type: template.header_type,
+        header_media_path: template.header_media_path,
+        body: template.body,
+        footer: template.footer,
+        variables: template.variables,
+        buttons: template.buttons,
+        body_examples: template.body_examples,
+        // Deliberately no meta_id: this row has never been seen by Meta.
+        status: 'draft',
+      },
+    });
+
+    res.status(201).json({ success: true, message: `Duplicated as ${name}`, data: templateView(created) });
+  } catch (err) { next(err); }
+});
+
+/**
+ * The picture or video a media header will carry.
+ *
+ * Stored in the private bucket like an inbox attachment, so the preview is a
+ * short-lived signed URL rather than a public object.
+ */
+router.post('/templates/:id/header-media', ...admin, singleFile, async (req, res, next) => {
+  try {
+    if (!req.file) return res.status(400).json({ success: false, message: 'Choose a file' });
+
+    const template = await prisma.whatsAppTemplate.findUnique({ where: { id: req.params.id } });
+    if (!template) return res.status(404).json({ success: false, message: 'Template not found' });
+
+    const path = await putWhatsAppObject(
+      `templates/${template.id}/${Date.now()}-${req.file.originalname || 'header'}`,
+      req.file.buffer,
+      req.file.mimetype,
+    );
+    if (!path) {
+      return res.status(503).json({ success: false, message: 'The file could not be stored', code: 'STORAGE_MISSING' });
+    }
+
+    const saved = await prisma.whatsAppTemplate.update({
+      where: { id: template.id },
+      // A new file invalidates the handle minted for the old one.
+      data: { header_media_path: path, header_media_id: null },
+    });
+
+    res.status(201).json({ success: true, data: { ...templateView(saved), url: await signWhatsAppObject(path) } });
+  } catch (err) { next(err); }
+});
+
+router.get('/templates/:id/header-media', ...admin, async (req, res, next) => {
+  try {
+    const template = await prisma.whatsAppTemplate.findUnique({ where: { id: req.params.id } });
+    if (!template?.header_media_path) return res.status(404).json({ success: false, message: 'This template has no header file' });
+
+    const url = await signWhatsAppObject(template.header_media_path);
+    if (!url) return res.status(503).json({ success: false, message: 'The file could not be opened', code: 'STORAGE_MISSING' });
+
+    res.json({ success: true, data: { url } });
+  } catch (err) { next(err); }
+});
+
+/**
+ * Deleting locally is safe and reversible; deleting at Meta is not, so it only
+ * happens when the caller says so.
+ */
 router.delete('/templates/:id', ...admin, async (req, res, next) => {
   try {
-    await prisma.whatsAppTemplate.deleteMany({ where: { id: req.params.id } });
-    res.json({ success: true, message: 'Template deleted' });
-  } catch (err) { next(err); }
+    const template = await prisma.whatsAppTemplate.findUnique({ where: { id: req.params.id } });
+    if (!template) return res.status(404).json({ success: false, message: 'Template not found' });
+
+    const remote = String(req.query.remote || '') === 'true';
+    if (remote) {
+      const account = await wa.getAccount();
+      if (!wa.canSend(account)) {
+        return res.status(409).json({ success: false, message: 'Connect WhatsApp before deleting at Meta', code: 'WHATSAPP_NOT_CONNECTED' });
+      }
+      const waba = String(account.waba_id || '').trim();
+      if (!waba) return res.status(409).json({ success: false, message: 'Save the WhatsApp Business Account ID first', code: 'WABA_MISSING' });
+
+      await wa.graphRequest(`${waba}/message_templates`, {
+        method: 'DELETE',
+        token: wa.accessTokenOf(account),
+        version: wa.graphVersionOf(account),
+        query: { name: template.name },
+      });
+    }
+
+    await prisma.whatsAppTemplate.deleteMany({ where: { id: template.id } });
+    res.json({ success: true, message: remote ? 'Template deleted here and at Meta' : 'Template deleted' });
+  } catch (err) {
+    if (err && err.name === 'WhatsappError') {
+      return res.status(400).json({ success: false, code: err.code || 'DELETE_FAILED', message: err.message });
+    }
+    next(err);
+  }
 });
 
 // ── Campaigns ───────────────────────────────────────────────────────────────
 
 router.get('/campaigns', ...admin, async (req, res, next) => {
   try {
-    const rows = await prisma.whatsAppCampaign.findMany({
-      orderBy: { created_at: 'desc' },
-      include: { template: true },
+    const [rows, settings] = await Promise.all([
+      prisma.whatsAppCampaign.findMany({ orderBy: { created_at: 'desc' }, include: { template: true } }),
+      ensureSettings(),
+    ]);
+
+    // Priced on the server so the list and the detail view cannot quote two
+    // different totals for the same audience.
+    const rate = Number(settings.cost_per_message || 0);
+    const priced = (campaign) => ({
+      ...campaign,
+      template_name: campaign.template?.name || null,
+      cost_per_message: rate,
+      spend: rate > 0 ? Number((campaign.recipients || 0) * rate) : null,
     });
+
     res.json({
       success: true,
-      data: withIds(rows.map(({ template, ...rest }) => ({ ...rest, template_name: template?.name || null }))),
+      data: withIds(rows.map(({ template, ...rest }) => priced({ ...rest, template }))),
     });
   } catch (err) { next(err); }
+});
+
+/**
+ * The five numbers the campaign screen draws, named once so the list, the
+ * detail read and the cancel answer cannot describe the same run differently.
+ * `total` is an alias for `recipients`: the screen reads it, the column is
+ * still called `recipients`.
+ */
+const countersView = (counters) => ({
+  recipients: counters.recipients || 0,
+  total: counters.recipients || 0,
+  queued: counters.queued || 0,
+  sent: counters.sent || 0,
+  delivered: counters.delivered || 0,
+  read: counters.read_count || 0,
+  failed: counters.failed || 0,
+  skipped: counters.skipped || 0,
 });
 
 const campaignData = (body) => {
@@ -1223,11 +1515,32 @@ router.delete('/campaigns/:id', ...admin, async (req, res, next) => {
 });
 
 /**
- * Sends the campaign's template to its audience now.
+ * What the send button shows before anything is written: how many contacts the
+ * tag selects, whether the number can send at all, and whether the template is
+ * in a state Meta will accept.
+ */
+router.post('/campaigns/:id/preview', ...admin, async (req, res, next) => {
+  try {
+    const campaign = await prisma.whatsAppCampaign.findUnique({
+      where: { id: req.params.id },
+      include: { template: true },
+    });
+    if (!campaign) return res.status(404).json({ success: false, message: 'Campaign not found' });
+
+    res.json({ success: true, data: await campaignRunner.preview(campaign) });
+  } catch (err) { next(err); }
+});
+
+/**
+ * Queues the campaign and answers 202.
  *
- * The audience is every contact, or the contacts carrying `audience_tag`.
- * Counts are written back from what Meta actually answered — a campaign that
- * fails half way reports that, rather than a cheerful "sent".
+ * Nothing is sent here. The audience becomes one row per contact, the runner
+ * drains those rows after the response, and the screen watches the counters
+ * move — so a 500-contact campaign no longer holds a request open for minutes
+ * and no longer loses its place when the process restarts.
+ *
+ * A campaign with a future `scheduled_at` is parked instead, and the runner's
+ * minute tick picks it up when the time comes.
  */
 router.post('/campaigns/:id/send', ...admin, async (req, res, next) => {
   try {
@@ -1236,69 +1549,145 @@ router.post('/campaigns/:id/send', ...admin, async (req, res, next) => {
       include: { template: true },
     });
     if (!campaign) return res.status(404).json({ success: false, message: 'Campaign not found' });
-    if (!campaign.template) return res.status(400).json({ success: false, message: 'Attach a template before sending' });
+    if (!campaign.template) {
+      return res.status(400).json({ success: false, code: 'TEMPLATE_REQUIRED', message: 'Attach a template before sending' });
+    }
+    if (campaign.status === 'sending') {
+      return res.status(409).json({ success: false, code: 'ALREADY_SENDING', message: 'This campaign is already sending' });
+    }
 
     const account = await wa.getAccount();
     if (!wa.canSend(account)) {
       return res.status(409).json({ success: false, message: 'Connect WhatsApp before sending a campaign', code: 'WHATSAPP_NOT_CONNECTED' });
     }
 
-    const audience = await prisma.whatsAppContact.findMany({
-      where: campaign.audience_tag ? { tags: { has: campaign.audience_tag } } : {},
-      take: 500,
-    });
-    if (audience.length === 0) {
-      return res.status(400).json({ success: false, message: 'No contacts match this campaign audience' });
-    }
-
-    // Meta rejects a template send whose parameter count disagrees with the
-    // template body, so the values follow `template.variables` order and then
-    // the placeholder count — never a single hardcoded name.
-    const paramsFor = (template, contact) => {
-      const placeholders = String(template.body || '').match(/\{\{\s*\d+\s*\}\}/g) || [];
-      const names = Array.isArray(template.variables) ? template.variables : [];
-      const size = Math.max(placeholders.length, names.length);
-      if (!size) return [];
-      return Array.from({ length: size }, (_, index) => {
-        const name = String(names[index] || '').toLowerCase();
-        if (name === 'phone' || name === 'mobile') return contact.phone || '';
-        // Anything the campaign cannot source from the contact row still needs
-        // a value Meta will accept; the contact's name is the safest stand-in.
-        return contact.name || 'there';
+    const dueAt = campaign.scheduled_at ? new Date(campaign.scheduled_at).getTime() : 0;
+    if (dueAt > Date.now()) {
+      const parked = await prisma.whatsAppCampaign.update({
+        where: { id: campaign.id },
+        data: { status: 'scheduled' },
       });
-    };
-
-    await prisma.whatsAppCampaign.update({ where: { id: campaign.id }, data: { status: 'sending' } });
-
-    let delivered = 0;
-    let failed = 0;
-    let firstError = null;
-
-    for (const contact of audience) {
-      try {
-        await wa.sendTemplate(account, contact.phone, campaign.template, paramsFor(campaign.template, contact));
-        delivered += 1;
-      } catch (err) {
-        failed += 1;
-        if (!firstError) firstError = err.message;
-      }
+      return res.status(202).json({
+        success: true,
+        message: `Scheduled for ${parked.scheduled_at?.toISOString() || 'later'}`,
+        data: { campaign_id: campaign.id, status: 'scheduled', scheduled_at: parked.scheduled_at },
+      });
     }
 
-    const updated = await prisma.whatsAppCampaign.update({
-      where: { id: campaign.id },
+    const started = await campaignRunner.begin(campaign.id);
+
+    res.status(202).json({
+      success: true,
+      message: `Queued ${started.total} recipient${started.total === 1 ? '' : 's'}${started.truncated ? ' (list truncated)' : ''}`,
       data: {
-        status: failed && !delivered ? 'failed' : 'sent',
-        recipients: audience.length,
-        delivered,
-        failed,
+        campaign_id: campaign.id,
+        status: 'sending',
+        total: started.total,
+        queued: started.queued,
+        added: started.added,
+        truncated: started.truncated,
       },
     });
+  } catch (err) { next(err); }
+});
+
+/**
+ * Stops a run. Rows that were never sent become `skipped`, which is a different
+ * outcome from `failed` — the operator chose it.
+ */
+router.post('/campaigns/:id/cancel', ...admin, async (req, res, next) => {
+  try {
+    const campaign = await prisma.whatsAppCampaign.findUnique({ where: { id: req.params.id } });
+    if (!campaign) return res.status(404).json({ success: false, message: 'Campaign not found' });
+
+    // A campaign that has not started has no rows to skip, so "stop" means
+    // "put it back": parking it on draft keeps the work and lets it be re-sent.
+    if (campaign.status === 'scheduled' || campaign.status === 'draft') {
+      const parked = await prisma.whatsAppCampaign.update({ where: { id: campaign.id }, data: { status: 'draft' } });
+      return res.json({
+        success: true,
+        message: 'Unscheduled — back to draft',
+        data: { ...countersView(await campaignRunner.countersOf(campaign.id)), status: parked.status },
+      });
+    }
+
+    const stopped = await campaignRunner.cancel(campaign.id);
+    res.json({
+      success: true,
+      message: `Stopped. ${stopped.moved} unsent recipient${stopped.moved === 1 ? '' : 's'} skipped.`,
+      data: { ...countersView(stopped), status: 'cancelled' },
+    });
+  } catch (err) { next(err); }
+});
+
+/** Puts the failed rows back in the queue and starts draining again. */
+router.post('/campaigns/:id/retry', ...admin, async (req, res, next) => {
+  try {
+    const campaign = await prisma.whatsAppCampaign.findUnique({ where: { id: req.params.id } });
+    if (!campaign) return res.status(404).json({ success: false, message: 'Campaign not found' });
+
+    const account = await wa.getAccount();
+    if (!wa.canSend(account)) {
+      return res.status(409).json({ success: false, message: 'Connect WhatsApp before retrying a campaign', code: 'WHATSAPP_NOT_CONNECTED' });
+    }
+
+    const result = await campaignRunner.retry(campaign.id);
+    if (!result.retried) {
+      return res.json({ success: true, message: 'Nothing failed, so there is nothing to retry', data: { retried: 0 } });
+    }
+
+    res.status(202).json({
+      success: true,
+      message: `Retrying ${result.retried} recipient${result.retried === 1 ? '' : 's'}`,
+      data: { retried: result.retried, status: 'sending' },
+    });
+  } catch (err) { next(err); }
+});
+
+/** One campaign with its live counters — what the progress view polls. */
+router.get('/campaigns/:id', ...admin, async (req, res, next) => {
+  try {
+    const campaign = await prisma.whatsAppCampaign.findUnique({
+      where: { id: req.params.id },
+      include: { template: true },
+    });
+    if (!campaign) return res.status(404).json({ success: false, message: 'Campaign not found' });
+
+    const counters = await campaignRunner.countersOf(campaign.id);
+    const { template, ...rest } = campaign;
+    const settings = await ensureSettings();
+    const rate = Number(settings.cost_per_message || 0);
 
     res.json({
       success: true,
-      data: { ...withId(updated), error: firstError },
-      message: `${delivered} of ${audience.length} delivered${failed ? `, ${failed} failed` : ''}`,
+      data: {
+        ...withId(rest),
+        ...countersView(counters),
+        template_name: template?.name || null,
+        cost_per_message: rate,
+        spend: rate > 0 ? Number((counters.recipients || 0) * rate) : null,
+        template,
+      },
     });
+  } catch (err) { next(err); }
+});
+
+/** Who received what. The answer to "which 12 failed, and why". */
+router.get('/campaigns/:id/recipients', ...admin, async (req, res, next) => {
+  try {
+    const status = String(req.query.status || '').trim();
+    const take = Math.min(500, Math.max(1, Number(req.query.take) || 100));
+
+    const [rows, counters] = await Promise.all([
+      prisma.whatsAppCampaignRecipient.findMany({
+        where: { campaign_id: req.params.id, ...(status ? { status } : {}) },
+        orderBy: { updated_at: 'desc' },
+        take,
+      }),
+      campaignRunner.countersOf(req.params.id),
+    ]);
+
+    res.json({ success: true, data: { rows: withIds(rows), counts: countersView(counters) } });
   } catch (err) { next(err); }
 });
 

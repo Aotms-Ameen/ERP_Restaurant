@@ -1,0 +1,1 @@
+Next.js 16 (App Router, ESM), React 19, Node ≥22, pg (Postgres via Neon on Vercel Marketplace), @node-rs/argon2 for password hashing, Resend for email reset codes; deployed as Vercel Functions with `vercel.json`.

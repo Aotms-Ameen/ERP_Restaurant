@@ -1,5 +1,0 @@
-- Each business domain lives in its own file under routes/ and is mounted via app.use('/api/<domain>', require('./routes/<file>')) in server.js.
-- All persistent reads/writes go through the Prisma client imported from config/prisma.js rather than direct DB drivers.
-- Cross-cutting concerns (authentication, error handling) are registered as global Express middleware before any route mounting.
-- Background tasks are implemented as functions invoked at startup via setInterval plus an initial setTimeout, using the shared Prisma client and utils/notify.
-- Webhook endpoints that need signature verification (e.g. /api/payments/webhook) register express.raw before express.json so the original body bytes are preserved.

@@ -1,0 +1,8 @@
+schema_version: 1
+module_path: party_games
+title: Party Animal — Next.js Party Games App
+scope:
+    - party-games/
+source_files: []
+depends_on: []
+related_to: []

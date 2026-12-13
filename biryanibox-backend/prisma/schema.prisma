@@ -1184,6 +1184,10 @@ model WhatsAppSettings {
   ai_tone            String  @default("friendly")
   greeting           String  @default("")
   knowledge          String  @default("")
+  // Rupees per accepted conversation, used to price a campaign before it is
+  // sent. Zero means "not configured", so the screen shows no spend rather than
+  // a confident zero.
+  cost_per_message   Float   @default(0)
 
   updated_at DateTime @updatedAt
 
@@ -1292,8 +1296,29 @@ model WhatsAppTemplate {
   body     String
   footer   String @default("")
   variables String[] @default([])
-  // draft | pending | approved | rejected
+  // draft | submitted | approved | rejected | paused
   status   String @default("draft")
+
+  // Meta's own record of the template. `status` above is the local workflow and
+  // `meta_status` is Meta's answer; a local draft is not "rejected", so the two
+  // are never written into each other without a mapping.
+  meta_id         String?
+  meta_status     String?   // PENDING | APPROVED | REJECTED | PAUSED | DISABLED
+  rejected_reason String?
+  submitted_at    DateTime?
+  synced_at       DateTime?
+
+  // NONE | TEXT | IMAGE | VIDEO | DOCUMENT | LOCATION. TEXT puts its words in
+  // `header`; a media header keeps the uploaded file's path and the handle Meta
+  // returned, because that handle is what the submit call needs.
+  header_type       String  @default("NONE")
+  header_media_path String?
+  header_media_id   String?
+
+  buttons       Json     @default("[]")
+  // One sample per body variable: Meta rejects a template that has placeholders
+  // and no examples.
+  body_examples String[] @default([])
 
   created_at DateTime @default(now())
   updated_at DateTime @updatedAt
@@ -1312,19 +1337,70 @@ model WhatsAppCampaign {
   // Contact tag used to build the audience; empty string means everyone.
   audience_tag String    @default("")
   scheduled_at DateTime?
-  // draft | scheduled | sending | sent | failed
+  // draft | scheduled | sending | sent | failed | cancelled
   status       String    @default("draft")
+  // The size of the audience this campaign was enqueued for.
   recipients   Int       @default(0)
+  // Accepted by Meta (sent + delivered + read).
   delivered    Int       @default(0)
   failed       Int       @default(0)
+  // Denormalised from whatsapp_campaign_recipients after every batch so the
+  // list screen never has to aggregate to draw a progress bar.
+  queued       Int       @default(0)
+  sent         Int       @default(0)
+  read_count   Int       @default(0)
+  skipped      Int       @default(0)
+  started_at   DateTime?
+  finished_at  DateTime?
+  last_error   String    @default("")
+  // How many recipients one claim takes, and the pace the runner keeps.
+  batch_size   Int       @default(25)
+  rating_per_s Int       @default(10)
 
   created_at DateTime @default(now())
   updated_at DateTime @updatedAt
 
-  template WhatsAppTemplate? @relation(fields: [template_id], references: [id], onDelete: SetNull)
+  template       WhatsAppTemplate?          @relation(fields: [template_id], references: [id], onDelete: SetNull)
+  recipient_rows WhatsAppCampaignRecipient[]
 
   @@index([status])
   @@map("whatsapp_campaigns")
+}
+
+/// One row per contact per campaign.
+///
+/// The old send route pushed up to 500 Graph calls inside the request and wrote
+/// its counters once at the end, so a deploy in the middle lost the work and the
+/// screen could not say who had failed. Each contact now owns a row that moves
+/// queued -> sending -> sent -> delivered -> read, or -> failed after three
+/// attempts, which makes the run resumable and the counts derivable.
+model WhatsAppCampaignRecipient {
+  id String @id @default(dbgenerated("substr(replace(gen_random_uuid()::text, '-', ''), 1, 24)"))
+
+  campaign_id String
+  contact_id  String
+  // Copied at enqueue time: the row still sends if the contact is renamed, and
+  // the Graph call never has to join.
+  phone String
+  name  String @default("")
+
+  // queued | sending | sent | delivered | read | failed | skipped
+  status   String @default("queued")
+  attempts Int    @default(0)
+  error    String @default("")
+  // Meta's wamid, so a later delivery receipt can find this row back.
+  meta_id  String?
+  sent_at  DateTime?
+
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  campaign WhatsAppCampaign @relation(fields: [campaign_id], references: [id], onDelete: Cascade)
+
+  @@unique([campaign_id, contact_id])
+  @@index([campaign_id, status])
+  @@index([meta_id])
+  @@map("whatsapp_campaign_recipients")
 }
 
 model WhatsAppBot {

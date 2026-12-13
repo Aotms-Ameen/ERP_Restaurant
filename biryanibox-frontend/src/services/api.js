@@ -565,16 +565,40 @@ export const whatsappAutomationAPI = {
     sync:   () => waPost('/templates/sync'),
     create: (body) => waPost('/templates', body),
     update: (id, body) => waPut(`/templates/${id}`, body),
-    remove: (id) => waDel(`/templates/${id}`),
+    // `remote` also deletes at Meta, which cannot be undone.
+    remove: (id, remote = false) => waDel(`/templates/${id}${remote ? '?remote=true' : ''}`),
+    // Every violation at once, so the form can mark each bad field.
+    validate: (id) => waPost(`/templates/${id}/validate`),
+    // Answers 202: Meta reviewing a template is the outcome, not a customer.
+    submit: (id) => waPost(`/templates/${id}/submit`),
+    syncStatus: (id) => waPost(`/templates/${id}/sync-status`),
+    duplicate: (id) => waPost(`/templates/${id}/duplicate`),
+    uploadHeader: (id, file) => {
+      const form = new FormData();
+      form.append('file', file, file.name);
+      return request(`${WA}/templates/${id}/header-media`, { method: 'POST', body: form });
+    },
+    headerMedia: (id) => request(`${WA}/templates/${id}/header-media`),
   },
 
   // Campaigns
+  //
+  // `send` answers 202 as soon as the audience is queued; the Graph calls happen
+  // in the server's runner afterwards. Progress comes from `get`, whose
+  // counters are derived from the recipient rows, and `recipients` is the list
+  // behind the progress bar.
   campaigns: {
     list:   () => request(`${WA}/campaigns`),
+    get:    (id) => request(`${WA}/campaigns/${id}`),
     create: (body) => waPost('/campaigns', body),
     update: (id, body) => waPut(`/campaigns/${id}`, body),
     remove: (id) => waDel(`/campaigns/${id}`),
+    preview: (id) => waPost(`/campaigns/${id}/preview`),
     send:   (id) => waPost(`/campaigns/${id}/send`),
+    cancel: (id) => waPost(`/campaigns/${id}/cancel`),
+    retry:  (id) => waPost(`/campaigns/${id}/retry`),
+    recipients: (id, status = '') =>
+      request(`${WA}/campaigns/${id}/recipients${status ? `?status=${encodeURIComponent(status)}` : ''}`),
   },
 
   // Chat bots

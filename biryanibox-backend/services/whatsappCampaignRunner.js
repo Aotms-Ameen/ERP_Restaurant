@@ -1,0 +1,479 @@
+// The campaign runner.
+//
+// The route that used to live here pushed up to 500 Graph calls inside one HTTP
+// request and wrote its counters once, at the end. A deploy, a timeout or a
+// closed laptop lost the rest of the run, the screen could not say who had
+// failed, and there was no way to stop it.
+//
+// So the work moved here: `begin()` writes one row per contact and returns,
+// then this module drains those rows in batches, paces itself, retries a
+// failure three times, and recomputes the summary from the rows it actually
+// wrote. Nothing in this file trusts a counter it did not just derive.
+//
+// One process runs this service, so a Set is enough to stop a campaign from
+// being drained twice. The database is still the source of truth: every claim
+// is an `updateMany` that only matches rows still `queued`, so a second worker
+// would take different rows rather than the same ones.
+
+const prisma = require('../config/prisma');
+const wa = require('./whatsappService');
+
+/** A recipient is tried this many times before it is called failed. */
+const MAX_ATTEMPTS = 3;
+/** Meta's own cap complaint for a number sending too fast. */
+const RATE_LIMIT_CODES = new Set([4, 130429, 131048, 131056]);
+/** Nobody should be punished for a contact list of 100 000 rows. */
+const MAX_AUDIENCE = 5000;
+/** A `sending` row this old is assumed dead: its request never answered. */
+const STALE_CLAIM_MS = 15 * 60 * 1000;
+
+const inflight = new Set();
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * Meta rejects a template send whose parameter count disagrees with the body,
+ * so the values follow `template.variables` order and the placeholder count —
+ * the same rule the inbox uses, so both surfaces fill a template the same way.
+ */
+const paramsFor = (template, recipient) => {
+  const placeholders = String(template?.body || '').match(/\{\{\s*\d+\s*\}\}/g) || [];
+  const names = Array.isArray(template?.variables) ? template.variables : [];
+  const size = Math.max(placeholders.length, names.length);
+  if (!size) return [];
+  return Array.from({ length: size }, (_, index) => {
+    const name = String(names[index] || '').toLowerCase();
+    if (name === 'phone' || name === 'mobile') return recipient.phone || '';
+    return recipient.name || 'there';
+  });
+};
+
+const isRateLimited = (err) => Number(err?.httpStatus) === 429 || RATE_LIMIT_CODES.has(Number(err?.metaCode));
+
+const isRetryable = (err) => Boolean(err?.transport)
+  || err?.code === 'META_UNREACHABLE'
+  || isRateLimited(err)
+  || Number(err?.httpStatus) >= 500;
+
+/** Everything the list screen draws, derived from the rows themselves. */
+const countersOf = async (campaignId) => {
+  const groups = await prisma.whatsAppCampaignRecipient.groupBy({
+    by: ['status'],
+    where: { campaign_id: campaignId },
+    _count: { _all: true },
+  });
+
+  const of = (names) => groups
+    .filter((group) => names.includes(group.status))
+    .reduce((total, group) => total + group._count._all, 0);
+
+  return {
+    recipients: groups.reduce((total, group) => total + group._count._all, 0),
+    queued: of(['queued', 'sending']),
+    // Accepted by Meta, whether or not a receipt has come back yet.
+    sent: of(['sent', 'delivered', 'read']),
+    // Confirmed by a receipt. Zero right after a send is normal.
+    delivered: of(['delivered', 'read']),
+    read_count: of(['read']),
+    failed: of(['failed']),
+    skipped: of(['skipped']),
+  };
+};
+
+/** Writes the derived counters back so the list screen needs no aggregate. */
+const syncCounters = async (campaignId, extra = {}) => {
+  const counters = await countersOf(campaignId);
+  await prisma.whatsAppCampaign.update({ where: { id: campaignId }, data: { ...counters, ...extra } });
+  return counters;
+};
+
+/**
+ * Takes up to `size` queued rows for this campaign.
+ *
+ * The update re-states `status: 'queued'` so a row claimed by another worker
+ * (or cancelled mid-claim) is not taken twice; only the rows that actually
+ * moved are returned.
+ */
+const claim = async (campaignId, size) => {
+  const picked = await prisma.whatsAppCampaignRecipient.findMany({
+    where: { campaign_id: campaignId, status: 'queued' },
+    orderBy: { created_at: 'asc' },
+    take: Math.max(1, size),
+    select: { id: true },
+  });
+  if (!picked.length) return [];
+
+  const ids = picked.map((row) => row.id);
+  await prisma.whatsAppCampaignRecipient.updateMany({
+    where: { id: { in: ids }, status: 'queued' },
+    data: { status: 'sending', attempts: { increment: 1 } },
+  });
+
+  return prisma.whatsAppCampaignRecipient.findMany({ where: { id: { in: ids }, status: 'sending' } });
+};
+
+/**
+ * Turns the campaign's audience into rows. Idempotent: the (campaign, contact)
+ * unique index plus skipDuplicates means calling this twice queues nobody
+ * twice, which is what makes "send again" mean "retry what failed".
+ */
+const enqueue = async (campaign) => {
+  const contacts = await prisma.whatsAppContact.findMany({
+    where: {
+      phone: { not: '' },
+      ...(campaign.audience_tag ? { tags: { has: campaign.audience_tag } } : {}),
+    },
+    orderBy: { created_at: 'asc' },
+    take: MAX_AUDIENCE,
+    select: { id: true, phone: true, name: true },
+  });
+
+  if (!contacts.length) return { added: 0, audience: 0, truncated: false };
+
+  const created = await prisma.whatsAppCampaignRecipient.createMany({
+    data: contacts.map((contact) => ({
+      campaign_id: campaign.id,
+      contact_id: contact.id,
+      phone: contact.phone,
+      name: contact.name || '',
+    })),
+    skipDuplicates: true,
+  });
+
+  return { added: created.count, audience: contacts.length, truncated: contacts.length >= MAX_AUDIENCE };
+};
+
+/** What the screen shows before anything is written. */
+const preview = async (campaign) => {
+  const [audience, alreadyQueued, account] = await Promise.all([
+    prisma.whatsAppContact.count({
+      where: {
+        phone: { not: '' },
+        ...(campaign.audience_tag ? { tags: { has: campaign.audience_tag } } : {}),
+      },
+    }),
+    prisma.whatsAppCampaignRecipient.count({ where: { campaign_id: campaign.id } }),
+    wa.getAccount(),
+  ]);
+
+  return {
+    audience: Math.min(audience, MAX_AUDIENCE),
+    truncated: audience > MAX_AUDIENCE,
+    already_queued: alreadyQueued,
+    connected: wa.canSend(account),
+    template_status: campaign.template?.status || null,
+    // Meta refuses a rejected template outright; a draft is only refused once
+    // it is submitted, so it is a warning rather than a block.
+    warning: campaign.template && campaign.template.status === 'rejected'
+      ? 'Meta rejected this template, so every send will fail until it is fixed'
+      : campaign.template && campaign.template.status !== 'approved'
+        ? 'This template is not approved yet — Meta may refuse every send'
+        : null,
+  };
+};
+
+/**
+ * Drains one campaign until it has no queued rows left.
+ *
+ * Resolves to a small report so a route (or a log line) can say what happened,
+ * but the caller never waits on it: `begin` starts it and returns.
+ */
+const run = async (campaignId) => {
+  if (inflight.has(campaignId)) return { alreadyRunning: true };
+  inflight.add(campaignId);
+
+  let lastError = null;
+
+  try {
+    const campaign = await prisma.whatsAppCampaign.findUnique({
+      where: { id: campaignId },
+      include: { template: true },
+    });
+
+    if (!campaign) return { missing: true };
+    if (!campaign.template) {
+      await prisma.whatsAppCampaign.update({
+        where: { id: campaignId },
+        data: { status: 'failed', last_error: 'No template is attached to this campaign', finished_at: new Date() },
+      });
+      return { missingTemplate: true };
+    }
+
+    const account = await wa.getAccount();
+    if (!wa.canSend(account)) {
+      await prisma.whatsAppCampaign.update({
+        where: { id: campaignId },
+        data: {
+          status: 'failed',
+          last_error: 'WhatsApp is not connected, so nothing was sent',
+          finished_at: new Date(),
+        },
+      });
+      await syncCounters(campaignId);
+      return { notConnected: true };
+    }
+
+    let pace = Math.max(1, Number(campaign.rating_per_s) || 10);
+    const batchSize = Math.max(1, Number(campaign.batch_size) || 25);
+
+    for (;;) {
+      const batch = await claim(campaignId, batchSize);
+      if (!batch.length) break;
+
+      for (const recipient of batch) {
+        try {
+          const metaId = await wa.sendTemplate(
+            account,
+            recipient.phone,
+            campaign.template,
+            paramsFor(campaign.template, recipient),
+          );
+          await prisma.whatsAppCampaignRecipient.update({
+            where: { id: recipient.id },
+            data: {
+              status: 'sent',
+              meta_id: metaId || null,
+              sent_at: new Date(),
+              error: '',
+            },
+          });
+        } catch (err) {
+          const message = String(err.message || 'Send failed').slice(0, 400);
+          lastError = lastError || message;
+
+          // Meta throttled this number: halve the pace and put the row back so
+          // the retry happens slower rather than not at all.
+          if (isRateLimited(err)) {
+            pace = Math.max(1, Math.floor(pace / 2));
+            await prisma.whatsAppCampaignRecipient.update({
+              where: { id: recipient.id },
+              data: { status: 'queued', error: message },
+            });
+            continue;
+          }
+
+          const retry = isRetryable(err) && recipient.attempts < MAX_ATTEMPTS;
+          await prisma.whatsAppCampaignRecipient.update({
+            where: { id: recipient.id },
+            data: retry ? { status: 'queued', error: message } : { status: 'failed', error: message },
+          });
+        }
+      }
+
+      await syncCounters(campaignId);
+      // Never faster than the configured rate, and never slower than a batch
+      // per 30 s, so a slow send still finishes.
+      const pause = Math.min(30000, Math.round((batch.length / pace) * 1000));
+      if (pause > 0) await sleep(pause);
+    }
+
+    // Re-read: a cancel that landed mid-run owns the final status.
+    const fresh = await prisma.whatsAppCampaign.findUnique({
+      where: { id: campaignId },
+      select: { status: true, last_error: true },
+    });
+    const counters = await countersOf(campaignId);
+
+    if (fresh?.status === 'cancelled') {
+      await prisma.whatsAppCampaign.update({
+        where: { id: campaignId },
+        data: { ...counters, finished_at: new Date(), last_error: lastError || fresh.last_error || '' },
+      });
+      return { cancelled: true, ...counters };
+    }
+
+    const nextStatus = counters.queued > 0
+      ? 'sending'
+      : counters.sent > 0
+        ? 'sent'
+        : 'failed';
+
+    await prisma.whatsAppCampaign.update({
+      where: { id: campaignId },
+      data: {
+        ...counters,
+        status: nextStatus,
+        finished_at: counters.queued > 0 ? null : new Date(),
+        last_error: lastError || (counters.sent > 0 ? '' : fresh?.last_error || ''),
+      },
+    });
+
+    return { status: nextStatus, ...counters };
+  } catch (err) {
+    console.error('[WhatsAppCampaign] Run failed:', err.message);
+    await prisma.whatsAppCampaign.update({
+      where: { id: campaignId },
+      data: { status: 'failed', last_error: String(err.message || err).slice(0, 400), finished_at: new Date() },
+    }).catch(() => {});
+    return { failed: true, message: err.message };
+  } finally {
+    inflight.delete(campaignId);
+  }
+};
+
+/** Fire and forget: the route has already answered by the time this matters. */
+const drain = (campaignId) => {
+  run(campaignId).catch((err) => console.error('[WhatsAppCampaign] Drain failed:', err.message));
+};
+
+/**
+ * Queues the audience and starts the run.
+ * Returns as soon as the rows exist — the Graph calls happen after the answer.
+ */
+const begin = async (campaignId) => {
+  const campaign = await prisma.whatsAppCampaign.findUnique({
+    where: { id: campaignId },
+    include: { template: true },
+  });
+  if (!campaign) return { missing: true };
+
+  const queued = await enqueue(campaign);
+  const started = await prisma.whatsAppCampaign.update({
+    where: { id: campaignId },
+    data: {
+      status: 'sending',
+      started_at: campaign.started_at || new Date(),
+      finished_at: null,
+      last_error: '',
+      recipients: queued.audience || campaign.recipients,
+    },
+  });
+
+  const counters = await countersOf(campaignId);
+  // A campaign whose rows already all failed and were never reset would drain
+  // nothing; syncing first keeps the answer truthful.
+  await prisma.whatsAppCampaign.update({ where: { id: campaignId }, data: counters });
+
+  drain(campaignId);
+
+  return {
+    campaign: started,
+    added: queued.added,
+    audience: queued.audience,
+    truncated: queued.truncated,
+    total: counters.recipients,
+    queued: counters.queued,
+  };
+};
+
+/** Stops a run: whatever has not been sent becomes skipped, not failed. */
+const cancel = async (campaignId) => {
+  const stopped = await prisma.whatsAppCampaignRecipient.updateMany({
+    where: { campaign_id: campaignId, status: { in: ['queued', 'sending'] } },
+    data: { status: 'skipped', error: 'Cancelled' },
+  });
+
+  const counters = await countersOf(campaignId);
+  await prisma.whatsAppCampaign.update({
+    where: { id: campaignId },
+    data: { ...counters, status: 'cancelled', finished_at: new Date() },
+  });
+
+  return { moved: stopped.count, ...counters };
+};
+
+/** Puts every failed row back in the queue; the caller then drains again. */
+const retry = async (campaignId) => {
+  const reset = await prisma.whatsAppCampaignRecipient.updateMany({
+    where: { campaign_id: campaignId, status: 'failed' },
+    data: { status: 'queued', attempts: 0, error: '' },
+  });
+
+  if (!reset.count) return { retried: 0 };
+
+  await prisma.whatsAppCampaign.update({
+    where: { id: campaignId },
+    data: { status: 'sending', finished_at: null, last_error: '' },
+  });
+  await syncCounters(campaignId);
+  drain(campaignId);
+
+  return { retried: reset.count };
+};
+
+/** Claims left behind by a crash go back in the queue. */
+const recoverStale = async () => {
+  const cutoff = new Date(Date.now() - STALE_CLAIM_MS);
+  return prisma.whatsAppCampaignRecipient.updateMany({
+    where: { status: 'sending', updated_at: { lt: cutoff } },
+    data: { status: 'queued' },
+  });
+};
+
+/**
+ * On boot nothing is in flight, so every `sending` row belongs to a process
+ * that no longer exists. A row Meta did accept before the restart may be sent
+ * once more: without an idempotency key there is no way to know, and this
+ * window is a single batch.
+ */
+const recoverOnBoot = async () => {
+  await prisma.whatsAppCampaignRecipient.updateMany({
+    where: { status: 'sending' },
+    data: { status: 'queued' },
+  });
+
+  const pending = await prisma.whatsAppCampaign.findMany({
+    where: { status: 'sending' },
+    select: { id: true },
+  });
+
+  for (const row of pending) drain(row.id);
+  if (pending.length) console.log(`[WhatsAppCampaign] Resumed ${pending.length} campaign(s)`);
+
+  return { resumed: pending.length };
+};
+
+/** Scheduled campaigns whose moment has come. */
+const startScheduled = async () => {
+  const due = await prisma.whatsAppCampaign.findMany({
+    where: { status: 'scheduled', scheduled_at: { not: null, lte: new Date() } },
+    select: { id: true },
+    take: 10,
+  });
+
+  for (const row of due) {
+    try {
+      await begin(row.id);
+    } catch (err) {
+      console.error('[WhatsAppCampaign] Scheduled start failed:', err.message);
+    }
+  }
+
+  return { started: due.length };
+};
+
+let started = false;
+
+const start = () => {
+  if (started) return;
+  started = true;
+
+  // Give the database connection a moment, then pick up what a restart cut off.
+  setTimeout(() => {
+    recoverOnBoot().catch((err) => console.error('[WhatsAppCampaign] Boot recovery failed:', err.message));
+  }, 20000);
+
+  setInterval(() => {
+    startScheduled().catch((err) => console.error('[WhatsAppCampaign] Schedule tick failed:', err.message));
+  }, 60 * 1000);
+
+  setInterval(() => {
+    recoverStale().catch((err) => console.error('[WhatsAppCampaign] Stale claim sweep failed:', err.message));
+  }, 5 * 60 * 1000);
+};
+
+module.exports = {
+  MAX_ATTEMPTS,
+  MAX_AUDIENCE,
+  paramsFor,
+  countersOf,
+  preview,
+  begin,
+  cancel,
+  retry,
+  run,
+  recoverStale,
+  recoverOnBoot,
+  startScheduled,
+  start,
+};

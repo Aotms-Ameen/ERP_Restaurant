@@ -1,0 +1,561 @@
+# WhatsApp Automation — Frontend Reference
+
+`biryanibox-frontend` · Vite · React 19 · react-router-dom 6 · Tailwind + `.gl-*` glass layer
+
+The module is a tab inside the existing staff dashboard. There is no separate app, no
+Next.js, no client-side router of its own — the URL is the router.
+
+---
+
+## 1. How it mounts
+
+`src/pages/Dashboard.jsx` owns every staff screen. Six joints wire the module in:
+
+```js
+// 1 — icon
+import { …, MessageCircle } from 'lucide-react';
+
+// 2 — the module
+import WhatsAppAutomation from '../components/whatsapp/WhatsAppAutomation';
+
+// 3 — sidebar entry (allItems)
+{ id: 'automation', label: 'WhatsApp Automation', icon: MessageCircle,
+  section: 'Automation', roles: ['owner', 'manager'] },
+
+// 4 — sidebar group order
+const SECTION_ORDER = ['Overview','Orders','Floor','Kitchen','Menu','Team',
+                       'Partners','Business','Automation','Account'];
+
+// 5 — page title
+automation: 'WhatsApp Automation',
+
+// 6 — render branch (inside <AnimatePresence>)
+{activeTab === 'automation' && isAdmin && (
+  <MotionDiv key="automation" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
+    <WhatsAppAutomation
+      initialSub={searchParams.get('sub') || 'overview'}
+      onSubChange={(sub) => setSearchParams({ tab: 'automation', sub })}
+    />
+  </MotionDiv>
+)}
+```
+
+That produces the routes:
+
+| URL | Screen |
+|---|---|
+| `/dashboard?tab=automation` | Overview |
+| `/dashboard?tab=automation&sub=inbox` | Inbox |
+| `/dashboard?tab=automation&sub=campaigns` | Campaigns |
+| `/dashboard?tab=automation&sub=templates` | Templates |
+| `/dashboard?tab=automation&sub=chatbots` | Chat bots |
+| `/dashboard?tab=automation&sub=assistant` | AI Assistant |
+| `/dashboard?tab=automation&sub=analytics` | Analytics |
+| `/dashboard?tab=automation&sub=whatsapp` | Connection wizard |
+| `/dashboard?tab=automation&sub=team` | Team & Permission |
+| `/dashboard?tab=automation&sub=profile` | Business Profile |
+
+`Dashboard.jsx` also persists the last tab per role in `localStorage`
+(`bb_dashboard_tab_${role}`) and an effect reacts only to tab changes, so a deep link wins
+on cold load while a manual sidebar click still persists.
+
+`allItems[].roles` gates the sidebar entry; the render branch additionally requires
+`isAdmin` (owner or manager). A waiter or chef who types the URL gets the dashboard, not the
+module.
+
+---
+
+## 2. File map
+
+| File | Lines | Exports |
+|---|---|---|
+| `WhatsAppAutomation.jsx` | 1067 | `AUTOMATION_SUBS`, default shell |
+| `panes-engagement.jsx` | 792 | `TemplatesPane` (20), `campaignNumbers` (240), `ProgressBar` (260), `CampaignDetail` (302), `CampaignsPane` (409), `ChatBotsPane` (652) |
+| `panes-inbox.jsx` | 1859 | `InboxPane` (530), `AssistantPane` (1548), `AnalyticsPane` (1707) + 10 internal helpers |
+| `ui.jsx` | 243 | `Pane`, `Kpi`, `Field`, `INPUT`/`SELECT`/`TEXTAREA`, `Toggle`, `Status`, `Empty`, `Loading`, `Flash`, `useLoader`, `useAction`, `Busy`, `timeAgo`, `when`, `useNow`, `countdown`, `prettyPhone` |
+| `services/api.js` | `whatsappAutomationAPI` @ 526 | the whole client surface |
+
+`panes-inbox.jsx` also holds the rendering primitives for a thread: `hasAttachment`,
+`previewOf`, `mergePage`, `MediaAttachment`, `QuotedRef`, `Bubble`, `initials`, `dayKey`,
+`dayLabel`, `ConversationRow`, `fileSize`, `TemplateSheet`.
+
+Why four files and not ten: the split is by *transport*, not by menu item. Engagement panes
+are plain CRUD forms; the inbox owns a stream, a poll, optimistic rows and drafts; the shell
+owns the account and the wizard.
+
+---
+
+## 3. The shell
+
+```jsx
+export default function WhatsAppAutomation({ initialSub, onSubChange }) {
+  const [sub, setSub] = useState(subOf(initialSub));
+  useEffect(() => { setSub(subOf(initialSub)); }, [initialSub]);   // back/forward + deep link
+
+  const context = useLoader(
+    () => Promise.all([api.overview(), api.templates.list()])
+      .then(([overview, templates]) => ({ overview: overview.data, templates: templates.data })),
+    [],
+  );
+```
+
+- `subOf()` clamps an unknown `?sub=` to `overview` — a bad link never renders a blank page.
+- One context request per shell mount feeds **everything**: `account` for the connection
+  banners, `overview` for the KPIs and checklist, `templates` for the campaign editor.
+- `sub === 'campaigns'` triggers `context.reload(true)`, so a template synced on the
+  Templates tab is in the campaign picker immediately.
+- `connected` is `Boolean(account?.phone_number_id && account?.has_access_token)` and is
+  passed down; every pane uses it to disable send affordances rather than fail at the API.
+- Error and loading states are the shell's, not the panes': a dead API renders one `Empty`
+  ("Could not reach the automation API") instead of ten broken panes.
+- In-pane links use `go(sub)` → local state **and** `onSubChange` → URL.
+
+The ten chips the operator sees are the dashboard's sidebar, not a second nav inside the
+module. That is why deep links and sidebar clicks move the same state.
+
+---
+
+## 4. `ui.jsx` — the primitives
+
+| Export | Purpose |
+|---|---|
+| `Pane({eyebrow,title,description,actions,children})` | the card every section starts with |
+| `Kpi({label,value,icon,ink,soft})` | one number with an icon |
+| `Field({label,help,children})` | label + control + one-line help |
+| `INPUT` / `SELECT` / `TEXTAREA` | `gl-input`, `gl-select`, `gl-textarea` class strings |
+| `Toggle({checked,onChange,label,help})` | labelled switch |
+| `Status({value})` | pill: connected / disconnected / error / approved / draft / sent / failed |
+| `Empty`, `Loading` | the two terminal states |
+| `Flash({flash,onDismiss})` | one banner, tone `ok` or `bad`, auto-dismiss |
+| `useLoader(load, deps)` | `{data, loading, error, reload(silent?)}` — `reload(true)` skips the skeleton |
+| `useAction()` | `{busy, flash, setFlash, run(fn, okMessage)}` — every write goes through it |
+| `Busy({busy})` | spinner inside a button |
+| `timeAgo`, `when`, `useNow`, `countdown`, `prettyPhone` | formatting; `useNow` re-renders a ticking clock so `countdown()` stays honest |
+
+`reload(true)` being silent is what makes a 6-second poll invisible: the list stays mounted
+and only the numbers change.
+
+---
+
+## 5. OverviewPane
+
+Reads the shell's `overview`. Six KPIs (`contacts`, `open_conversations`, `unread`,
+`templates`, `campaigns`, `active_bots`), the setup checklist, and the five most recent
+threads with a one-line preview and relative time.
+
+The checklist is derived, not stored — this is the whole setup contract in order:
+
+| Step | Condition |
+|---|---|
+| Connect the number | `account.phone_number_id && account.has_access_token` |
+| Save the app secret | `app_secret_configured` |
+| Prove the webhook | `account.webhook.verified_at` |
+| Import templates | `stats.templates > 0` |
+| Give the assistant facts | `ai_facts` |
+| Turn the assistant on | `ai_enabled` |
+
+Each row links to its pane via `go()`. A step that is done shows a tick; the next undone
+step is the only one drawn as a call to action.
+
+---
+
+## 6. InboxPane — the largest surface
+
+1018 lines, and for good reason: it is a live chat client.
+
+### 6.1 State model
+
+| State | Holds |
+|---|---|
+| `filter` | `''` \| `unread` \| `read` \| `mine` \| `open` \| `closed` |
+| `search` | free text, matched against the loaded page (`name`, `phone`, preview) |
+| `listSize` (ref, starts 50) | grows when "Load more" is pressed |
+| `activeId` | the open conversation |
+| `thread` | the envelope: contact, status, `assigned_to`, `window` |
+| `messages` / `hasMore` | the loaded page, reading order |
+| `pending[]` | optimistic outbound rows |
+| `mode` | `reply` (goes to the customer) \| `note` (stays with the team) |
+| `quoted` | the message being replied to |
+| `editingNote` | a note being corrected |
+| `attachment` | the file waiting to go out with the draft |
+| `drafts` (ref, Map) | one draft per conversation id |
+| `live` | whether the SSE stream is open |
+| `unseen` | inbound messages that arrived while the reader was scrolled up |
+
+Two refs exist only so the stream callback never has to re-subscribe:
+`activeRef` (the open conversation) and `textRef` (the draft). Re-subscribing on a keystroke
+would drop the connection mid-sentence.
+
+`me` comes from `bb_user` in `localStorage` and powers the **Mine** chip only. Ownership
+itself is `conversation.assigned_to`; the tab's opinion never overrides it.
+
+### 6.2 Transport — two paths that cannot disagree
+
+```js
+const POLL_MS = 6000;
+// list:  setInterval(… reload(true) …, 6000)      ← previews + unread counts
+// thread: setInterval(… refreshEnvelope(id) …, 6000)  ← open conversation only
+```
+
+The SSE stream is an **accelerator on top of the poll**, never a replacement:
+
+```js
+const url = whatsappAutomationAPI.inboxStream();   // …?token=<bb_token>
+source = new EventSource(url);
+source.addEventListener('open',  () => setLive(true));
+source.addEventListener('error', () => setLive(false));
+source.addEventListener('change', (event) => {
+  const payload = JSON.parse(event.data || '{}');
+  reload(true);                                   // the list always
+  if (activeRef.current && (!payload.conversation_id || payload.conversation_id === activeRef.current)) {
+    refreshEnvelope(activeRef.current);           // the thread only when it moved
+  }
+});
+```
+
+The frame is a **notification, not data**. Both paths fetch through the same
+`GET /inbox` / `GET /inbox/:id`, so a stream frame and a poll can never render different
+content. If the stream is refused (no `EventSource`, 401, proxy stripping), `live` goes false
+and the dot disappears — the inbox keeps working at 6 s. `EventSource` reconnects on its own;
+there is no hand-rolled retry.
+
+### 6.3 List behaviour
+
+- Opens on **everything**, not `open`: filtering closed threads out first hid a thread an
+  operator had reopened on another device.
+- "Load more" grows `listSize` and re-reads — one query stays in charge of order, so no
+  duplicate rows and nothing to reconcile after the next poll.
+- Search and the chips filter the **loaded page** in a `useMemo`, so they answer before a
+  round trip. That is a deliberate trade: it is instant, and it does not pretend to search
+  the server.
+- A row shows avatar initials, name or `prettyPhone`, last preview (`previewOf`: text,
+  `[photo]`, `[video]`, …), relative time, unread badge, assignee initial.
+
+### 6.4 Thread behaviour
+
+- `openThread(id)` loads the envelope + newest page (60). Older pages load by `before`
+  cursor and are **prepended**, so the scroll position is preserved.
+- `timeline = [...messages, ...pending].sort(created_at)` — an optimistic send is drawn
+  immediately and reconciled when the real row arrives.
+- Auto-follow: if the reader is within 120 px of the bottom, new messages scroll into view.
+  If they are reading history, the page does **not** jump; `unseen` counts and a jump pill
+  appears. `atBottom` is a ref, so the scroll listener does not re-render every frame.
+- Opening a thread calls `POST /inbox/:id/read`, which clears the badge and posts Meta's
+  read receipt.
+- Quoting: replying to a bubble sets `quoted`; the composer shows a strip with an × ; the
+  send passes `quoted_id`. `QuotedRef` renders the quote inline in a bubble.
+- Reactions: the emoji is drawn on the target bubble (the message's own `reaction` column);
+  an inbound `reaction` row is merged onto its bubble and never becomes a line of its own.
+- Media: `MediaAttachment` asks `GET /inbox/messages/:id/media` for a short-lived signed URL
+  and renders image / video / audio / document (name, size, download). Nothing hotlinks
+  Meta's expiring address.
+- Days are separated by `dayKey` / `dayLabel`, so a long thread reads as a conversation
+  rather than a wall.
+
+### 6.5 Composer
+
+- Grows with the draft up to **132 px**, then scrolls.
+- `mode` switch: **Reply** (customer) or **Note** (team). A note is allowed even when the
+  24-hour window is shut — that is the point of a note.
+- The window: `thread.window.open === false` disables free-form send and points at
+  **Templates**. `countdown()` renders the remaining time while the window is open, driven by
+  `useNow()`.
+- Typing: the first keystroke calls `POST /inbox/:id/typing` once per 20 s (`announced` ref),
+  and the state flips to false when the draft empties.
+- Attachment: the picker sets `attachment`; send switches to `multipart/form-data` via
+  `inbox.sendMedia(FormData)` with optional caption and quote.
+- Template sheet: `TemplateSheet` lists approved templates, renders the body with `{{n}}`
+  slots, collects the variables, and sends through `POST /inbox/:id/templates`.
+- AI: "Draft with AI" calls `POST /inbox/:id/ai-reply`; the stored row is merged into the
+  thread immediately and the toast names the provider — or says *Draft saved, not delivered*
+  with the reason when the send was refused (typically a closed window).
+- Notes: written in the composer in `note` mode, edited in place (`editingNote` borrows the
+  composer so there is one place to write a note and one to change it), deleted with a
+  confirm.
+
+### 6.6 Assignment
+
+The header select lists `team.members` and PATCHes `assigned_to`. The server notifies the new
+owner; the list updates for everyone else through the stream.
+
+---
+
+## 7. AssistantPane
+
+One screen, three blocks:
+
+1. **Provider** — `configured` + `provider` + `ai_messages_sent` + `knowledge_chars`. Without
+   a key the pane says so in a sentence and keeps working: the assistant answers from the
+   facts text and labels itself `knowledge-base`.
+2. **Switches** — `ai_enabled`, `auto_reply`, `business_hours_only`, `ai_tone`
+   (friendlier/shorter/more formal style values), `greeting`.
+3. **Knowledge** — the 8000-character facts box, with a live character count. This is the
+   whole "training" surface today.
+
+Plus a **Try it** box: `POST /ai/test` answers without sending and returns `{reply, provider,
+configured, degraded, detail}`. Degraded answers carry their reason.
+
+---
+
+## 8. AnalyticsPane
+
+Window select 7 / 30 / 90 days (the server clamps to that range). Renders:
+
+- `totals` — inbound, outbound, delivery rate, open conversations, unread, contacts
+- `series[]` — a day-by-day bar pair; the tallest day sets the scale, so no chart library
+- `status_breakdown[]`, `type_breakdown[]` — the two donuts-as-bars
+- `campaigns` — total / sent / recipients / delivered / failed
+- `templates_by_status[]` — how much of the library is approved
+- `top_bots[]` — bots by hits
+
+No charting dependency: every visual is a div with a width percentage. That keeps the module
+inside the existing bundle.
+
+---
+
+## 9. TemplatesPane
+
+- List with `status` pill, category, language, variable chips, and a preview of the body.
+- **Sync from Meta** → `POST /templates/sync`. The one action that requires a connection;
+  disabled with an explanation when `connected` is false.
+- **New / Edit** → name, category (`MARKETING`/`UTILITY`/`AUTHENTICATION`), language, header,
+  body, footer, variables. The body is where `{{1}}` lives; the variables field names what
+  each position means (`name`, `phone`, …) so campaigns and inbox sends can fill them.
+- **Delete** → confirm, then `DELETE`.
+
+The pane is explicit about the boundary: a local draft is a draft. It will send only if Meta
+already approved a template with the same name and language.
+
+---
+
+## 10. CampaignsPane
+
+- List: name, template name, audience tag, `status` pill, and a **progress bar** —
+  `done / total` with `delivered` and `read` on the same line, then the `failed` count in
+  its own column.
+- **New**: name, template picker (from the shell's `templates`), audience tag, optional
+  `scheduled_at`.
+- **Send** is a two-step action. The first call is `POST /campaigns/:id/preview`: it says how
+  many contacts the tag currently selects, whether the number can send at all, and whether
+  the template is in a state Meta will accept. Only then does the real
+  `POST /campaigns/:id/send` run, and it answers `202` — the toolbar then says "Queued N".
+- **Live**: while any row's status is `sending`, the list reloads every 3 s (`reload(true)`,
+  silent). The run is server-side, so the counters move whether or not this tab is open.
+- **Stop**: a `sending` row swaps Send for Stop → `POST /campaigns/:id/cancel`; unsent rows
+  become `skipped`, which is a different outcome from `failed` and reads as such.
+- **Retry**: appears only when `failed > 0`, and only when nothing is still sending →
+  `POST /campaigns/:id/retry`, which resets the failed rows' attempts and drains again.
+- **CampaignDetail** (`Users` icon): a panel with six derived counters (Total, Waiting,
+  Sent, Delivered, Read, Failed), the same progress bar, the run's `last_error`, filter chips
+  (All / Failed / Waiting / Sent / Delivered / Read / Skipped) and the recipient rows —
+  contact, status pill, the error text or `Sent <when>`, and how long ago it last moved. It
+  polls on the same 3 s rhythm while the campaign is sending.
+- A future `scheduled_at` means the send parks instead of starting; the server's minute tick
+  picks it up. The pane does not show a countdown yet.
+- `campaignNumbers()` reads both shapes — the list's raw columns (`read_count`) and the
+  detail read's aliases (`read`, `total`) — so the table bar and the panel bar cannot
+  disagree.
+
+---
+
+## 11. ChatBotsPane
+
+- List of bots: name, keyword, `enabled` toggle, hit count, edit / delete.
+- **New**: name, keyword, `trigger_type`, reply.
+- The toggle PATCHes immediately — disabling a bot takes effect on the next inbound message
+  without a save.
+- `trigger_type` offers the stored values; only `keyword` has behaviour. The pane does not
+  pretend otherwise.
+
+---
+
+## 12. WhatsAppPane — the connection wizard
+
+495 lines, and the only pane that invents nothing. Three stages come from the **server**
+(`account.stage`); the browser owns exactly one more, `waiting`.
+
+```
+STEPS = [details, webhook, live]
+stepIndex(stage) = live ? 2 : webhook ? 1 : 0
+```
+
+`StepRail` draws the three steps: done → tick, current → accent, future → neutral.
+
+**Stage `details`** — the credentials form, always open when the stage is here or `error`:
+
+| Field | Help text in the UI |
+|---|---|
+| Meta access token | `SecretInput`; a stored token shows `•••• ••••` + last 4 and "paste a new one only to replace it" |
+| Phone number ID | digits only |
+| WhatsApp account ID (WABA) | "subscribing the app to it is what lets deliveries arrive" |
+| App ID | advisory |
+| App secret | `SecretInput`; "messages are rejected until it is saved" |
+| Graph version | prefilled `v23.0`, pinned per connection |
+
+Two buttons, and the difference matters:
+
+- **Save details** → `PUT /account`. Details only. The tokens do not travel through it.
+- **Connect and verify** → `POST /account/connect`. Verifies all eight checks, stores only on
+  success, then clears the token fields in React state. The browser keeps no credential.
+
+A failed connect lists every check with its state (`ok` / `failed` / `skipped`) and the
+server's summary — the field Meta refused is visible, not inferred from one sentence.
+
+**Stage `webhook`** — two `CopyRow`s (callback URL, verify token) with clipboard feedback, a
+"Test the endpoint" button (`POST /check/webhook`), "Re-subscribe the app"
+(`POST /account/subscribe`), and "Rotate the verify token" (`POST /verify-token/rotate`,
+which invalidates the old token and clears the handshake proof). After connect the pane
+polls:
+
+```js
+// 30 attempts, first after 3 s, then every 4 s
+if (stage === 'live') { setWaiting(false); flash("Meta's handshake arrived — this number is live."); reload(); }
+if (tries >= 30)      flash('No handshake after two minutes — check that the callback URL saved in Meta matches this one exactly.');
+```
+
+`waiting` is a browser state only. Nothing on the client can promote a number to *live*; only
+the server's `webhook_verified_at` / `event_count` can.
+
+**Stage `live`** — the connected card: display number, verified name, quality rating, app
+secret badge, event count and last event time, with **Re-check** (`POST /check`) and
+**Disconnect**.
+
+**Disconnect** is two-step: a `role="alertdialog"` panel spelling out exactly what is erased
+(access token, verify token, app secret, phone number ID, WABA id, handshake proof, and the
+unsubscribe at Meta) and that **the inbox and its messages are kept**. Only then does
+`POST /account/disconnect` run.
+
+**Stage `error`** — the stored `failure_reason` in a red strip with **Check again**. The form
+stays open underneath, because the fix is usually a field.
+
+---
+
+## 13. TeamPane
+
+- Members: name, email, ERP role, and the WhatsApp role select (`admin` / `agent` / `viewer`).
+  A deleted ERP user shows as "Removed staff".
+- Add: candidates from `GET /team/candidates` (active staff not yet added) + a role picker.
+- Remove: confirm, then `DELETE`.
+
+The pane labels these as WhatsApp-level roles. Today they gate nothing on the server; the
+section is honest about being a roster, and MASTER_PROMPT.md scopes making them real.
+
+---
+
+## 14. ProfilePane
+
+Five fields — display name, about, address, hours, website — with the server's caps surfaced
+as `maxLength`. Save returns `synced` and `sync_error`; the pane reports "Saved" when the row
+was written and adds "pushed to Meta" or the reason it was not. A dropped Graph call never
+loses the typing.
+
+---
+
+## 15. `whatsappAutomationAPI`
+
+In `src/services/api.js`, starting line 526. Every call goes through the shared `request()`
+wrapper, which reads `BASE` from `VITE_API_URL`, attaches `Authorization: Bearer bb_token`
+from `localStorage`, and emits `bb:unauthorized` on 401.
+
+```
+overview()                     connection()                  connect(body)
+getAccount()                   updateAccount(body)           verifyAccount()
+disconnect()                   rotateVerifyToken()           subscribe()
+status()                       check()                       checkWebhook()
+getProfile() / updateProfile() getSettings() / updateSettings()
+getAi() / testAi(question)
+templates.list() / sync() / create() / update(id) / remove(id)
+campaigns.list() / create() / update(id) / remove(id) / send(id)
+bots.list() / create() / update(id) / remove(id)
+contacts.list(search) / create() / update(id) / remove(id)
+inbox.list({limit,before,status}) / get(id, before) / reply(id, text, quotedId)
+inbox.sendMedia(formData)      inbox.note(id, text)          inbox.updateNote(id, noteId, text)
+inbox.removeNote(id, noteId)   inbox.sendTemplate(id, templateId, variables)
+inbox.react(id, messageId, emoji)                            inbox.aiReply(id)
+inbox.markRead(id)             inbox.media(messageId)        inbox.typing(id)
+inbox.update(id, patch)        analytics(days)               team.list() / candidates() / …
+inboxStream()                  // returns the EventSource URL with ?token=
+```
+
+`inboxStream()` is the only method that does not call `request()` — it builds a URL, because
+`EventSource` cannot send an `Authorization` header. That is why the server verifies the
+query-string token with the same secret and the same user lookup.
+
+---
+
+## 16. Styling and layout
+
+- Every colour, radius and shadow is a `.gl-*` token from `src/styles/glass-system.css` /
+  `tokens.css`. No pane hard-codes a hex value except the error text `#b91c1c`, which is the
+  established danger tone in the design system.
+- The palette is the module's white glassmorphism: `#FFFFFF` surfaces, `#F8FAFC` sunken,
+  `#EA580C` accent. `--gl-ink-strong` / `--gl-ink-faint` / `--gl-line` do the typographic
+  hierarchy.
+- Layout is CSS grid with `minmax()` tracks and flex rows with `flexWrap: 'wrap'` everywhere,
+  so every pane reflows without a media query. The inbox uses a two-column grid (list 320 px
+  / thread 1fr) that collapses to the list only on narrow screens.
+- Numbers use tabular figures; time is always relative (`3m`, `2h`) with an absolute title
+  attribute.
+- Motion is limited to the dashboard's `AnimatePresence` fade. No pane animates its own
+  content, so an update never looks like a re-render.
+
+---
+
+## 17. Performance notes
+
+Measured: production build exit 0, **2051 modules, 54.2 s**. `WhatsAppAutomation` is bundled
+in the `dashboard` chunk (`vite.config.js` `manualChunks`), so it costs nothing on the
+customer-facing routes.
+
+In the running app, on the local API with an empty database: every pane rendered with
+`document.scrollingElement.scrollWidth - clientWidth === 0` (no horizontal overflow) and a
+clean console.
+
+Where it will strain:
+
+1. **`GET /overview` + `GET /templates` on every shell mount.** Switching from Orders to
+   Automation re-runs both. Correct, and cheap on an empty workspace; not cheap on 50k
+   messages.
+2. **No virtualisation.** The list is capped at the loaded page (`listSize`, 50 → more), and
+   the thread at 60 per page, which keeps the DOM bounded by choice rather than by technique.
+3. **Two 6-second timers per open inbox**, plus one SSE connection: three concurrent
+   operations per operator tab. With five operators that is a steady background load even
+   when nobody types.
+4. **Client-side filter over the loaded page.** Instant, but "search" does not mean
+   "search everything" — a contact on page 3 will not be found.
+5. **`panes-inbox.jsx` at 1859 lines.** It is one component with 25 pieces of state. The
+   next feature here should extract the composer and the thread into their own files before
+   adding behaviour.
+
+---
+
+## 18. Verification performed
+
+| Step | Evidence |
+|---|---|
+| Build | `npm run build` exit 0, 2051 modules |
+| Shell renders | 10 chips, sidebar group "Automation → WhatsApp Automation", heading "Overview" |
+| Every pane opens | inbox, campaigns, templates, chatbots, assistant, analytics, whatsapp, team, profile — all with a heading and no overflow |
+| Deep link on cold load | `?tab=automation&sub=team` → "Team & permission", chip `aria-selected` |
+| Sidebar round-trip | Command Hub (`?tab=overview`) → WhatsApp Automation (`?tab=automation`) → Overview |
+| Write path | created `ui_check_template` through the UI → "Template saved"; deleted → "Template deleted" |
+| Console | no messages, no errors |
+| Assistant without a key | "Knowledge base only", "0 AI replies sent", "0 characters of business facts", explicit no-key notice |
+
+Not exercised in a browser: the SSE stream with a real delivery, media rendering, the wizard
+past `details` (both need a Meta number).
+
+---
+
+## 19. Known UI debt
+
+| Item | Effect | Where it should go |
+|---|---|---|
+| No template submission flow | an operator must leave the ERP for Meta's panel to create or edit a template | new step in `TemplatesPane` |
+| Team roles are decorative | a "viewer" can send and disconnect | role-aware affordances + a server guard |
+| No recipient preview before a campaign send | the confirm names a count, not the people | campaign detail with a recipient list |
+| No campaign progress | a long send is one awaited request | poll or stream a campaign's counters |
+| No attachment drag-and-drop | picker only | composer |
+| No keyboard shortcuts | a chat tool without `Esc`/`Enter` habits | composer + list |
+| One draft map per tab, not persisted | refresh loses drafts | `localStorage` per conversation |
+| No unread count on the sidebar entry | the operator must open the module to see a waiting customer | dashboard badge fed by `/overview` |

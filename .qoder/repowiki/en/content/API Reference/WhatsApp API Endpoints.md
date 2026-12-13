@@ -7,15 +7,16 @@
 - [whatsappService.js](file://biryanibox-backend/services/whatsappService.js)
 - [secretBox.js](file://biryanibox-backend/utils/secretBox.js)
 - [WhatsAppAutomation.jsx](file://biryanibox-frontend/src/components/whatsapp/WhatsAppAutomation.jsx)
+- [api.js](file://biryanibox-frontend/src/services/api.js)
 </cite>
 
 ## Update Summary
 **Changes Made**
-- Updated webhook security section to reflect per-account secret validation instead of global META_APP_SECRET
-- Added documentation for phone_number_id and waba_id extraction from payload
-- Enhanced signature verification documentation with crypto.timingSafeEqual implementation
-- Updated error response codes documentation including ACCOUNT_UNKNOWN, APP_SECRET_MISSING, APP_SECRET_UNREADABLE, and SIGNATURE_INVALID
-- Improved troubleshooting guide with new security-related error codes
+- Updated account connection workflow to use new POST /account/connect endpoint replacing legacy PUT /account and POST /account/verify flow
+- Added documentation for enhanced webhook security with per-account secret validation and HMAC verification
+- Documented new endpoints for connection status, token rotation, subscription management, and forced checks
+- Enhanced error response codes documentation including new security-related codes
+- Updated troubleshooting guide with new security features and connection workflow changes
 
 ## Table of Contents
 1. [Introduction](#introduction)
@@ -135,7 +136,7 @@ Router-->>Meta : "200 {success}"
 
 ### Enhanced Webhook Security and Signature Validation
 
-**Updated** The webhook endpoint now implements per-account secret validation with enhanced security measures including constant-time comparison and improved error handling.
+The webhook endpoint now implements per-account secret validation with enhanced security measures including constant-time comparison and improved error handling.
 
 The webhook security has been significantly enhanced with per-account secret validation:
 
@@ -174,8 +175,6 @@ Valid --> |Yes| Process["Process payload"]
 - [whatsappAutomation.js:280-371](file://biryanibox-backend/routes/whatsappAutomation.js#L280-L371)
 
 ### Webhook Configuration and Public URL Handling
-
-**Updated** Enhanced webhook configuration now supports proper public URL handling and improved token validation with per-account secret management.
 
 The webhook endpoint has been significantly improved with better configuration management and enhanced security:
 
@@ -240,44 +239,55 @@ SendReply --> Done
 - [whatsappAutomation.js:57-87](file://biryanibox-backend/routes/whatsappAutomation.js#L57-L87)
 - [whatsappAutomation.js:280-371](file://biryanibox-backend/routes/whatsappAutomation.js#L280-L371)
 
-### Account and Connection
-- GET `/api/whatsapp-automation/account`: Returns sanitized account view without exposing tokens, **now includes `webhook_url` field** with the server-calculated webhook URL.
-- PUT `/api/whatsapp-automation/account`: Updates phone number ID, WABA ID, business name, access token, verify token, and **per-account Meta App Secret**. Sets status based on presence of credentials. **App secrets are encrypted using AES-256-GCM with versioned format support.**
-- POST `/api/whatsapp-automation/account/verify`: Calls Meta to verify credentials and updates display phone number, verified name, quality rating, and platform type. Records failures on the account row.
-- POST `/api/whatsapp-automation/account/disconnect`: Clears tokens and resets status while preserving the encrypted app secret.
+### Account and Connection Management
+
+**Updated** The account connection workflow has been modernized with a new unified connection endpoint that replaces the legacy two-step process.
+
+#### New Connection Workflow
+- **GET `/api/whatsapp-automation/connection`**: Returns the current connection state, stage, and callback URL for the connection wizard.
+- **POST `/api/whatsapp-automation/account/connect`**: Unified connection endpoint that validates all credentials against Meta before storing anything. This replaces the legacy PUT /account and POST /account/verify flow.
+- **PUT `/api/whatsapp-automation/account`**: Updates non-sensitive account fields like phone number ID, WABA ID, business name, and app secret. Access tokens and verify tokens must go through the connect endpoint.
+- **POST `/api/whatsapp-automation/account/verify`**: Re-checks account status against Meta with force refresh capability.
+- **POST `/api/whatsapp-automation/account/disconnect`**: Clears tokens and resets status while preserving the encrypted app secret.
+
+#### Additional Connection Endpoints
+- **POST `/api/whatsapp-automation/verify-token/rotate`**: Issues a new verify token and clears the previous handshake proof.
+- **POST `/api/whatsapp-automation/account/subscribe`**: Re-subscribes the app to the WhatsApp account without touching credentials.
+- **GET `/api/whatsapp-automation/status`**: Cached liveness check for sidebar chips and live cards.
+- **POST `/api/whatsapp-automation/check`**: Forced re-check pasting the cache TTL.
+- **POST `/api/whatsapp-automation/check/webhook`**: Tests Meta's webhook handshake from the server side with detailed diagnostics.
 
 ```mermaid
 sequenceDiagram
 participant Admin as "Admin UI"
 participant Router as "whatsappAutomation.js"
-participant SecretBox as "secretBox.js"
 participant Service as "whatsappService.js"
 participant Meta as "Meta Graph API"
 participant DB as "Postgres (Prisma)"
-Admin->>Router : "PUT /account (with app_secret)"
-Router->>SecretBox : "seal(app_secret)"
-SecretBox-->>Router : "app_secret_cipher"
-Router->>DB : "Update account fields + cipher"
-Admin->>Router : "POST /account/verify"
-Router->>Service : "verifyAccount(account)"
-Service->>Meta : "GET phone_number_id?fields=..."
-Meta-->>Service : "display_phone_number, verified_name, quality_rating"
-Service-->>Router : "facts"
-Router->>DB : "Set status=connected, timestamps, facts"
-Router-->>Admin : "Sanitized account view + webhook_url"
+Admin->>Router : "POST /account/connect"
+Router->>Service : "connectAccount(account, body)"
+Service->>Meta : "Validate all credentials"
+Meta-->>Service : "Phone & Business account info"
+Service->>DB : "Store encrypted credentials"
+Service-->>Router : "Verdict with checks"
+Router-->>Admin : "Connection result + account view"
 ```
 
 **Diagram sources**
 - [whatsappAutomation.js:318-388](file://biryanibox-backend/routes/whatsappAutomation.js#L318-L388)
-- [whatsappAutomation.js:463-477](file://biryanibox-backend/routes/whatsappAutomation.js#L463-L477)
-- [secretBox.js:54-66](file://biryanibox-backend/utils/secretBox.js#L54-L66)
-- [whatsappService.js:91-114](file://biryanibox-backend/services/whatsappService.js#L91-L114)
+- [whatsappAutomation.js:486-551](file://biryanibox-backend/routes/whatsappAutomation.js#L486-L551)
+- [whatsappService.js:490-554](file://biryanibox-backend/services/whatsappService.js#L490-L554)
 
 **Section sources**
-- [whatsappAutomation.js:318-388](file://biryanibox-backend/routes/whatsappAutomation.js#L318-L388)
-- [whatsappAutomation.js:463-477](file://biryanibox-backend/routes/whatsappAutomation.js#L463-L477)
-- [whatsappService.js:91-114](file://biryanibox-backend/services/whatsappService.js#L91-L114)
-- [secretBox.js:54-66](file://biryanibox-backend/utils/secretBox.js#L54-L66)
+- [whatsappAutomation.js:486-551](file://biryanibox-backend/routes/whatsappAutomation.js#L486-L551)
+- [whatsappAutomation.js:558-635](file://biryanibox-backend/routes/whatsappAutomation.js#L558-L635)
+- [whatsappAutomation.js:641-658](file://biryanibox-backend/routes/whatsappAutomation.js#L641-L658)
+- [whatsappAutomation.js:660-687](file://biryanibox-backend/routes/whatsappAutomation.js#L660-L687)
+- [whatsappAutomation.js:694-703](file://biryanibox-backend/routes/whatsappAutomation.js#L694-L703)
+- [whatsappAutomation.js:706-720](file://biryanibox-backend/routes/whatsappAutomation.js#L706-L720)
+- [whatsappAutomation.js:723-729](file://biryanibox-backend/routes/whatsappAutomation.js#L723-L729)
+- [whatsappAutomation.js:732-739](file://biryanibox-backend/routes/whatsappAutomation.js#L732-L739)
+- [whatsappAutomation.js:749-809](file://biryanibox-backend/routes/whatsappAutomation.js#L749-L809)
 
 ### Business Profile
 - GET `/api/whatsapp-automation/profile`: Reads the singleton profile row.
@@ -453,8 +463,14 @@ Common issues and their indicators:
   - `APP_SECRET_MISSING`: Account exists but has no stored Meta App Secret
   - `APP_SECRET_UNREADABLE`: Stored app secret cannot be decrypted (encryption key rotation issue)
   - `SIGNATURE_INVALID`: HMAC signature doesn't match expected value
+- **Connection workflow issues**:
+  - `CHECKS_FAILED`: One or more credential checks failed during connection
+  - `INVALID_INPUT`: Input validation failed for connection parameters
+  - `USE_CONNECT`: Trying to set access_token or verify_token via PUT /account instead of POST /account/connect
+  - `META_REJECTED`: Meta rejected the credentials during verification
 - **Webhook URL configuration**: Set `WHATSAPP_WEBHOOK_PUBLIC_URL` environment variable for production deployments. The server will prioritize this over constructed URLs. For development, ensure `VITE_API_URL` points to the correct backend.
 - **Token validation issues**: The system now supports both `WHATSAPP_VERIFY_TOKEN` and `WHATSAPP_WEBHOOK_VERIFY_TOKEN` environment variables. Use either one for backward compatibility.
+- **Webhook connectivity problems**: Use POST `/check/webhook` to diagnose webhook URL reachability, token mismatches, and challenge echoing issues.
 - Not connected: Account requires both `phone_number_id` and `access_token`. Sending campaigns or messages will fail until verified.
 - Template variable mismatch: Variables must match placeholder count; otherwise Meta rejects the send.
 - AI provider unreachable: Requests time out or return non-OK responses; the assistant falls back to knowledge base and reports degradation.
@@ -468,13 +484,16 @@ Operational tips:
 - **Verify webhook URL**: The overview and account endpoints now return `webhook_url` field. Use this value directly in Meta's app dashboard instead of constructing URLs manually.
 - **Monitor security logs**: Watch for repeated signature validation failures which may indicate configuration issues or potential security threats.
 - **Test per-account secrets**: Ensure each account has a properly encrypted app secret stored before expecting webhook deliveries to succeed.
+- **Use connection diagnostics**: Leverage the new `/check/webhook` endpoint to distinguish between URL reachability, token mismatch, and challenge echoing problems.
+- **Follow unified connection flow**: Always use POST `/account/connect` for initial connection and credential validation, then use PUT `/account` for non-sensitive field updates.
 
 **Section sources**
 - [whatsappAutomation.js:280-371](file://biryanibox-backend/routes/whatsappAutomation.js#L280-L371)
 - [whatsappAutomation.js:617-688](file://biryanibox-backend/routes/whatsappAutomation.js#L617-688)
+- [whatsappAutomation.js:749-809](file://biryanibox-backend/routes/whatsappAutomation.js#L749-L809)
 - [whatsappService.js:18-82](file://biryanibox-backend/services/whatsappService.js#L18-L82)
 - [whatsappService.js:252-331](file://biryanibox-backend/services/whatsappService.js#L252-L331)
 - [secretBox.js:68-89](file://biryanibox-backend/utils/secretBox.js#L68-L89)
 
 ## Conclusion
-The WhatsApp automation module provides a focused, secure, and resilient integration for inbound messaging, outbound messaging, templates, campaigns, bots, and an optional AI assistant. Admin endpoints cover full lifecycle management while the public webhook handles Meta events reliably with enhanced security. The design emphasizes clear error signaling, graceful degradation, and operational visibility through analytics and account status. Recent enhancements significantly improve webhook security with per-account secret validation, constant-time signature comparison, improved error handling with specific codes, and robust identity extraction from Meta payloads. These changes provide stronger security isolation between accounts while maintaining backward compatibility and operational simplicity.
+The WhatsApp automation module provides a focused, secure, and resilient integration for inbound messaging, outbound messaging, templates, campaigns, bots, and an optional AI assistant. Admin endpoints cover full lifecycle management while the public webhook handles Meta events reliably with enhanced security. The design emphasizes clear error signaling, graceful degradation, and operational visibility through analytics and account status. Recent enhancements significantly improve webhook security with per-account secret validation, constant-time signature comparison, improved error handling with specific codes, and robust identity extraction from Meta payloads. The new unified connection workflow simplifies the setup process while maintaining strong security guarantees. These changes provide stronger security isolation between accounts while maintaining backward compatibility and operational simplicity.

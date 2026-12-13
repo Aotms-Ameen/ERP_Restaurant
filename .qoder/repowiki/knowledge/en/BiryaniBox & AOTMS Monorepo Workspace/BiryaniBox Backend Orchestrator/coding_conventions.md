@@ -1,0 +1,7 @@
+- Each business domain lives in its own file under routes/ and is mounted via app.use('/api/<domain>', require('./routes/<file>')) in server.js.
+- All persistent reads/writes go through the Prisma client imported from config/prisma.js rather than direct DB drivers.
+- Cross-cutting concerns (authentication, error handling) are registered as global Express middleware before any route mounting.
+- Background tasks are implemented as functions invoked at startup via setInterval plus an initial setTimeout, using the shared Prisma client and utils/notify.
+- Webhook endpoints that need signature verification (e.g. /api/payments/webhook, /api/whatsapp-automation/webhook) register express.raw before express.json so the original body bytes are preserved.
+- Secrets are sealed via utils/secretBox before being written to Prisma and opened only at the call site, with plaintext columns retained only for legacy migration.
+- Storage-backed assets are uploaded through config/supabase.js helpers that lazily ensure the bucket exists and swallow errors gracefully so a failed upload does not fail the primary operation.

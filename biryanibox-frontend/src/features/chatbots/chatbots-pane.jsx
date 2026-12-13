@@ -16,7 +16,7 @@ import {
 } from '../../components/whatsapp/ui';
 import { fetchFlow, fetchLibrary, saveFlow, uploadMedia, removeMedia, readError } from './api';
 import {
-  emptyCard, normalizeFlow, cardLabel, withoutCard, reorderCards,
+  emptyCard, normalizeFlow, cardLabel, withoutCard, reorderCards, MAX_TEXT_CHARS,
 } from './model';
 import { CardsPanel } from './components/cards-panel';
 import { CardEditor } from './components/card-editor';
@@ -139,7 +139,7 @@ export function ChatbotsPane() {
     <Pane
       eyebrow="Replies"
       title="Chat bots"
-      description="A card menu that answers before the assistant does. A tap is answered by the card it came from, a keyword by its rule, and anything else by the assistant or the entry card."
+      description="A greeting line and a card menu that answer before the assistant does. A tap is answered by the card it came from, a keyword by its rule, and anything else by the assistant or the entry card."
       actions={actions}
     >
       <Flash flash={flash} onDismiss={() => setFlash(null)} />
@@ -167,6 +167,30 @@ export function ChatbotsPane() {
               {dirty ? 'Unsaved changes' : 'Saved'}
             </span>
             <span className="gl-help">{draft.cards.length} cards · {draft.rules.length} rules</span>
+          </div>
+
+          {/* The line a conversation opens with, before any card. */}
+          <div className="gl-panel">
+            <div className="gl-panel-head">
+              <div>
+                <span className="gl-eyebrow">When a conversation starts</span>
+                <h4 className="gl-h3" style={{ fontSize: 15 }}>Greeting message</h4>
+              </div>
+            </div>
+
+            <Field
+              label="Greeting message"
+              help="Sent as its own message just before the welcome card, so a customer reads your line and then sees the menu. Left blank, only the card is sent."
+            >
+              <textarea
+                className={TEXTAREA}
+                maxLength={MAX_TEXT_CHARS}
+                onChange={(event) => setDraft({ ...draft, greeting: event.target.value || null })}
+                placeholder="Hi! Welcome to Biryani Box. How can we help you today?"
+                rows={3}
+                value={draft.greeting || ''}
+              />
+            </Field>
           </div>
 
           {/* The flow's own settings: what a stranger and a returning customer see. */}
@@ -259,7 +283,7 @@ export function ChatbotsPane() {
               </div>
 
               <div className="gl-stack" style={{ gap: 16, position: 'sticky', top: 16 }}>
-                <CardPreview card={selected} />
+                <CardPreview card={selected} greeting={draft.greeting} />
                 <RulesPanel flow={draft} onChange={setDraft} />
                 <LibraryPanel
                   library={library}

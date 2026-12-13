@@ -85,7 +85,9 @@ function FileBubble({ file }) {
   );
 }
 
-export function CardPreview({ card, businessName = 'Biryani Box' }) {
+export function CardPreview({ card, businessName = 'Biryani Box', greeting }) {
+  const opener = typeof greeting === 'string' ? greeting.trim() : '';
+
   if (!card) {
     return (
       <div className="gl-panel" style={{ padding: 20, textAlign: 'center' }}>
@@ -148,6 +150,16 @@ export function CardPreview({ card, businessName = 'Biryani Box' }) {
           >
             Today
           </p>
+
+          {/* The greeting leaves as its own text message, before the card. */}
+          {opener ? (
+            <div style={{ ...BUBBLE, padding: '7px 9px 6px' }}>
+              <p style={{ margin: 0, fontSize: 13, lineHeight: 1.45, color: WA.ink, whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
+                {opener}
+              </p>
+              <Stamp />
+            </div>
+          ) : null}
 
           {/* Files leave as their own messages, before the card. */}
           {card.files.map((file) => <FileBubble file={file} key={file.url} />)}

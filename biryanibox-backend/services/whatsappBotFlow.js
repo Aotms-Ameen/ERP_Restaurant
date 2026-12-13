@@ -263,6 +263,16 @@ const perform = async ({ account, contact, conversation, flow, turn }) => {
       return { ...outcome, status: 'handoff' };
     }
 
+    case 'welcome': {
+      // The greeting is its own text message, sent before the card it
+      // introduces: a customer reads the owner's line, then the menu. A blank
+      // greeting sends no message at all rather than an empty bubble.
+      const line = String(flow?.greeting || '').trim();
+      if (line) await sendLine({ account, contact, conversation, text: line });
+      await sendCard({ account, contact, conversation, flow: turn.flow || flow, card: turn.card });
+      return { status: 'sent' };
+    }
+
     case 'card':
       await sendCard({ account, contact, conversation, flow: turn.flow || flow, card: turn.card });
       return { status: 'sent' };

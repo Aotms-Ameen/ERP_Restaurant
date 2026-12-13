@@ -6,7 +6,7 @@ import {
 import {
   addRecipients, cancelCampaign, deleteCampaign, fetchCampaign, fetchCampaignOptions,
   fetchRecipientsCsv, pauseCampaign, readError, removeRecipient, resumeCampaign,
-  startCampaign, testCampaign,
+  startCampaign, testCampaign, updateCampaign,
 } from '../api';
 import { normalisePhone } from '../recipients';
 import { istClock, istWhen } from '../time';
@@ -230,7 +230,19 @@ export function CampaignDetail({ id, onBack, notify }) {
     setAddingBusy(true);
     setError(null);
 
+    // A campaign that sends to tags has no list of its own, and adding numbers
+    // is the moment that changes: the audience becomes these rows. If the
+    // import lands nothing the switch is undone, so a failed upload leaves the
+    // campaign exactly as it was.
+    const switching = !listAudience;
+    let switched = false;
+
     try {
+      if (switching) {
+        await updateCampaign(id, { audienceSource: 'LIST' });
+        switched = true;
+      }
+
       const added = await addRecipients(
         id,
         newRows.map((row) => ({
@@ -246,10 +258,26 @@ export function CampaignDetail({ id, onBack, notify }) {
       setNewRows([]);
       notify?.({
         tone: 'ok',
-        text: [importTitle(added.recipients), importDetail(added.recipients)].filter(Boolean).join(' '),
+        text: [
+          importTitle(added.recipients),
+          importDetail(added.recipients),
+          switching ? 'The campaign now sends to this list.' : '',
+        ].filter(Boolean).join(' '),
       });
       await reloadRecipients();
     } catch (caught) {
+      if (switched) {
+        try {
+          await updateCampaign(id, {
+            audienceSource: 'SEGMENT',
+            audienceTags: campaign.audienceTags,
+          });
+        } catch {
+          // The campaign is a list now and still editable; the error below is
+          // the one the owner has to read.
+        }
+      }
+
       setError(readError(caught));
     } finally {
       setAddingBusy(false);
@@ -328,6 +356,8 @@ export function CampaignDetail({ id, onBack, notify }) {
   // rows can be extended or removed while the send has not started.
   const listAudience = campaign.audienceSource === 'LIST';
   const canEditList = editable && listAudience;
+  // How the tag audience reads on screen: the tags themselves, or everyone.
+  const audienceLabel = campaign.audienceTags.length > 0 ? campaign.audienceTags.join(', ') : 'everyone';
 
   const recipientColumns = [
     { key: 'wa_id', label: 'Number' },
@@ -424,17 +454,18 @@ export function CampaignDetail({ id, onBack, notify }) {
                   Edit
                 </button>
 
-                {canEditList ? (
-                  <button
-                    className="gl-btn gl-btn-secondary gl-btn-sm"
-                    disabled={busy !== null}
-                    onClick={() => setAdding(true)}
-                    type="button"
-                  >
-                    <Upload size={14} />
-                    Upload leads
-                  </button>
-                ) : null}
+                {/* Uploading is how a campaign gets particular numbers, so the
+                    action is offered on a tag campaign too; the sheet says the
+                    audience switches to the list being uploaded. */}
+                <button
+                  className="gl-btn gl-btn-secondary gl-btn-sm"
+                  disabled={busy !== null}
+                  onClick={() => setAdding(true)}
+                  type="button"
+                >
+                  <Upload size={14} />
+                  Upload leads
+                </button>
 
                 <button
                   className="gl-btn gl-btn-ghost gl-btn-sm"
@@ -669,12 +700,13 @@ export function CampaignDetail({ id, onBack, notify }) {
           </p>
         ) : null}
 
-        {/* The other audience source has no file at all, which is the second
-            place someone looking for an upload gives up. */}
+        {/* A tag campaign has no file of its own, which is where someone
+            looking for an upload gives up — unless the screen says the upload
+            is what turns it into a list. */}
         {!listAudience && editable ? (
           <p className="gl-help" style={{ margin: '0 0 8px' }}>
-            This campaign sends to contacts by tag, so there is no file to upload. To send to a file of
-            numbers instead, create a campaign and choose the Recipient list audience.
+            This campaign sends to contacts by tag ({audienceLabel}). Upload leads to send it to a list
+            of numbers instead — its audience switches to that list when the first numbers are added.
           </p>
         ) : null}
 
@@ -687,9 +719,11 @@ export function CampaignDetail({ id, onBack, notify }) {
                   ? canEditList
                     ? 'No numbers yet. Add them one at a time, or import an Excel sheet or CSV.'
                     : 'This campaign has no numbers in its audience.'
-                  : 'The audience is read from the tags when the campaign starts, so this list is empty until then.'}
+                  : editable
+                    ? 'The audience is read from the tags when the campaign starts. Upload a list to send it to particular numbers instead.'
+                    : 'The audience is read from the tags when the campaign starts, so this list is empty until then.'}
               </p>
-              {canEditList ? (
+              {editable ? (
                 <button className="gl-btn gl-btn-secondary gl-btn-sm" onClick={() => setAdding(true)} type="button">
                   <Upload size={14} />
                   Upload leads
@@ -791,7 +825,9 @@ export function CampaignDetail({ id, onBack, notify }) {
             setAdding(false);
             setNewRows([]);
           }}
-          subtitle={`Add a row by hand, or import an Excel sheet or CSV. Numbers join “${campaign.name}” straight away; a number the campaign already has is dropped as it arrives, and the sheet says how many.`}
+          subtitle={listAudience
+            ? `Add a row by hand, or import an Excel sheet or CSV. Numbers join “${campaign.name}” straight away; a number the campaign already has is dropped as it arrives, and the sheet says how many.`
+            : `“${campaign.name}” still sends to ${audienceLabel} by tag. Adding numbers makes them its audience instead: the tags stop applying and this campaign sends only to this list.`}
           title="Upload leads"
         >
           <RecipientEditor

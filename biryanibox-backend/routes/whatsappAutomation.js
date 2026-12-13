@@ -459,7 +459,8 @@ const autoReply = async ({ contact, conversation, row, body, payload, isNewConta
   }
 
   // Nothing matched. A stored flow still has an honest answer: its greeting,
-  // which is the returning-customer card for someone who has written before.
+  // which is the line the owner wrote followed by the returning-customer card
+  // for someone who has written before.
   if (stored && settings.auto_reply) {
     const greetingId = isNewContact ? flow.rootCardId : (flow.returnCardId || flow.rootCardId);
     const card = greetingId ? flow.cards.find((rowAt) => rowAt.id === greetingId) : null;
@@ -470,8 +471,15 @@ const autoReply = async ({ contact, conversation, row, body, payload, isNewConta
         contact,
         conversation,
         flow,
-        turn: { kind: 'card', flow, card },
+        turn: { kind: 'welcome', flow, card },
       });
+    }
+
+    // A greeting with no welcome card behind it is still an answer: the owner
+    // wrote the line before building the menu.
+    const line = String(flow.greeting || '').trim();
+    if (line) {
+      return botFlowService.sendLine({ account, contact, conversation, text: line });
     }
   }
 

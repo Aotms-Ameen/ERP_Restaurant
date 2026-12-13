@@ -13,21 +13,24 @@
 - [20261216090000_whatsapp_bot_flows/migration.sql](file://biryanibox-backend/prisma/migrations/20261216090000_whatsapp_bot_flows/migration.sql)
 - [20261216090500_whatsapp_bot_flows_id_default/migration.sql](file://biryanibox-backend/prisma/migrations/20261216090500_whatsapp_bot_flows_id_default/migration.sql)
 - [20261216100000_whatsapp_assistant/migration.sql](file://biryanibox-backend/prisma/migrations/20261216100000_whatsapp_assistant/migration.sql)
-- [orders.js](file://biryanibox-backend/routes/orders.js)
+- [whatsappAutomation.js](file://biryanibox-backend/routes/whatsappAutomation.js)
+- [whatsappBotFlow.js](file://biryanibox-backend/services/whatsappBotFlow.js)
+- [whatsappService.js](file://biryanibox-backend/services/whatsappService.js)
 - [spice.js](file://biryanibox-backend/utils/spice.js)
 - [README.md](file://biryanibox-backend/README.md)
 </cite>
 
 ## Update Summary
 **Changes Made**
-- Added comprehensive documentation for the WhatsApp bot flow system including `WhatsAppBotFlow` entity with JSON document storage for interactive card trees
-- Documented message payload support through `payload` column on `WhatsAppMessage` for preserving menu context across flow edits
-- Added conversation pause handling through `bot_paused_until` column on `WhatsAppConversation` for human hand-off scenarios
-- Documented AI assistant module with four new entities: `WhatsAppAssistant`, `WhatsAppAssistantSource`, `WhatsAppAssistantChunk`, and `WhatsAppAssistantRun`
-- Updated migration strategy section to include bot flows and assistant migrations
-- Enhanced architecture overview diagram to show the complete WhatsApp automation domain with bot flows and AI capabilities
-- Added sample queries demonstrating bot flow retrieval, assistant run tracking, and source management patterns
+- Enhanced documentation for WhatsApp bot flow system with `WhatsAppBotFlow` entity supporting JSON document storage for interactive card trees
+- Added comprehensive coverage of message payload support through `payload` column on `WhatsAppMessage` for preserving menu context across flow edits
+- Documented conversation pause handling through `bot_paused_until` column on `WhatsAppConversation` for human hand-off scenarios
+- Expanded AI assistant module documentation covering four new entities: `WhatsAppAssistant`, `WhatsAppAssistantSource`, `WhatsAppAssistantChunk`, and `WhatsAppAssistantRun`
+- Updated migration strategy section to include bot flows and assistant migrations with detailed explanations
+- Enhanced architecture overview diagram to show complete WhatsApp automation domain with bot flows and AI capabilities
+- Added sample queries demonstrating bot flow retrieval, assistant run tracking, source management patterns, and conversation pause scenarios
 - Included data validation rules and indexing guidance for the new AI and bot flow entities
+- Updated troubleshooting guide with specific issues related to payload, bot_paused_until, and AI assistant functionality
 
 ## Table of Contents
 
@@ -101,6 +104,7 @@ SpecialInstructions["Customer Preferences<br/>Order.special_instructions"] --> O
 WhatsApp["WhatsApp Automation<br/>Account, Profile, Settings, Contact, Conversation, Message"] --> Orders
 BotFlows["Bot System<br/>WhatsAppBotFlow, Message Payloads"] --> WhatsApp
 AIAssistant["AI Assistant<br/>Assistant, Sources, Chunks, Runs"] --> WhatsApp
+Handoff["Conversation Pause<br/>bot_paused_until"] --> WhatsApp
 ```
 
 **Diagram sources**
@@ -192,6 +196,7 @@ WHATSAPP_BOT_FLOW ||--o{ WHATSAPP_MESSAGE : "renders_payload"
 WHATSAPP_ASSISTANT ||--o{ WHATSAPP_ASSISTANT_SOURCE : "reads"
 WHATSAPP_ASSISTANT_SOURCE ||--o{ WHATSAPP_ASSISTANT_CHUNK : "produces"
 WHATSAPP_ASSISTANT_RUN ||--o{ WHATSAPP_CONVERSATION : "answers"
+WHATSAPP_CONVERSATION ||--o{ WHATSAPP_CONVERSATION : "pause_handoff"
 ```
 
 **Diagram sources**
@@ -480,6 +485,8 @@ The `WhatsAppBotFlow` entity represents the bot flow system as a JSON document. 
 
 The bot flow system supports interactive cards with up to three buttons per card. Each card can contain headings, pictures, files, body text, and button actions. The `payload` column on `WhatsAppMessage` stores the exact card structure as sent to customers, preserving the menu context even after flow edits.
 
+**Updated** The bot flow system now includes conversation pause handling through the `bot_paused_until` field on conversations, enabling seamless hand-offs between automated and human agents.
+
 **Section sources**
 - [schema.prisma:1487-1500](file://biryanibox-backend/prisma/schema.prisma#L1487-L1500)
 - [20261216090000_whatsapp_bot_flows/migration.sql:1-35](file://biryanibox-backend/prisma/migrations/20261216090000_whatsapp_bot_flows/migration.sql#L1-L35)
@@ -612,6 +619,8 @@ The schema uses explicit Prisma relations mapped to PostgreSQL foreign keys. Del
 | WasteLog → User | `waste_logs` | `users` | SetNull | Historical waste log survives logger deletion |
 | WhatsAppAssistantChunk → WhatsAppAssistantSource | `whatsapp_assistant_chunks` | `whatsapp_assistant_sources` | Cascade | Chunks belong to source |
 
+**Updated** The WhatsApp conversation pause mechanism uses `bot_paused_until` timestamps to manage hand-offs between automated and human agents without breaking referential integrity.
+
 ```mermaid
 flowchart TD
 Start(["Write Operation"]) --> Validate["Validate Input"]
@@ -622,10 +631,12 @@ Insert --> CheckDelete{"Parent Deleted?"}
 CheckDelete --> |Cascade| RemoveChild["Remove Child Rows"]
 CheckDelete --> |SetNull| NullRef["Set Foreign Key To NULL"]
 CheckDelete --> |Restrict| Block["Block Delete"]
+CheckDelete --> |Pause| Handoff["Set bot_paused_until"]
 RemoveChild --> Done(["Complete"])
 NullRef --> Done
 Block --> Done
 Reject --> Done
+Handoff --> Done
 ```
 
 **Diagram sources**
@@ -660,6 +671,8 @@ Prisma migrations are applied incrementally. Each folder contains a timestamped 
 | `20261216090000_whatsapp_bot_flows` | Creates `whatsapp_bot_flows` table and adds payload/pause columns |
 | `20261216090500_whatsapp_bot_flows_id_default` | Updates bot flow primary key default |
 | `20261216100000_whatsapp_assistant` | Creates AI assistant tables: assistant, sources, chunks, runs |
+
+**Updated** The bot flows migration adds critical support for interactive card systems with payload preservation and conversation pause handling. The assistant migration introduces a complete AI knowledge base system with source management and run tracking.
 
 The migration strategy follows three important rules:
 
@@ -724,8 +737,10 @@ The schema enforces constraints through column types, defaults, unique indexes, 
 | Numeric defaults | Column default | `price`, `stock`, `min_stock`, `subtotal`, `total`, `delivery_fee` |
 | Timestamp defaults | Column default | `created_at`, `createdAt` |
 | Enum-like values | Plain String with documented allowed values | `role`, `status`, `category`, `type`, `priority`, `entry_type`, `period`, `reason`, `leave_type` |
+| Conversation pause timing | DateTime validation | `whatsapp_conversations.bot_paused_until` |
+| Message payload format | JSON validation | `whatsapp_messages.payload` |
 
-Several legacy behaviors are preserved rather than enforced at the database level:
+**Updated** Several legacy behaviors are preserved rather than enforced at the database level:
 
 - Lowercase email normalization is implemented as application logic, not a constraint.
 - Role and category values are stored as plain strings to keep legacy rows valid.
@@ -734,6 +749,8 @@ Several legacy behaviors are preserved rather than enforced at the database leve
 - Special instructions are cleaned and truncated to 500 characters via `cleanInstructions()` utility function.
 - Bot flow data is validated as JSON structure at the application layer before storage.
 - Assistant sources undergo text extraction and chunking validation before indexing.
+- **Conversation pause timestamps are validated to ensure they are in the future when setting hand-offs.**
+- **Message payloads are validated to ensure they contain the expected card structure for interactive flows.**
 
 **Section sources**
 - [schema.prisma:31-138](file://biryanibox-backend/prisma/schema.prisma#L31-L138)
@@ -795,8 +812,10 @@ The schema includes targeted indexes for frequently filtered and joined columns.
 | `whatsapp_assistant_sources` | `status` | Source processing queries |
 | `whatsapp_assistant_chunks` | `source_id` | Chunk retrieval by source |
 | `whatsapp_assistant_runs` | `created_at` | Activity timeline queries |
+| `whatsapp_conversations` | `bot_paused_until` | Conversation pause queries |
+| `whatsapp_messages` | `payload` | Interactive message queries |
 
-Performance guidance:
+**Updated** Performance guidance:
 
 - Prefer composite indexes for multi-column filters such as `user_id + created_at` and `chef_id + status`.
 - Avoid adding indexes on low-cardinality boolean columns unless they are part of a composite index.
@@ -806,6 +825,8 @@ Performance guidance:
 - Consider adding an index on `orders.special_instructions` if frequent searches by customer preferences are needed.
 - Monitor `whatsapp_assistant_runs` growth as AI interactions accumulate over time.
 - Use the `status` index on assistant sources for efficient processing queue queries.
+- **Monitor `whatsapp_conversations.bot_paused_until` for conversation hand-off performance.**
+- **Consider indexing `whatsapp_messages.payload` if querying by interactive message content becomes necessary.**
 
 **Section sources**
 - [schema.prisma:167-168](file://biryanibox-backend/prisma/schema.prisma#L167-L168)
@@ -824,12 +845,12 @@ Performance guidance:
 - [schema.prisma:753-754](file://biryanibox-backend/prisma/schema.prisma#L753-L754)
 - [schema.prisma:800-802](file://biryanibox-backend/prisma/schema.prisma#L800-L802)
 - [schema.prisma:819-820](file://biryanibox-backend/prisma/schema.prisma#L819-L820)
-- [schema.prisma:860-862](file://biryanibox-backend/prisma/schema.prisma#L860-L862)
-- [schema.prisma:891-893](file://biryanibox-backend/prisma/schema.prisma#L891-L893)
-- [schema.prisma:930-931](file://biryanibox-backend/prisma/schema.prisma#L930-L931)
-- [schema.prisma:949-950](file://biryanibox-backend/prisma/schema.prisma#L949-L950)
-- [schema.prisma:975-977](file://biryanibox-backend/prisma/schema.prisma#L975-L977)
-- [schema.prisma:1007-1009](file://biryanibox-backend/prisma/schema.prisma#L1007-L1009)
+- [schema.prisma:860-862](file://biryanibox-backend/prisma/schema.prisma#L860-862)
+- [schema.prisma:891-893](file://biryanibox-backend/prisma/schema.prisma#L891-893)
+- [schema.prisma:930-931](file://biryanibox-backend/prisma/schema.prisma#L930-931)
+- [schema.prisma:949-950](file://biryanibox-backend/prisma/schema.prisma#L949-950)
+- [schema.prisma:975-977](file://biryanibox-backend/prisma/schema.prisma#L975-977)
+- [schema.prisma:1007-1009](file://biryanibox-backend/prisma/schema.prisma#L1007-1009)
 - [schema.prisma:1557-1558](file://biryanibox-backend/prisma/schema.prisma#L1557-L1558)
 - [schema.prisma:1576-1577](file://biryanibox-backend/prisma/schema.prisma#L1576-L1577)
 - [schema.prisma:1603-1604](file://biryanibox-backend/prisma/schema.prisma#L1603-L1604)
@@ -862,8 +883,10 @@ The schema does not include built-in archival tables or automatic retention poli
 | `WhatsAppAssistantSource` | `status`, `indexed_at` | Archive processed sources; clean failed ones |
 | `WhatsAppAssistantChunk` | `source_id` | Archive with parent source |
 | `WhatsAppAssistantRun` | `created_at`, `status` | Archive old runs; monitor for growth |
+| `WhatsAppConversation` | `bot_paused_until` | Clear pause timestamps after hand-off completion |
+| `WhatsAppMessage` | `payload` | Archive interactive message contexts with retention policies |
 
-Recommended lifecycle practices:
+**Updated** Recommended lifecycle practices:
 
 1. Do not hard-delete financial, audit, or historical records unless legal requirements allow it.
 2. Use status fields such as `cancelled`, `expired`, `inactive`, and `completed` before archiving.
@@ -877,6 +900,8 @@ Recommended lifecycle practices:
 10. Clean up failed assistant sources and their associated chunks to prevent orphaned data.
 11. Archive old bot flow configurations but maintain the latest active version for current operations.
 12. Use `bot_paused_until` timestamps to manage conversation hand-offs between automated and human agents.
+13. **Implement cleanup jobs to clear expired `bot_paused_until` timestamps automatically.**
+14. **Archive message payloads according to retention policies to manage storage growth.**
 
 **Section sources**
 - [schema.prisma:31-138](file://biryanibox-backend/prisma/schema.prisma#L31-L138)
@@ -1149,6 +1174,46 @@ WHERE payload IS NOT NULL
 ORDER BY created_at DESC;
 ```
 
+**Updated** Additional queries for conversation pause and payload management:
+
+```sql
+-- Get conversations currently in hand-off mode
+SELECT wc.id,
+       wc.contact_id,
+       wc.status,
+       wc.last_message_at,
+       wc.bot_paused_until,
+       wam.body as last_message_body
+FROM whatsapp_conversations wc
+JOIN whatsapp_messages wam ON wc.id = wam.conversation_id
+WHERE wc.bot_paused_until > CURRENT_TIMESTAMP
+ORDER BY wc.bot_paused_until ASC;
+
+-- Clear conversation pause when human takes over
+UPDATE whatsapp_conversations
+SET bot_paused_until = NULL,
+    last_message_at = CURRENT_TIMESTAMP
+WHERE id = 'conversation_hex';
+
+-- Get interactive messages with their card payloads
+SELECT wm.id,
+       wm.conversation_id,
+       wm.body,
+       wm.payload->>'kind' as card_kind,
+       wm.payload->>'cardId' as card_id,
+       wm.created_at
+FROM whatsapp_messages wm
+WHERE wm.payload IS NOT NULL
+  AND wm.direction = 'out'
+ORDER BY wm.created_at DESC;
+
+-- Find messages that need payload cleanup
+SELECT COUNT(*) as payload_count
+FROM whatsapp_messages
+WHERE payload IS NOT NULL
+  AND created_at < NOW() - INTERVAL '30 days';
+```
+
 **Section sources**
 - [schema.prisma:185-288](file://biryanibox-backend/prisma/schema.prisma#L185-L288)
 - [schema.prisma:385-442](file://biryanibox-backend/prisma/schema.prisma#L385-L442)
@@ -1198,6 +1263,21 @@ Common schema-related issues and their causes:
 | Source replacement cascade issue | `replaces_source_id` not FK | Use plain column to prevent cascade deletion |
 | Chat flow rendering fails | Invalid card structure in payload | Validate card schema before sending |
 | Hand-off timing issues | `bot_paused_until` not cleared | Clear timestamp when human takes over conversation |
+| **Interactive message tap fails** | **Missing or invalid payload** | **Verify payload contains expected card structure** |
+| **Conversation stuck in hand-off** | **Expired `bot_paused_until` not cleared** | **Implement cleanup job for expired pause timestamps** |
+| **Bot flow not loading** | **Migration not applied** | **Check `whatsapp_bot_flows` table existence** |
+| **AI assistant not responding** | **Assistant not activated** | **Set `is_active = true` on assistant row** |
+| **Source indexing fails** | **Invalid text content** | **Check `error` column and validate text extraction** |
+| **Chunk retrieval slow** | **Missing index on source_id** | **Verify `whatsapp_assistant_chunks_source_id_idx` exists** |
+
+**Updated** Specific troubleshooting for new features:
+
+- **Payload validation**: Ensure interactive messages contain the expected card structure with `kind`, `cardId`, and button references.
+- **Conversation pause management**: Implement background jobs to automatically clear expired `bot_paused_until` timestamps.
+- **Bot flow deployment**: Verify the `whatsapp_bot_flows` table exists and contains valid JSON data in the `data` column.
+- **AI assistant activation**: Ensure the singleton assistant row has `is_active = true` and proper system prompt configuration.
+- **Source processing pipeline**: Monitor `whatsapp_assistant_sources.status` for processing states and handle failures gracefully.
+- **Run tracking**: Implement retention policies for `whatsapp_assistant_runs` to prevent unbounded growth.
 
 **Section sources**
 - [schema.prisma:140-169](file://biryanibox-backend/prisma/schema.prisma#L140-L169)
@@ -1230,5 +1310,7 @@ The most important design decisions are:
 - Support interactive card-based flows with up to three buttons per card and keyword routing.
 - Preserve menu context across flow edits through message payload snapshots.
 - Handle human hand-offs through conversation pause timestamps for seamless agent transitions.
+
+**Updated** The enhanced schema now provides comprehensive support for advanced WhatsApp automation features including interactive bot flows with payload preservation, AI-powered assistant capabilities with knowledge base management, and sophisticated conversation hand-off mechanisms that enable seamless transitions between automated and human agents. These additions significantly expand the platform's ability to provide intelligent, context-aware customer service experiences while maintaining data integrity and performance optimization throughout the system.
 
 This structure supports customer orders, delivery logistics, reservations, catering events, inventory, kitchen operations, staff administration, loyalty rewards, gift cards, feedback, notifications, back-office reporting, WhatsApp automation, bot flows, and AI assistant functionality within a single coherent PostgreSQL database.

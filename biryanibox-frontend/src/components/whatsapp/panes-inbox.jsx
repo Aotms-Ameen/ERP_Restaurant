@@ -153,7 +153,11 @@ const Bubble = ({ message, author, onQuote, onReact, onEditNote, onDeleteNote })
     <div
       style={{
         display: 'flex',
-        justifyContent: note ? 'flex-start' : outbound ? 'flex-end' : 'flex-start',
+        // A note is the team talking to itself, so it belongs on our side of the
+        // thread. Left, it sat exactly where a customer message sits and read as
+        // something the customer had written; the amber fill, the eyebrow and
+        // the missing ticks are what keep it apart from a sent message.
+        justifyContent: note || outbound ? 'flex-end' : 'flex-start',
         marginBottom: 8,
       }}
     >

@@ -5,6 +5,8 @@
 - [server.js](file://biryanibox-backend/server.js)
 - [whatsappAutomation.js](file://biryanibox-backend/routes/whatsappAutomation.js)
 - [whatsappService.js](file://biryanibox-backend/services/whatsappService.js)
+- [botFlow.js](file://biryanibox-backend/services/botFlow.js)
+- [whatsappBotFlow.js](file://biryanibox-backend/services/whatsappBotFlow.js)
 - [secretBox.js](file://biryanibox-backend/utils/secretBox.js)
 - [WhatsAppAutomation.jsx](file://biryanibox-frontend/src/components/whatsapp/WhatsAppAutomation.jsx)
 - [api.js](file://biryanibox-frontend/src/services/api.js)
@@ -13,18 +15,14 @@
 
 ## Update Summary
 **Changes Made**
-- Expanded the `WhatsAppAccount` model with nine new columns for sealed tokens, graph version, webhook proof, delivery counters, liveness cache, token expiry, and failure reason.
-- Replaced the legacy two-step save-and-verify flow with a single `POST /account/connect` endpoint that validates all credentials against Meta before writing anything.
-- Rewrote the webhook GET handshake to stamp `webhook_verified_at`, and rewrote POST to stamp event counts before deduplicating inbound messages.
-- Extended `whatsappService` with `subscribeApp`, `generateVerifyToken`, TTL-cached status, per-field blame mapping, and connection readiness gating.
-- Added connection-status, forced-check, verify-token rotation, subscription resubscribe, and dedicated connection endpoints.
-- Updated the frontend wizard to show the eight-check verdict, poll for Meta's handshake, rotate verify tokens, test the webhook, and display live stats.
-- Enforced the 24-hour free-text reply window in the reply engine and gated auto-replies on `canSend()`.
-- Introduced a full campaign management system with audience sources (list or segment), personalization variables, URL button support, opt-in compliance, pause/resume/cancel lifecycle, recipient tracking, CSV export, and cost estimation through Meta template analytics.
-- Integrated Supabase media handling for template samples and inbox attachments, replacing local disk storage with private bucket objects and signed URLs.
-- Consolidated legacy `whatsappTemplateRules.js` and `whatsappTemplateSubmit.js` services into the new `whatsappTemplateLibrary`, `whatsappTemplatePayload`, `whatsappTemplateSend`, `whatsappTemplateAnalytics`, and `whatsappTemplateMedia` modules.
-- Refactored API routes under `/templates`, `/campaigns`, `/bots`, `/contacts`, `/leads`, and `/ai` with comprehensive validation, error mapping, and typed responses.
-- Enhanced the React admin interface with campaign creation, audience selection, variable editing, recipient management, progress tracking, and accessibility improvements across panes.
+- Removed the standalone `greeting` field from the bot flow model and moved greeting delivery into the inbound reply path so a new contact receives it once, before any card or assistant response.
+- Skipped outbound note messages when building the conversation context for card routing, preventing operator notes from influencing menu decisions.
+- Excluded internal notes and reactions from AI history so team chatter is not echoed back to customers.
+- Added an order-shaped lead view that attaches the latest order-booking note payload directly to each contact row without a per-row API call.
+- Filtered contacts by the newest conversation carrying a note whose payload marks `source: 'order-booking'`, separating real orders from manual operator notes.
+- Simplified the stored flow shape by dropping the legacy `greeting` column while keeping root and return cards as the single source of truth for entry behavior.
+- Cleaned up the welcome-card turn handler so only `card`, `cards`, `say`, and `handoff` actions are performed; the previous `welcome` branch no longer exists.
+- Removed greeting prefixing from the knowledge fallback so the dedicated first-message greeting is never duplicated inside AI answers.
 
 ## Table of Contents
 1. [Introduction](#introduction)
@@ -43,6 +41,8 @@ This document explains the WhatsApp Automation System embedded in the Biryani Bo
 The current implementation uses a secure, ordered connection workflow: credentials are validated against Meta before any row is written, secrets are stored as AES-256-GCM ciphertext, webhook signatures are verified with per-account keys, and the UI distinguishes details, webhook, and live stages rather than treating a saved token as proof of delivery. A 24-hour reply rule gates free-text responses, and a cached liveness check keeps the sidebar chip responsive without hammering Graph.
 
 The system now includes a complete campaign management layer with audience segmentation, personalization variables, URL buttons, opt-in confirmation, pause/resume control, recipient-level tracking, CSV export, and integrated Meta template analytics for cost estimation. Template handling has been consolidated into dedicated service modules with Supabase-backed media storage, and the frontend provides a full campaign builder with accessibility improvements.
+
+A recent refinement moved the customer greeting out of the authored bot flow and into the inbound reply pipeline. The greeting is still edited through the same settings screen, but it is now sent as its own initial message for brand-new contacts instead of being carried by every card or assistant answer. Operator notes are also filtered more carefully so they do not influence card routing or AI context, and the Leads table now attaches the latest order-booking note directly to each contact row.
 
 ## Project Structure
 The automation feature spans four main layers:
@@ -73,6 +73,8 @@ TemplateLibrary["services/whatsappTemplateLibrary.js"]
 TemplateMedia["services/whatsappTemplateMedia.js"]
 TemplateSend["services/whatsappTemplateSend.js"]
 TemplateAnalytics["services/whatsappTemplateAnalytics.js"]
+BotFlow["services/botFlow.js"]
+BotFlowService["services/whatsappBotFlow.js"]
 end
 subgraph "Data & External APIs"
 DB["Postgres via Prisma"]
@@ -94,6 +96,8 @@ Routes --> TemplateLibrary
 Routes --> TemplateMedia
 Routes --> TemplateSend
 Routes --> TemplateAnalytics
+Routes --> BotFlow
+Routes --> BotFlowService
 Service --> Meta
 Service --> DB
 Service --> AI
@@ -123,6 +127,7 @@ Routes --> DB
 - **WhatsApp service**: Encapsulates Meta Graph calls, phone normalization, the eight-field verification pipeline, sealed secret migration, liveness caching, token rotation, subscription management, text/template sending, business profile updates, and AI reply logic with a knowledge fallback.
 - **Template library services**: Consolidated template management including `whatsappTemplateLibrary` for catalog operations, `whatsappTemplatePayload` for message building, `whatsappTemplateSend` for sending, `whatsappTemplateAnalytics` for performance metrics, and `whatsappTemplateMedia` for Supabase-backed file handling.
 - **Campaign management services**: `whatsappCampaigns` owns audience rules, recipient tracking, and send lifecycle; `whatsappCampaignRunner` handles batch processing and resume capability; `whatsappLeads` manages contact imports and spreadsheet processing.
+- **Bot flow services**: `botFlow.js` defines the pure card, rule, tap, and validation model used by the builder and reply router. `whatsappBotFlow.js` persists the flow, uploads card media, performs turns, and sends lines or interactive cards.
 - **Secret box utility**: Provides AES-256-GCM envelope encryption for storing sensitive credentials like Meta App Secrets, access tokens, and verify tokens, with automatic key derivation from environment variables.
 - **React admin UI**: Renders overview, connection, inbox, templates, campaigns, bots, assistant, analytics, team, and profile panes. The connection pane now shows the ordered verification verdict, polls for Meta's handshake, rotates verify tokens, tests the webhook, and displays live delivery metrics. The campaign pane provides full audience selection, variable editing, recipient management, and progress tracking.
 - **Shared API client**: Centralizes base URL, authorization headers, error handling, and typed helper methods for every automation endpoint, including the new connection, status, check, webhook probe, rotation, subscription, template, campaign, and analytics helpers.
@@ -131,6 +136,8 @@ Routes --> DB
 **Section sources**
 - [whatsappAutomation.js:20-33](file://biryanibox-backend/routes/whatsappAutomation.js#L20-L33)
 - [whatsappService.js:18-34](file://biryanibox-backend/services/whatsappService.js#L18-L34)
+- [botFlow.js:1-13](file://biryanibox-backend/services/botFlow.js#L1-L13)
+- [whatsappBotFlow.js:1-17](file://biryanibox-backend/services/whatsappBotFlow.js#L1-L17)
 - [secretBox.js:1-92](file://biryanibox-backend/utils/secretBox.js#L1-L92)
 - [WhatsAppAutomation.jsx:19-30](file://biryanibox-frontend/src/components/whatsapp/WhatsAppAutomation.jsx#L19-L30)
 - [api.js:489-571](file://biryanibox-frontend/src/services/api.js#L489-L571)
@@ -146,8 +153,11 @@ The system follows a layered request flow:
 5. For connection, the service runs eight ordered checks against Meta before writing anything.
 6. Liveness is cached and refreshed only when the TTL expires or the operator forces a re-check.
 7. Inbound messages arrive at the public webhook, are deduplicated, verified using per-account secrets, recorded, and may trigger auto-replies within the 24-hour window.
-8. Campaigns are created with audience sources, personalization variables, and URL buttons, then run asynchronously with pause/resume capability and recipient-level tracking.
-9. Templates are managed through consolidated services with Supabase media storage and Meta integration for approval status and analytics.
+8. A new contact receives the greeting once before any card, keyword rule, or assistant response.
+9. Card routing ignores outbound notes, and AI history excludes notes and reactions.
+10. Campaigns are created with audience sources, personalization variables, and URL buttons, then run asynchronously with pause/resume capability and recipient-level tracking.
+11. Templates are managed through consolidated services with Supabase media storage and Meta integration for approval status and analytics.
+12. The Leads list attaches the latest order-booking note payload directly to each contact row.
 
 ```mermaid
 sequenceDiagram
@@ -158,6 +168,8 @@ participant Server as "server.js"
 participant Router as "whatsappAutomation.js"
 participant SecretBox as "secretBox.js"
 participant Service as "whatsappService.js"
+participant BotFlow as "botFlow.js"
+participant BotFlowService as "whatsappBotFlow.js"
 participant TemplateLib as "whatsappTemplateLibrary.js"
 participant CampaignSvc as "whatsappCampaigns.js"
 participant Meta as "Meta Cloud API"
@@ -182,28 +194,7 @@ Meta-->>Service : Phone and business facts
 Service->>DB : Seal and store cipher columns
 Service-->>Router : Verdict with checks
 Router-->>Client : Checks, summary, fresh account
-Note over Browser,Meta : Template upload and submission
-WAUI->>Client : POST /whatsapp-automation/templates/media
-Client->>Server : Multipart image upload
-Server->>Router : Template media handler
-Router->>TemplateLib : uploadMedia(file)
-TemplateLib->>Supabase : Store file in private bucket
-Supabase-->>TemplateLib : Object key and signed URL
-TemplateLib->>Meta : Upload template sample
-Meta-->>TemplateLib : Handle reference
-TemplateLib-->>Router : Media result
-Router-->>Client : Signed URL and handle
-Note over Browser,Meta : Campaign creation and execution
-WAUI->>Client : POST /whatsapp-automation/campaigns
-Client->>Server : Campaign payload with audience and variables
-Server->>Router : Campaign create handler
-Router->>CampaignSvc : create(campaign)
-CampaignSvc->>DB : Create campaign and recipients
-CampaignSvc->>Meta : Validate template and opt-in
-Meta-->>CampaignSvc : Approval status
-CampaignSvc-->>Router : Created campaign
-Router-->>Client : Campaign with recipients
-Note over Browser,Meta : Webhook delivery and receipt
+Note over Browser,Meta : Webhook delivery and greeting
 Meta->>Server : POST /whatsapp-automation/webhook (raw body)
 Server->>Router : Webhook handler
 Router->>DB : Resolve account by phone/waba id
@@ -218,6 +209,12 @@ Service->>Meta : sendText() or sendTemplate()
 Meta-->>Service : wamid
 Service-->>Router : Result
 Router->>DB : Persist out-message and status
+Router->>BotFlowService : autoReply(contact, conversation, isNewContact)
+BotFlowService->>BotFlow : read() and cardTurn()
+BotFlow-->>BotFlowService : Turn or null
+BotFlowService->>Meta : Send greeting, card, or handoff
+Meta-->>BotFlowService : Delivery result
+BotFlowService-->>Router : Sent or failed
 Router-->>Meta : 200
 ```
 
@@ -225,11 +222,12 @@ Router-->>Meta : 200
 - [server.js:44-53](file://biryanibox-backend/server.js#L44-L53)
 - [server.js:86-86](file://biryanibox-backend/server.js#L86-L86)
 - [whatsappAutomation.js:57-87](file://biryanibox-backend/routes/whatsappAutomation.js#L57-L87)
-- [whatsappAutomation.js:482-577](file://biryanibox-backend/routes/whatsappAutomation.js#L482-L577)
+- [whatsappAutomation.js:373-495](file://biryanibox-backend/routes/whatsappAutomation.js#L373-L495)
 - [whatsappService.js:490-554](file://biryanibox-backend/services/whatsappService.js#L490-L554)
 - [whatsappService.js:673-683](file://biryanibox-backend/services/whatsappService.js#L673-L683)
 - [whatsappService.js:747-798](file://biryanibox-backend/services/whatsappService.js#L747-L798)
 - [secretBox.js:68-89](file://biryanibox-backend/utils/secretBox.js#L68-L89)
+- [whatsappBotFlow.js:251-279](file://biryanibox-backend/services/whatsappBotFlow.js#L251-L279)
 
 ## Detailed Component Analysis
 
@@ -276,6 +274,7 @@ The route module now implements:
 - Contact import and management with spreadsheet processing.
 - Bot CRUD operations with keyword matching.
 - AI assistant settings and test endpoints.
+- An enriched contact list that attaches the latest order-booking note payload to each lead.
 
 Webhook processing:
 - Verifies optional HMAC signature using per-account `app_secret_cipher` decrypted via `secretBox.open()`.
@@ -285,6 +284,7 @@ Webhook processing:
 - Applies template status updates from Meta's insights feed.
 
 Auto-reply logic:
+- Sends the greeting once for a brand-new contact before any other reply.
 - If keyword bots are enabled, matches first.
 - Otherwise, if AI is enabled, builds context from recent conversation history and asks the model.
 - Persists outgoing messages and conversation timestamps regardless of delivery outcome.
@@ -306,13 +306,22 @@ Process --> Receipts["Update sent/received/failed statuses"]
 Process --> Record["recordInbound(): upsert contact,<br/>conversation, message"]
 Record --> Auto{"auto_reply or ai_enabled?"}
 Auto --> |No| Done
-Auto --> |Yes| Bot{"Keyword bot matched?"}
-Bot --> |Yes| SendBot["Send bot reply"]
-Bot --> |No| AI{"AI enabled?"}
+Auto --> |Yes| Greeting{"New contact<br/>with greeting?"}
+Greeting --> |Yes| SendGreeting["Send greeting line"]
+Greeting --> |No| Flow{"Stored flow<br/>and auto_reply?"}
+SendGreeting --> Flow
+Flow --> |Yes| CardTurn["Read outbound excluding notes,<br/>run cardTurn()"]
+CardTurn --> Matched{"Turn matched?"}
+Matched --> |Yes| Perform["perform(turn)"]
+Matched --> |No| Keyword{"Legacy keyword bot?"}
+Keyword --> |Yes| SendBot["Send bot reply"]
+Keyword --> |No| AI{"AI enabled?"}
 AI --> |Yes| AskAI["aiReply(question, history, settings)"]
-AI --> |No| Done
-SendBot --> PersistOut["Persist out-message"]
+AI --> |No| Fallback["Send entry or return card"]
+Perform --> PersistOut["Persist out-message"]
+SendBot --> PersistOut
 AskAI --> PersistOut
+Fallback --> PersistOut
 PersistOut --> Done
 ```
 
@@ -321,7 +330,8 @@ PersistOut --> Done
 - [whatsappAutomation.js:94-139](file://biryanibox-backend/routes/whatsappAutomation.js#L94-L139)
 - [whatsappAutomation.js:141-202](file://biryanibox-backend/routes/whatsappAutomation.js#L141-L202)
 - [whatsappAutomation.js:204-261](file://biryanibox-backend/routes/whatsappAutomation.js#L204-L261)
-- [whatsappAutomation.js:482-577](file://biryanibox-backend/routes/whatsappAutomation.js#L482-L577)
+- [whatsappAutomation.js:373-495](file://biryanibox-backend/routes/whatsappAutomation.js#L373-L495)
+- [whatsappAutomation.js:1910-1960](file://biryanibox-backend/routes/whatsappAutomation.js#L1910-L1960)
 - [secretBox.js:68-89](file://biryanibox-backend/utils/secretBox.js#L68-L89)
 
 **Section sources**
@@ -329,7 +339,8 @@ PersistOut --> Done
 - [whatsappAutomation.js:94-139](file://biryanibox-backend/routes/whatsappAutomation.js#L94-L139)
 - [whatsappAutomation.js:141-202](file://biryanibox-backend/routes/whatsappAutomation.js#L141-L202)
 - [whatsappAutomation.js:204-261](file://biryanibox-backend/routes/whatsappAutomation.js#L204-L261)
-- [whatsappAutomation.js:482-577](file://biryanibox-backend/routes/whatsappAutomation.js#L482-L577)
+- [whatsappAutomation.js:373-495](file://biryanibox-backend/routes/whatsappAutomation.js#L373-L495)
+- [whatsappAutomation.js:1910-1960](file://biryanibox-backend/routes/whatsappAutomation.js#L1910-L1960)
 
 ### Enhanced Webhook URL Management
 The system continues to derive the authoritative webhook URL from the `WHATSAPP_WEBHOOK_PUBLIC_URL` environment variable. The `publicWebhookUrl()` function sanitizes trailing slashes and returns `null` when no deployment-specific value exists, preventing stale localhost URLs from being shown. Both `/overview` and `/account` responses include this value, and the connection pane prefers it over any client-side inference.
@@ -501,7 +512,7 @@ Receiving --> |No| Webhook["webhook"]
 
 **Section sources**
 - [whatsappAutomation.js:482-577](file://biryanibox-backend/routes/whatsappAutomation.js#L482-L577)
-- [whatsappAutomation.js:610-686](file://biryanibox-backend/routes/whatsappAutomation.js#L610-L686)
+- [whatsappAutomation.js:610-686](file://biryanibox-backend/routes/whatsappAutomation.js#L610-686)
 - [whatsappService.js:587-612](file://biryanibox-backend/services/whatsappService.js#L587-L612)
 - [whatsappService.js:685-708](file://biryanibox-backend/services/whatsappService.js#L685-L708)
 
@@ -566,6 +577,7 @@ Important characteristics:
 - AI replies fall back to stored knowledge lines when no provider is configured or the model fails.
 - `canSend()` is the non-throwing gate used by auto-reply, campaign, and profile paths.
 - Template operations integrate with Supabase for media storage and Meta for approval status.
+- The knowledge fallback no longer prefixes the greeting, because the dedicated first-message greeting is already sent separately.
 
 ```mermaid
 classDiagram
@@ -662,10 +674,10 @@ WhatsappError <.. WhatsAppService : "throws"
 - [whatsappService.js:619-683](file://biryanibox-backend/services/whatsappService.js#L619-L683)
 - [whatsappService.js:685-708](file://biryanibox-backend/services/whatsappService.js#L685-L708)
 - [whatsappService.js:747-798](file://biryanibox-backend/services/whatsappService.js#L747-L798)
-- [whatsappService.js:1184-1222](file://biryanibox-backend/services/whatsappService.js#L1184-L1222)
-- [whatsappService.js:1326-1349](file://biryanibox-backend/services/whatsappService.js#L1326-L1349)
-- [whatsappService.js:1376-1438](file://biryanibox-backend/services/whatsappService.js#L1376-L1438)
-- [whatsappService.js:1447-1454](file://biryanibox-backend/services/whatsappService.js#L1447-L1454)
+- [whatsappService.js:1743-1749](file://biryanibox-backend/services/whatsappService.js#L1743-L1749)
+- [whatsappService.js:1755-1834](file://biryanibox-backend/services/whatsappService.js#L1755-L1834)
+- [whatsappService.js:1836-1849](file://biryanibox-backend/services/whatsappService.js#L1836-L1849)
+- [whatsappService.js:1851-1917](file://biryanibox-backend/services/whatsappService.js#L1851-L1917)
 
 **Section sources**
 - [whatsappService.js:18-34](file://biryanibox-backend/services/whatsappService.js#L18-L34)
@@ -680,10 +692,127 @@ WhatsappError <.. WhatsAppService : "throws"
 - [whatsappService.js:619-683](file://biryanibox-backend/services/whatsappService.js#L619-L683)
 - [whatsappService.js:685-708](file://biryanibox-backend/services/whatsappService.js#L685-L708)
 - [whatsappService.js:747-798](file://biryanibox-backend/services/whatsappService.js#L747-L798)
-- [whatsappService.js:1184-1222](file://biryanibox-backend/services/whatsappService.js#L1184-L1222)
-- [whatsappService.js:1326-1349](file://biryanibox-backend/services/whatsappService.js#L1326-L1349)
-- [whatsappService.js:1376-1438](file://biryanibox-backend/services/whatsappService.js#L1376-L1438)
-- [whatsappService.js:1447-1454](file://biryanibox-backend/services/whatsappService.js#L1447-L1454)
+- [whatsappService.js:1743-1749](file://biryanibox-backend/services/whatsappService.js#L1743-L1749)
+- [whatsappService.js:1755-1834](file://biryanibox-backend/services/whatsappService.js#L1755-L1834)
+- [whatsappService.js:1836-1849](file://biryanibox-backend/services/whatsappService.js#L1836-L1849)
+- [whatsappService.js:1851-1917](file://biryanibox-backend/services/whatsappService.js#L1851-L1917)
+
+### Bot Flow Model and Cleanup
+The bot flow model now omits the standalone `greeting` field. Its responsibilities were split between two places:
+
+- The settings `greeting` is sent once, immediately after a new contact is recorded and before any card, keyword rule, or assistant response.
+- The stored flow retains only `rootCardId` and `returnCardId`, which decide which card a stranger or returning customer sees when no explicit turn matched.
+
+`botFlow.emptyFlow()` and `botFlow.flowIn()` no longer read or validate a `greeting` property. Validation still enforces card limits, duplicate IDs, button targets, hand-off length, and rule integrity, but the former greeting-length check is gone.
+
+`whatsappBotFlow.perform()` no longer contains a `welcome` case. Only `say`, `handoff`, `card`, and `cards` are executed. A card turn is therefore always represented as `{ kind: 'card', flow, card }`, even when it represents the entry or returning-customer card.
+
+```mermaid
+flowchart TD
+Draft["deriveFlow(bots)"] --> Empty["emptyFlow()<br/>no greeting field"]
+Empty --> Cards["Build cards and rules<br/>from legacy bots"]
+Cards --> Stored["Saved flow holds:<br/>id, rootCardId, returnCardId,<br/>handoffMessage, cards, rules"]
+Stored --> Read["read() returns stored or derived flow"]
+Read --> Reply["autoReply()"]
+Reply --> Greeting["Send settings.greeting once<br/>when isNewContact"]
+Greeting --> Routing["cardTurn(), ruleReply(),<br/>keyword bot, AI, or entry card"]
+Routing --> Perform["perform({ kind: 'card'|'say'|'handoff'|'cards' })"]
+```
+
+**Diagram sources**
+- [botFlow.js:63-64](file://biryanibox-backend/services/botFlow.js#L63-L64)
+- [botFlow.js:123-139](file://biryanibox-backend/services/botFlow.js#L123-L139)
+- [botFlow.js:285-327](file://biryanibox-backend/services/botFlow.js#L285-L327)
+- [whatsappAutomation.js:388-394](file://biryanibox-backend/routes/whatsappAutomation.js#L388-L394)
+- [whatsappAutomation.js:477-492](file://biryanibox-backend/routes/whatsappAutomation.js#L477-L492)
+- [whatsappBotFlow.js:251-279](file://biryanibox-backend/services/whatsappBotFlow.js#L251-L279)
+
+**Section sources**
+- [botFlow.js:63-64](file://biryanibox-backend/services/botFlow.js#L63-L64)
+- [botFlow.js:123-139](file://biryanibox-backend/services/botFlow.js#L123-L139)
+- [botFlow.js:285-327](file://biryanibox-backend/services/botFlow.js#L285-L327)
+- [whatsappAutomation.js:388-394](file://biryanibox-backend/routes/whatsappAutomation.js#L388-L394)
+- [whatsappAutomation.js:477-492](file://biryanibox-backend/routes/whatsappAutomation.js#L477-L492)
+- [whatsappBotFlow.js:251-279](file://biryanibox-backend/services/whatsappBotFlow.js#L251-L279)
+
+### Improved Note Message Filtering
+Two separate filters now keep operator notes out of automated decision paths:
+
+1. **Card routing context**: When a stored flow is active, `autoReply()` reads the most recent 20 outbound messages but excludes rows where `message_type` is `note`. Notes never reached the customer's phone, so they cannot represent a visible menu choice.
+2. **AI history**: When AI is enabled, the assistant reads the most recent 10 messages but excludes both `note` and `reaction` types. Internal team notes and reactions are therefore not fed to the model and cannot be echoed back.
+
+These changes make the distinction between customer-visible messages and internal notes explicit in both deterministic and AI reply paths.
+
+```mermaid
+flowchart TD
+Inbound["Customer message"] --> OutboundQuery{"Stored flow active?"}
+OutboundQuery --> |Yes| CardContext["Load 20 outbound messages<br/>excluding message_type = 'note'"]
+OutboundQuery --> |No| KeywordPath["Legacy keyword bot lookup"]
+CardContext --> CardTurn["botFlow.cardTurn(outbound)"]
+CardTurn --> Matched{"Turn matched?"}
+Matched --> |Yes| Perform["perform(turn)"]
+Matched --> |No| RuleMatch["ruleReply(flow, body)"]
+RuleMatch --> RuleHit{"Rule matched?"}
+RuleHit --> |Yes| Perform
+RuleHit --> |No| AIPath{"AI enabled?"}
+KeywordPath --> KeywordHit{"Bot matched?"}
+KeywordHit --> |Yes| SendBot["Send bot reply"]
+KeywordHit --> |No| AIPath
+AIPath --> |Yes| AIHistory["Load 10 messages<br/>excluding 'note' and 'reaction'"]
+AIHistory --> AskAI["aiReply(question, history)"]
+AskAI --> SendAI["Send AI reply"]
+AIPath --> |No| Fallback["Send entry or return card"]
+Perform --> Done(["Conversation updated"])
+SendBot --> Done
+SendAI --> Done
+Fallback --> Done
+```
+
+**Diagram sources**
+- [whatsappAutomation.js:398-419](file://biryanibox-backend/routes/whatsappAutomation.js#L398-L419)
+- [whatsappAutomation.js:446-475](file://biryanibox-backend/routes/whatsappAutomation.js#L446-L475)
+
+**Section sources**
+- [whatsappAutomation.js:398-419](file://biryanibox-backend/routes/whatsappAutomation.js#L398-L419)
+- [whatsappAutomation.js:446-475](file://biryanibox-backend/routes/whatsappAutomation.js#L446-L475)
+
+### Enhanced Lead View and Order-Booking Notes
+The `/contacts` endpoint now returns each contact with an attached `order` object when the contact's newest conversation carries a note marked as an order booking.
+
+The `shapeLead()` helper:
+- Reads the newest conversation.
+- Reads its newest note.
+- Validates that `payload` is a plain object rather than an array.
+- Returns `items`, `total`, `order_type`, `table_number`, the note body, and `placed_at`.
+- Returns `null` for `order` when no qualifying note exists.
+
+The Prisma query:
+- Includes `_count.conversations`.
+- Selects the newest conversation.
+- Filters messages by `message_type === 'note'`.
+- Requires `payload.source === 'order-booking'`.
+- Orders by `created_at` descending and takes the latest note.
+- Maps every row through `shapeLead()` before responding.
+
+This removes the need for a second request per lead and lets the Leads table show the total next to the phone number.
+
+```mermaid
+flowchart TD
+Request["GET /contacts"] --> Query["Find contacts with optional search"]
+Query --> Include["_count.conversations + newest conversation"]
+Include --> Filter["Filter messages:<br/>message_type = 'note'<br/>payload.source = 'order-booking'"]
+Filter --> Take["Take newest note"]
+Take --> Shape["shapeLead(contact)"]
+Shape --> Response["{ success: true, data: withIds(rows) }"]
+```
+
+**Diagram sources**
+- [whatsappAutomation.js:1910-1927](file://biryanibox-backend/routes/whatsappAutomation.js#L1910-L1927)
+- [whatsappAutomation.js:1929-1960](file://biryanibox-backend/routes/whatsappAutomation.js#L1929-L1960)
+
+**Section sources**
+- [whatsappAutomation.js:1910-1927](file://biryanibox-backend/routes/whatsappAutomation.js#L1910-L1927)
+- [whatsappAutomation.js:1929-1960](file://biryanibox-backend/routes/whatsappAutomation.js#L1929-L1960)
 
 ### Frontend Admin Module
 The React component organizes ten sub-sections behind one dashboard tab:
@@ -928,6 +1057,8 @@ High-level dependencies:
   - `services/whatsappTemplateMedia.js` for Supabase media handling.
   - `services/whatsappTemplateSend.js` for template message building.
   - `services/whatsappTemplateAnalytics.js` for performance metrics.
+  - `services/botFlow.js` for pure card, rule, tap, and validation logic.
+  - `services/whatsappBotFlow.js` for flow persistence, media handling, and turn execution.
   - `utils/inboxBus` for real-time conversation updates.
   - `utils/notify` for notifications.
   - `config/supabase` for storage operations.
@@ -935,6 +1066,15 @@ High-level dependencies:
   - Environment variables for Meta base URL/version, status TTL, and encryption key.
   - Prisma for account, settings, bots, and knowledge persistence.
   - Node `fetch` for Graph API and AI provider calls.
+- `services/botFlow.js` depends on:
+  - In-memory counters and constants for card, button, rule, and flow limits.
+  - Pure functions for ID generation, JSON normalization, validation, word matching, tap routing, and effect resolution.
+- `services/whatsappBotFlow.js` depends on:
+  - `prisma` for flow persistence and conversation updates.
+  - `whatsappService` for sending text, link media, and interactive cards.
+  - `botFlow` for flow shape, validation, and turn resolution.
+  - `botRender` for card rendering.
+  - `supabase` for card media storage.
 - `utils/secretBox.js` depends on:
   - `WHATSAPP_ENCRYPTION_KEY` environment variable for encryption key derivation.
   - Node `crypto` module for AES-256-GCM encryption.
@@ -957,10 +1097,15 @@ Routes --> TemplateLibrary["whatsappTemplateLibrary.js"]
 Routes --> TemplateMedia["whatsappTemplateMedia.js"]
 Routes --> TemplateSend["whatsappTemplateSend.js"]
 Routes --> TemplateAnalytics["whatsappTemplateAnalytics.js"]
+Routes --> BotFlow["botFlow.js"]
+Routes --> BotFlowService["whatsappBotFlow.js"]
 Service --> Meta["Meta Graph API"]
 Service --> AI["OpenAI/OpenRouter"]
 TemplateLibrary --> Supabase["Supabase Storage"]
 TemplateMedia --> Supabase
+BotFlowService --> BotFlow
+BotFlowService --> Meta
+BotFlowService --> Supabase
 SecretBox --> Crypto["Node crypto"]
 WAUI["WhatsAppAutomation.jsx"] --> APIClient["api.js"]
 APIClient --> Server
@@ -970,6 +1115,8 @@ APIClient --> Server
 - [server.js:86-86](file://biryanibox-backend/server.js#L86-L86)
 - [whatsappAutomation.js:11-33](file://biryanibox-backend/routes/whatsappAutomation.js#L11-L33)
 - [whatsappService.js:10-20](file://biryanibox-backend/services/whatsappService.js#L10-L20)
+- [botFlow.js:1-13](file://biryanibox-backend/services/botFlow.js#L1-L13)
+- [whatsappBotFlow.js:8-17](file://biryanibox-backend/services/whatsappBotFlow.js#L8-L17)
 - [secretBox.js:8-8](file://biryanibox-backend/utils/secretBox.js#L8-L8)
 - [WhatsAppAutomation.jsx:1-17](file://biryanibox-frontend/src/components/whatsapp/WhatsAppAutomation.jsx#L1-L17)
 - [api.js:489-571](file://biryanibox-frontend/src/services/api.js#L489-L571)
@@ -978,6 +1125,8 @@ APIClient --> Server
 - [server.js:86-86](file://biryanibox-backend/server.js#L86-86)
 - [whatsappAutomation.js:11-33](file://biryanibox-backend/routes/whatsappAutomation.js#L11-L33)
 - [whatsappService.js:10-20](file://biryanibox-backend/services/whatsappService.js#L10-L20)
+- [botFlow.js:1-13](file://biryanibox-backend/services/botFlow.js#L1-L13)
+- [whatsappBotFlow.js:8-17](file://biryanibox-backend/services/whatsappBotFlow.js#L8-L17)
 - [secretBox.js:8-8](file://biryanibox-backend/utils/secretBox.js#L8-L8)
 - [WhatsAppAutomation.jsx:1-17](file://biryanibox-frontend/src/components/whatsapp/WhatsAppAutomation.jsx#L1-L17)
 - [api.js:489-571](file://biryanibox-frontend/src/services/api.js#L489-L571)
@@ -999,6 +1148,11 @@ APIClient --> Server
 - Supabase media uploads use resumable sessions for large files and signed URLs for secure access.
 - Campaign recipient tracking enables resume capability and granular progress reporting.
 - Template analytics batching limits Meta API calls to 10 template IDs per request.
+- Card routing skips outbound notes, reducing irrelevant payload size in the conversation snapshot.
+- AI history excludes notes and reactions, limiting context size and avoiding accidental echo of internal chatter.
+- The greeting is sent once per new contact, avoiding duplication across card menus and assistant answers.
+- The Leads list attaches the latest order-booking note through a single nested Prisma query instead of per-contact requests.
+- Bot flow validation remains pure and in-memory, so save and reply paths stay fast without extra I/O.
 
 ## Troubleshooting Guide
 Common issues and remedies:
@@ -1025,11 +1179,18 @@ Common issues and remedies:
 - **Pause/resume not working**: Check campaign status transitions and ensure the runner process is active.
 - **CSV export unavailable**: Ensure the campaign has recipients and the export service is functioning.
 - **Template analytics unavailable**: Enable Meta insights for the WABA and wait for data collection to begin.
+- **Greeting appears twice**: The greeting is now sent only once for a new contact. Do not repeat it inside card info, hand-off text, or AI knowledge lines.
+- **Card menu reacts to internal notes**: Outbound notes are excluded from card routing context. If a menu still behaves unexpectedly, check whether the message is truly a customer-visible text or interactive card.
+- **AI echoes team notes**: AI history excludes `note` and `reaction` messages. If internal chatter still leaks, verify that operator notes are stored with `message_type === 'note'`.
+- **Order total missing in Leads**: The lead view only attaches `order` when the newest note has `payload.source === 'order-booking'`. Manual notes or missing payload fields produce `null`.
+- **Bot flow validation no longer mentions greeting**: The greeting is now part of `whatsAppSettings`, not the stored flow. Validate cards, rules, buttons, and hand-off text instead.
+- **Welcome turn missing from bot flow**: The `welcome` action was removed. Entry and returning-customer behavior is now expressed as a `card` turn pointing at `rootCardId` or `returnCardId`.
 
 **Section sources**
 - [whatsappAutomation.js:57-87](file://biryanibox-backend/routes/whatsappAutomation.js#L57-L87)
 - [whatsappAutomation.js:80-106](file://biryanibox-backend/routes/whatsappAutomation.js#L80-L106)
-- [whatsappAutomation.js:204-261](file://biryanibox-backend/routes/whatsappAutomation.js#L204-L261)
+- [whatsappAutomation.js:373-495](file://biryanibox-backend/routes/whatsappAutomation.js#L373-L495)
+- [whatsappAutomation.js:1910-1960](file://biryanibox-backend/routes/whatsappAutomation.js#L1910-L1960)
 - [whatsappAutomation.js:482-577](file://biryanibox-backend/routes/whatsappAutomation.js#L482-L577)
 - [whatsappAutomation.js:610-686](file://biryanibox-backend/routes/whatsappAutomation.js#L610-L686)
 - [whatsappService.js:47-66](file://biryanibox-backend/services/whatsappService.js#L47-L66)
@@ -1039,9 +1200,17 @@ Common issues and remedies:
 - [whatsappService.js:587-612](file://biryanibox-backend/services/whatsappService.js#L587-L612)
 - [whatsappService.js:619-683](file://biryanibox-backend/services/whatsappService.js#L619-L683)
 - [whatsappService.js:747-798](file://biryanibox-backend/services/whatsappService.js#L747-L798)
+- [whatsappService.js:1743-1749](file://biryanibox-backend/services/whatsappService.js#L1743-L1749)
+- [whatsappService.js:1755-1834](file://biryanibox-backend/services/whatsappService.js#L1755-L1834)
 - [secretBox.js:31-51](file://biryanibox-backend/utils/secretBox.js#L31-L51)
+- [botFlow.js:63-64](file://biryanibox-backend/services/botFlow.js#L63-L64)
+- [botFlow.js:123-139](file://biryanibox-backend/services/botFlow.js#L123-L139)
+- [botFlow.js:285-327](file://biryanibox-backend/services/botFlow.js#L285-L327)
+- [whatsappBotFlow.js:251-279](file://biryanibox-backend/services/whatsappBotFlow.js#L251-L279)
 
 ## Conclusion
 The WhatsApp Automation System integrates Meta Cloud API messaging, deterministic keyword bots, and an optional AI assistant into a single restaurant workspace. The Express backend secures admin endpoints, handles public webhooks reliably with per-account secret validation and delivery deduplication, and persists all activity in Postgres. The React admin UI guides operators through a secure eight-field connection workflow, webhook setup, live delivery monitoring, templates, campaigns, and analytics. With sealed access and verify tokens, per-account graph version handling, ordered verification checks, cached liveness, token rotation, subscription management, and 24-hour reply gating, the system balances responsiveness with resilience while providing enterprise-grade security for WhatsApp Business communications.
 
 The enhanced campaign management system provides comprehensive audience targeting with list or segment sources, personalization variables, URL button support, opt-in compliance, pause/resume functionality, recipient-level tracking, CSV export, and integrated Meta template analytics for cost estimation. Template handling has been consolidated into dedicated service modules with Supabase-backed media storage, and the frontend provides a full campaign builder with accessibility improvements. The refactored API routes offer comprehensive validation, error mapping, and typed responses across all automation endpoints.
+
+A recent refinement improved the bot flow and inbound reply pipeline by removing the redundant `greeting` field from the stored flow, sending the greeting once as its own message for new contacts, filtering notes out of card routing and AI history, cleaning up the welcome turn handler, and attaching the latest order-booking note directly to each lead row. These changes make the greeting, menu, assistant, and internal notes easier to reason about while preserving the existing customer experience.

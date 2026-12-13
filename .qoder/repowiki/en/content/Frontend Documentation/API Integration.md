@@ -14,14 +14,18 @@
 - [users.js](file://biryanibox-backend/routes/users.js)
 - [vite.config.js](file://biryanibox-frontend/vite.config.js)
 - [media-field.jsx](file://biryanibox-frontend/src/features/chatbots/components/media-field.jsx)
+- [ai-assistant api.js](file://biryanibox-frontend/src/features/ai-assistant/api.js)
+- [chatbots api.js](file://biryanibox-frontend/src/features/chatbots/api.js)
+- [leads-pane.jsx](file://biryanibox-frontend/src/features/leads/leads-pane.jsx)
 </cite>
 
 ## Update Summary
 **Changes Made**
-- Added documentation for the new leadsAPI module that handles order booking leads without authentication
-- Enhanced error handling documentation to include improved response robustness patterns
-- Updated component examples to show defensive programming practices for handling malformed data
-- Expanded troubleshooting guide with additional scenarios for API response validation
+- Added comprehensive documentation for the new leadsAPI module that handles unauthenticated order booking with keepalive support
+- Enhanced error handling documentation to include improved response robustness patterns and defensive programming practices
+- Updated component examples to show defensive programming practices for handling malformed data from backend services
+- Expanded troubleshooting guide with additional scenarios for API response validation and URL configuration issues
+- Documented enhanced URL handling improvements using the joinUrl helper function
 
 ## Table of Contents
 1. [Introduction](#introduction)
@@ -37,7 +41,7 @@
 ## Introduction
 This document explains the API service layer that powers HTTP communication between the frontend and backend. It covers centralized client configuration, request/response handling, authentication token management, error strategies, and the service methods for authentication, menu operations, order processing, user management, and lead tracking. It also provides guidance on making API calls from components, handling loading and error states, and implementing optimistic updates.
 
-The API layer has been enhanced with improved response robustness across multiple components, including defensive programming patterns to handle malformed data from backend services gracefully.
+The API layer has been enhanced with improved response robustness across multiple components, including defensive programming patterns to handle malformed data from backend services gracefully, and a new public leads API module for unauthenticated order booking with keepalive support.
 
 ## Project Structure
 The integration spans a thin, centralized frontend client and a modular Express backend:
@@ -52,6 +56,9 @@ B["context/AuthContext.jsx<br/>Token & user state"]
 C["pages/Login.jsx<br/>Usage example"]
 D["vite.config.js<br/>Build configuration"]
 E["features/chatbots/components/media-field.jsx<br/>Defensive data handling"]
+F["features/ai-assistant/api.js<br/>Feature-specific API wrapper"]
+G["features/chatbots/api.js<br/>Chatbot API wrapper"]
+H["features/leads/leads-pane.jsx<br/>Lead management UI"]
 end
 subgraph "Backend"
 S["server.js<br/>Express app + routes mount"]
@@ -68,6 +75,9 @@ B --> A
 C --> A
 D --> A
 E --> A
+F --> A
+G --> A
+H --> A
 S --> R1
 S --> R2
 S --> R3
@@ -90,6 +100,9 @@ S --> E
 - [menu.js:1-120](file://biryanibox-backend/routes/menu.js#L1-L120)
 - [users.js:1-307](file://biryanibox-backend/routes/users.js#L1-L307)
 - [media-field.jsx:1-162](file://biryanibox-frontend/src/features/chatbots/components/media-field.jsx#L1-L162)
+- [ai-assistant api.js:1-103](file://biryanibox-frontend/src/features/ai-assistant/api.js#L1-L103)
+- [chatbots api.js:1-66](file://biryanibox-frontend/src/features/chatbots/api.js#L1-L66)
+- [leads-pane.jsx:1-581](file://biryanibox-frontend/src/features/leads/leads-pane.jsx#L1-L581)
 
 **Section sources**
 - [api.js:1-798](file://biryanibox-frontend/src/services/api.js#L1-L798)
@@ -107,7 +120,7 @@ S --> E
   - Listens for global 401 to clear session.
   - Provides login/register/logout/updateUser helpers.
 - Backend middleware:
-  - JWT verification, optional protection for public endpoints, role authorization, and check-in enforcement for staff.
+  - JWT verification, optional protection for public endpoints, role checks, and check-in enforcement for staff.
   - Global error handler mapping common errors to consistent JSON.
 
 Key responsibilities:
@@ -116,6 +129,7 @@ Key responsibilities:
 - Domain services: grouped by feature (auth, menu, orders, users, cart, checkout, leads, etc.).
 - **Enhanced URL handling**: robust base URL normalization and path joining to prevent doubled slashes and ensure consistent routing across different deployment environments.
 - **Improved response robustness**: defensive programming patterns to handle malformed data gracefully, preventing runtime errors when receiving unexpected data structures from backend services.
+- **Public API endpoints**: specialized modules like leadsAPI for unauthenticated operations with background processing support.
 
 **Section sources**
 - [api.js:1-798](file://biryanibox-frontend/src/services/api.js#L1-L798)
@@ -231,6 +245,19 @@ Implementation details:
 - Returns immediately while processing continues in background
 - Integrates with WhatsApp automation system for follow-up communications
 
+```mermaid
+flowchart TD
+A["Guest completes order"] --> B["Call leadsAPI.recordBooking()"]
+B --> C["POST /leads/order-booking with keepalive"]
+C --> D["Server stores lead data"]
+D --> E["Convert order lines to chatbot session note"]
+E --> F["Background processing continues"]
+F --> G["WhatsApp automation integration"]
+```
+
+**Diagram sources**
+- [api.js:191-204](file://biryanibox-frontend/src/services/api.js#L191-L204)
+
 **Section sources**
 - [api.js:191-204](file://biryanibox-frontend/src/services/api.js#L191-L204)
 
@@ -266,8 +293,37 @@ const usable = (Array.isArray(library) ? library : []).filter((asset) => (
 
 This pattern ensures that even if the backend returns malformed data (like a string instead of an array), the component degrades gracefully rather than throwing exceptions.
 
+Additional defensive patterns are used throughout the codebase:
+- OrderContext uses `Array.isArray(res.data) ? res.data : []` for order data validation
+- Chatbots API validates library data with `Array.isArray(value) ? value : []`
+- Leads pane validates incoming data with `Array.isArray(next) ? next : []`
+- Cart page validates restore items with `Array.isArray(data?.restore_items) ? data.restore_items : []`
+
 **Section sources**
 - [media-field.jsx:34-41](file://biryanibox-frontend/src/features/chatbots/components/media-field.jsx#L34-L41)
+- [chatbots api.js:21-27](file://biryanibox-frontend/src/features/chatbots/api.js#L21-L27)
+- [leads-pane.jsx:140-154](file://biryanibox-frontend/src/features/leads/leads-pane.jsx#L140-L154)
+
+### Feature-Specific API Wrappers
+The AI assistant and chatbots features use dedicated API wrapper files that provide feature-specific functionality:
+
+**AI Assistant API Wrapper** (`features/ai-assistant/api.js`):
+- Wraps whatsappAutomationAPI.ai methods with feature-specific logic
+- Provides error reading utilities with fallback messages
+- Handles state management for assistant settings and sources
+- Includes utility functions for fetching runs with pagination
+
+**Chatbots API Wrapper** (`features/chatbots/api.js`):
+- Wraps whatsappAutomationAPI.bots methods with feature-specific logic
+- Provides defensive data handling for media libraries
+- Includes greeting and settings management utilities
+- Implements error reading with contextual fallback messages
+
+These wrappers demonstrate the pattern of creating feature-specific abstractions over the centralized API client while maintaining defensive programming practices.
+
+**Section sources**
+- [ai-assistant api.js:1-103](file://biryanibox-frontend/src/features/ai-assistant/api.js#L1-L103)
+- [chatbots api.js:1-66](file://biryanibox-frontend/src/features/chatbots/api.js#L1-L66)
 
 ### Authentication Context (context/AuthContext.jsx)
 Responsibilities:
@@ -352,6 +408,8 @@ Highlights:
   - AuthContext depends on api.authAPI.
   - Login page uses both AuthContext and api.authAPI.
   - Media-field component demonstrates defensive data handling patterns.
+  - Feature-specific API wrappers (ai-assistant, chatbots) depend on centralized api.js.
+  - Leads pane uses defensive programming patterns for data validation.
 - Backend dependencies:
   - server.js mounts all route modules and middleware.
   - Routes depend on middleware/auth.js for JWT and role checks.
@@ -362,14 +420,17 @@ graph LR
 A["api.js"] --> B["AuthContext.jsx"]
 A --> C["Login.jsx"]
 A --> D["media-field.jsx"]
-E["server.js"] --> F["routes/auth.js"]
-E --> G["routes/orders.js"]
-E --> H["routes/menu.js"]
-E --> I["routes/users.js"]
-E --> J["routes/leads.js"]
-E --> K["middleware/auth.js"]
-E --> L["middleware/errorHandler.js"]
-M["vite.config.js"] --> A
+A --> E["ai-assistant/api.js"]
+A --> F["chatbots/api.js"]
+A --> G["leads-pane.jsx"]
+H["server.js"] --> I["routes/auth.js"]
+H --> J["routes/orders.js"]
+H --> K["routes/menu.js"]
+H --> L["routes/users.js"]
+H --> M["routes/leads.js"]
+H --> N["middleware/auth.js"]
+H --> O["middleware/errorHandler.js"]
+P["vite.config.js"] --> A
 ```
 
 **Diagram sources**
@@ -377,6 +438,9 @@ M["vite.config.js"] --> A
 - [AuthContext.jsx:1-150](file://biryanibox-frontend/src/context/AuthContext.jsx#L1-L150)
 - [Login.jsx:1-276](file://biryanibox-frontend/src/pages/Login.jsx#L1-L276)
 - [media-field.jsx:1-162](file://biryanibox-frontend/src/features/chatbots/components/media-field.jsx#L1-L162)
+- [ai-assistant api.js:1-103](file://biryanibox-frontend/src/features/ai-assistant/api.js#L1-L103)
+- [chatbots api.js:1-66](file://biryanibox-frontend/src/features/chatbots/api.js#L1-L66)
+- [leads-pane.jsx:1-581](file://biryanibox-frontend/src/features/leads/leads-pane.jsx#L1-L581)
 - [vite.config.js:1-55](file://biryanibox-frontend/vite.config.js#L1-L55)
 - [server.js:1-87](file://biryanibox-backend/server.js#L1-L87)
 - [auth.js:1-97](file://biryanibox-backend/middleware/auth.js#L1-L97)
@@ -396,6 +460,7 @@ M["vite.config.js"] --> A
 - **Enhanced URL processing**: The `joinUrl` helper performs string manipulation once per request, minimizing overhead while ensuring reliable URL construction.
 - **Background processing**: The leadsAPI uses keepalive to offload processing to the background, improving perceived performance for users.
 - **Defensive programming**: Type checking and validation patterns add minimal overhead while preventing expensive error recovery scenarios.
+- **Feature-specific wrappers**: Dedicated API wrappers reduce redundant error handling and data validation logic across components.
 
 ## Troubleshooting Guide
 Common issues and resolutions:
@@ -423,6 +488,10 @@ Common issues and resolutions:
   - Symptom: Order bookings not appearing in lead tracking system.
   - Cause: Background processing failures or network timeouts.
   - Action: Check browser console for keepalive errors; verify backend lead processing is running; implement retry logic for critical operations.
+- **Feature API Wrapper Issues**:
+  - Symptom: AI assistant or chatbot features not responding properly.
+  - Cause: Improper error handling in feature-specific API wrappers.
+  - Action: Use the provided `readError` utilities and ensure defensive data validation patterns are implemented.
 
 Error response format:
 - Success: { success: true, data: ... } or { success: true, message: ... }
@@ -439,15 +508,18 @@ Recovery patterns:
 - For optimistic updates, revert local state on error and prompt retry.
 - **Defensive data handling**: Always validate data types before processing, especially when dealing with external API responses.
 - **Graceful degradation**: Components should handle malformed data by showing fallback UI rather than crashing.
+- **Feature isolation**: Use feature-specific API wrappers to contain error handling and maintain separation of concerns.
 
 **Section sources**
 - [api.js:1-798](file://biryanibox-frontend/src/services/api.js#L1-L798)
 - [errorHandler.js:1-23](file://biryanibox-backend/middleware/errorHandler.js#L1-L23)
 - [media-field.jsx:34-41](file://biryanibox-frontend/src/features/chatbots/components/media-field.jsx#L34-L41)
+- [ai-assistant api.js:99-103](file://biryanibox-frontend/src/features/ai-assistant/api.js#L99-L103)
+- [chatbots api.js:62-66](file://biryanibox-frontend/src/features/chatbots/api.js#L62-L66)
 
 ## Conclusion
 The API service layer provides a clean, centralized client with robust error handling, token management, enhanced URL processing capabilities, and improved response robustness. The backend enforces security through JWT, role checks, and check-in requirements, while returning consistent error shapes. Components should handle loading and error states, implement optimistic updates with rollback on failure, and use defensive programming patterns to handle malformed data gracefully.
 
 For production deployments, consider adding retries and caching where appropriate to improve resilience and performance. The new leadsAPI module enables seamless integration with the WhatsApp automation system for capturing order bookings without requiring user authentication, while the enhanced response robustness patterns ensure the application remains stable even when receiving unexpected data structures from backend services.
 
-The combination of robust URL handling, defensive programming practices, and comprehensive error handling creates a resilient API integration layer that can handle various deployment scenarios and data inconsistencies gracefully.
+The combination of robust URL handling, defensive programming practices, comprehensive error handling, and feature-specific API wrappers creates a resilient API integration layer that can handle various deployment scenarios and data inconsistencies gracefully. The enhanced architecture supports both authenticated and unauthenticated workflows while maintaining consistent error handling and data validation patterns throughout the application.

@@ -909,6 +909,13 @@ html.admin-light-body ::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
   overflow-wrap: anywhere;
 }
 
+/* An internal note is our annotation, not a message: narrower than a reply and
+   filled with the warning tint, so a note on our side of the thread is never
+   read as something that went out to the customer. */
+.wa-bubble--note {
+  max-width: min(70%, 520px);
+}
+
 .wa-day {
   display: flex;
   align-items: center;

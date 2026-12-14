@@ -150,10 +150,32 @@ export const CartProvider = ({ children }) => {
     try { await cartAPI.clear(); } catch {}
   };
 
+  // Leave a scanned-table session without losing what was picked: the table's
+  // lines move into the regular online cart, and the device is no longer bound
+  // to that table (so pickup and delivery become available again).
+  const releaseTableSession = useCallback(() => {
+    setCarts(prev => {
+      const from = String(tableNumber || "").trim();
+      if (!from) return prev;
+      const merged = (prev[""] || []).map(line => ({ ...line }));
+      (prev[from] || []).forEach(line => {
+        const id = line._id || line.id;
+        const ex = merged.find(i => (i._id || i.id) === id);
+        if (ex) ex.quantity += line.quantity;
+        else merged.push({ ...line });
+      });
+      const next = { ...prev, "": merged };
+      delete next[from];
+      return next;
+    });
+    setTableNumber("");
+    setTableToken("");
+  }, [tableNumber]);
+
   const total = cart.reduce((sum, item) => sum + (item.price || 0) * item.quantity, 0);
 
   return (
-    <CartContext.Provider value={{ cart, addToCart, removeFromCart, removeLines, clearCart, total, tableNumber, setTableNumber, tableToken, setTableToken, syncing }}>
+    <CartContext.Provider value={{ cart, addToCart, removeFromCart, removeLines, clearCart, total, tableNumber, setTableNumber, tableToken, setTableToken, releaseTableSession, syncing }}>
       {children}
     </CartContext.Provider>
   );

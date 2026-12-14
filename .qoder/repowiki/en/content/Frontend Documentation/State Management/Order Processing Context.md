@@ -21,11 +21,11 @@
 9. [Conclusion](#conclusion)
 
 ## Introduction
-This document explains the order processing state management system centered on the frontend `OrderContext`. It covers the full order lifecycle from creation to completion, status transitions, real-time updates, backend integration, validation, payment flow coordination, and order history tracking. It also shows how components consume order state, handle asynchronous operations, manage UI states, and recover from failures.
+This document explains the order processing state management system centered on the frontend `OrderContext`. It covers the full order lifecycle from creation to completion, status transitions, real-time updates, backend integration, validation, payment flow coordination, and order history tracking. It also shows how components consume order state, handle asynchronous operations, manage UI states, and recover from failures with enhanced error handling for resilient API responses.
 
 ## Project Structure
 The order processing feature spans three main areas:
-- Frontend context that owns order state, menu/ingredient data, coupon logic, and API orchestration.
+- Frontend context that owns order state, menu/ingredient data, coupon logic, and API orchestration with robust error handling.
 - Frontend pages that drive checkout and display live order tracking plus history.
 - Backend routes that enforce business rules, validate orders, compute totals, persist records, and notify staff.
 
@@ -47,41 +47,41 @@ API --> ORD
 ```
 
 **Diagram sources**
-- [OrderContext.jsx:1-290](file://biryanibox-frontend/src/context/OrderContext.jsx#L1-L290)
-- [api.js:110-131](file://biryanibox-frontend/src/services/api.js#L110-L131)
+- [OrderContext.jsx:1-302](file://biryanibox-frontend/src/context/OrderContext.jsx#L1-L302)
+- [api.js:166-189](file://biryanibox-frontend/src/services/api.js#L166-L189)
 - [orders.js:503-791](file://biryanibox-backend/routes/orders.js#L503-L791)
 - [Checkout.jsx:92-122](file://biryanibox-frontend/src/pages/Checkout.jsx#L92-L122)
 - [OrderHistory.jsx:1004-1027](file://biryanibox-frontend/src/pages/OrderHistory.jsx#L1004-L1027)
 
 **Section sources**
-- [OrderContext.jsx:1-290](file://biryanibox-frontend/src/context/OrderContext.jsx#L1-L290)
-- [api.js:1-457](file://biryanibox-frontend/src/services/api.js#L1-L457)
+- [OrderContext.jsx:1-302](file://biryanibox-frontend/src/context/OrderContext.jsx#L1-L302)
+- [api.js:1-798](file://biryanibox-frontend/src/services/api.js#L1-L798)
 - [orders.js:1-1249](file://biryanibox-backend/routes/orders.js#L1-L1249)
 - [Checkout.jsx:1-405](file://biryanibox-frontend/src/pages/Checkout.jsx#L1-L405)
-- [OrderHistory.jsx:1-1200](file://biryanibox-frontend/src/pages/OrderHistory.jsx#L1-L1200)
+- [OrderHistory.jsx:1-1211](file://biryanibox-frontend/src/pages/OrderHistory.jsx#L1-L1211)
 
 ## Core Components
-- OrderProvider (OrderContext): Holds orders, ingredients, menu, coupons, and exposes actions such as createOrder, updateOrderStatus, acknowledgeOrder, deleteOrder, updateOrderEstimate, loadOrders, and financial/reorder helpers. It polls for updates and normalizes backend responses into a consistent shape.
+- OrderProvider (OrderContext): Holds orders, ingredients, menu, coupons, and exposes actions such as createOrder, updateOrderStatus, acknowledgeOrder, deleteOrder, updateOrderEstimate, loadOrders, and financial/reorder helpers. It polls for updates and normalizes backend responses into a consistent shape with enhanced error handling for non-array responses.
 - Checkout page: Collects order type, delivery details, dynamic pricing, reward coupons, and payment method; calls the checkout endpoint and navigates to confirmation.
 - OrderHistory page: Displays active and completed orders with auto-refresh, step visualization per order type, feedback submission, address management, and rewards tracking.
 - API layer: Centralized fetch wrapper with token handling, 401 cleanup, error normalization, and typed endpoints for orders, cart, users, deliveries, loyalty, etc.
 - Backend orders route: Validates input, computes totals, persists orders/items, deducts inventory, notifies staff, enforces role-based status transitions, and returns normalized payloads.
 
 Key responsibilities:
-- State ownership and normalization in OrderContext.
+- State ownership and normalization in OrderContext with defensive array handling.
 - User-facing flows in Checkout and OrderHistory.
 - Business rule enforcement and persistence in backend orders route.
 - Cross-cutting concerns (auth, errors, polling) in api.js and OrderContext.
 
 **Section sources**
-- [OrderContext.jsx:6-290](file://biryanibox-frontend/src/context/OrderContext.jsx#L6-L290)
+- [OrderContext.jsx:6-302](file://biryanibox-frontend/src/context/OrderContext.jsx#L6-L302)
 - [Checkout.jsx:13-122](file://biryanibox-frontend/src/pages/Checkout.jsx#L13-L122)
 - [OrderHistory.jsx:16-254](file://biryanibox-frontend/src/pages/OrderHistory.jsx#L16-L254)
 - [api.js:25-69](file://biryanibox-frontend/src/services/api.js#L25-L69)
 - [orders.js:83-104](file://biryanibox-backend/routes/orders.js#L83-L104)
 
 ## Architecture Overview
-The system coordinates between UI, context, API, and backend services. The OrderContext is the single source of truth for orders and related data in the frontend. It orchestrates API calls, maintains local state, and provides hooks/actions to components.
+The system coordinates between UI, context, API, and backend services. The OrderContext is the single source of truth for orders and related data in the frontend. It orchestrates API calls, maintains local state, and provides hooks/actions to components with enhanced resilience against malformed API responses.
 
 ```mermaid
 sequenceDiagram
@@ -108,7 +108,7 @@ C->>C : clearCart(), navigate to confirmation
 **Diagram sources**
 - [Checkout.jsx:92-122](file://biryanibox-frontend/src/pages/Checkout.jsx#L92-L122)
 - [OrderContext.jsx:121-171](file://biryanibox-frontend/src/context/OrderContext.jsx#L121-L171)
-- [api.js:110-131](file://biryanibox-frontend/src/services/api.js#L110-L131)
+- [api.js:166-189](file://biryanibox-frontend/src/services/api.js#L166-L189)
 - [orders.js:503-791](file://biryanibox-backend/routes/orders.js#L503-L791)
 
 ## Detailed Component Analysis
@@ -116,9 +116,9 @@ C->>C : clearCart(), navigate to confirmation
 ### OrderContext: State and Lifecycle Management
 Responsibilities:
 - Load menu and ingredients once at startup.
-- Load orders based on user role (customer vs staff), with periodic polling.
+- Load orders based on user role (customer vs staff), with periodic polling and enhanced error handling.
 - Provide createOrder, updateOrderStatus, acknowledgeOrder, deleteOrder, updateOrderEstimate, and utility functions.
-- Normalize backend responses via normalizeOrder.
+- Normalize backend responses via normalizeOrder with defensive array handling.
 - Manage local coupons and customer notification banner.
 
 Lifecycle highlights:
@@ -127,6 +127,10 @@ Lifecycle highlights:
 - Creation: builds payload, calls ordersAPI.create, inserts new order at top, sets isNew flag, shows customer notification, refreshes ingredients.
 - Status updates: merges server response or falls back to optimistic update, clears isNew.
 - Estimate nudging: optimistic delta then confirm with server; roll back on failure by reloading orders.
+
+Enhanced Error Handling:
+- Non-array responses from ordersAPI.history and ordersAPI.getAll are safely handled by defaulting to empty arrays, preventing crashes when backend returns unexpected data types.
+- Array.isArray() checks ensure that even if the API returns null, undefined, or an object instead of an array, the UI remains stable and displays an empty order list rather than throwing errors.
 
 ```mermaid
 flowchart TD
@@ -239,6 +243,9 @@ Real-time behavior:
 - Filters active orders by status and order type.
 - History tab shows paid/cancelled/delivered orders.
 
+Enhanced Resilience:
+- The underlying OrderContext now includes defensive array handling for API responses, ensuring that even if the backend returns unexpected data types, the order history page continues to function without crashing.
+
 ```mermaid
 flowchart TD
 HStart(["OrderHistory mount"]) --> Fetch["ordersAPI.history(uid)"]
@@ -260,7 +267,7 @@ AutoRefresh --> Fetch
 - [OrderHistory.jsx:1194-1200](file://biryanibox-frontend/src/pages/OrderHistory.jsx#L1194-L1200)
 
 ## Dependency Analysis
-- OrderContext depends on api.js for all network calls and uses normalizeOrder to standardize shapes.
+- OrderContext depends on api.js for all network calls and uses normalizeOrder to standardize shapes with enhanced error handling for non-array responses.
 - Checkout depends on api.js checkout endpoints and navigates based on results.
 - OrderHistory depends on api.js orders endpoints and implements its own polling strategy.
 - Backend orders route depends on Prisma models, notification utilities, and optional delivery pricing service.
@@ -274,13 +281,13 @@ API --> ORD["orders.js"]
 ```
 
 **Diagram sources**
-- [OrderContext.jsx:1-290](file://biryanibox-frontend/src/context/OrderContext.jsx#L1-L290)
-- [api.js:110-131](file://biryanibox-frontend/src/services/api.js#L110-L131)
+- [OrderContext.jsx:1-302](file://biryanibox-frontend/src/context/OrderContext.jsx#L1-L302)
+- [api.js:166-189](file://biryanibox-frontend/src/services/api.js#L166-L189)
 - [orders.js:1-1249](file://biryanibox-backend/routes/orders.js#L1-L1249)
 
 **Section sources**
-- [OrderContext.jsx:1-290](file://biryanibox-frontend/src/context/OrderContext.jsx#L1-L290)
-- [api.js:1-457](file://biryanibox-frontend/src/services/api.js#L1-L457)
+- [OrderContext.jsx:1-302](file://biryanibox-frontend/src/context/OrderContext.jsx#L1-L302)
+- [api.js:1-798](file://biryanibox-frontend/src/services/api.js#L1-L798)
 - [orders.js:1-1249](file://biryanibox-backend/routes/orders.js#L1-L1249)
 
 ## Performance Considerations
@@ -294,8 +301,8 @@ API --> ORD["orders.js"]
 - Fallbacks:
   - Menu loads from mock data when backend is unavailable.
   - Financial metrics fall back to local computed values if API fails.
-
-[No sources needed since this section provides general guidance]
+- Enhanced resilience:
+  - Non-array API responses are safely handled by defaulting to empty arrays, preventing UI crashes and maintaining application stability.
 
 ## Troubleshooting Guide
 Common issues and resolutions:
@@ -311,18 +318,20 @@ Common issues and resolutions:
   - Backend enforces roles and zones; verify user role and table assignment before calling updateStatus.
 - Delivery pricing failures:
   - Fallback to estimated fee; inform user and allow retry.
+- Malformed API responses:
+  - Enhanced error handling in OrderContext safely handles non-array responses by defaulting to empty arrays, preventing crashes in order lists and dashboards.
 
 Debugging tips:
 - Inspect normalized order shape via normalizeOrder to ensure UI fields are present.
 - Check backend logs for notification and inventory deduction steps.
 - Use browser devtools to inspect fetch requests and responses through api.js.
+- Verify that Array.isArray() checks are working correctly for API responses that might return unexpected data types.
 
 **Section sources**
 - [api.js:25-69](file://biryanibox-frontend/src/services/api.js#L25-L69)
 - [orders.js:547-591](file://biryanibox-backend/routes/orders.js#L547-L591)
 - [orders.js:868-940](file://biryanibox-backend/routes/orders.js#L868-L940)
+- [OrderContext.jsx:80-89](file://biryanibox-frontend/src/context/OrderContext.jsx#L80-L89)
 
 ## Conclusion
-The OrderContext serves as the central hub for order state, coordinating creation, updates, and real-time synchronization with the backend. Combined with Checkout and OrderHistory, it delivers a cohesive order lifecycle experience: validation, payment coordination, live tracking, and history. Robust error handling, role-based transitions, and optimistic updates ensure resilience and responsiveness across the system.
-
-[No sources needed since this section summarizes without analyzing specific files]
+The OrderContext serves as the central hub for order state, coordinating creation, updates, and real-time synchronization with the backend. Combined with Checkout and OrderHistory, it delivers a cohesive order lifecycle experience: validation, payment coordination, live tracking, and history. Robust error handling, role-based transitions, optimistic updates, and enhanced resilience against malformed API responses ensure reliability and responsiveness across the system. The defensive array handling for API responses makes the application more resilient to backend inconsistencies while maintaining a smooth user experience.

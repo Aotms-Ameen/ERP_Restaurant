@@ -23,7 +23,7 @@ import {
   menuAPI, cateringAPI, leavesAPI, deliveryAPI, budgetAPI, wasteAPI,
 } from '../services/api';
 import POS from '../components/POS';
-import WhatsAppAutomation from '../components/whatsapp/WhatsAppAutomation';
+import WhatsAppAutomation, { AUTOMATION_SUBS } from '../components/whatsapp/WhatsAppAutomation';
 import TableQRModal, { TableQRThumb } from '../components/TableQR';
 import { SpiceMeter, SpicePicker } from '../components/SpiceMeter';
 import { resolveMenuImage } from '../utils/menuImage';
@@ -70,7 +70,12 @@ const formatTableLabel = (raw) => {
 };
 
 // ─── Sidebar ─────────────────────────────────────────────────────────────────
-const Sidebar = React.memo(({ activeTab, setActiveTab, user, unreadAnnouncements, onLogout, waiterTableNumbers, open, onClose }) => {
+// The ten WhatsApp Automation screens come from the module itself
+// (AUTOMATION_SUBS), so the sidebar and the pane router can never disagree
+// about which sections exist. Listing them here — under the module, not as a
+// second nav inside the page — is what keeps the sidebar the single place that
+// says where you are, and leaves the pane its full width.
+const Sidebar = React.memo(({ activeTab, setActiveTab, waSub, onWaSub, user, unreadAnnouncements, onLogout, waiterTableNumbers, open, onClose }) => {
   // No hooks that subscribe to external contexts — keeps memo effective
   // logout and navigate are passed in as a stable callback from Dashboard
 
@@ -159,12 +164,15 @@ const Sidebar = React.memo(({ activeTab, setActiveTab, user, unreadAnnouncements
               <div className="ml-3 pl-1.5 border-l border-slate-200/80 space-y-0.5">
                 {section.items.map(item => {
                   const isActive = activeTab === item.id;
+                  const isModule = item.id === 'automation';
                   return (
+                    <React.Fragment key={item.id}>
                     <button
-                      key={item.id}
                       type="button"
                       onClick={() => handleNav(item.id)}
                       aria-current={isActive ? 'page' : undefined}
+                      aria-expanded={isModule ? isActive : undefined}
+                      aria-controls={isModule ? 'wa-subnav' : undefined}
                       className={`w-full flex items-center justify-between gap-3 px-3 py-2 rounded-xl text-[13px] font-medium tracking-normal transition-colors ${
                         isActive
                           ? 'bg-[color:var(--gl-accent-soft)] text-[color:var(--gl-accent-hover)]'
@@ -179,6 +187,39 @@ const Sidebar = React.memo(({ activeTab, setActiveTab, user, unreadAnnouncements
                         <span className="bg-rose-500 text-white text-[9px] px-1.5 py-0.5 rounded-full font-bold admin-on-solid">{unreadAnnouncements}</span>
                       )}
                     </button>
+
+                    {/* The whole module row is the control: clicking anywhere on
+                        it opens the module and unfolds its ten screens beneath
+                        it, and leaving for another section folds them away. */}
+                    {isModule && isActive && (
+                      <div id="wa-subnav" className="relative ml-5 mt-1 mb-1.5 space-y-px pl-3">
+                        {/* A hairline that starts under the parent's icon and
+                            stops at the last row, so the ten screens read as a
+                            branch of that row rather than a second sidebar. */}
+                        <span aria-hidden="true" className="absolute left-0 top-1 bottom-1 w-px bg-slate-200" />
+                        {AUTOMATION_SUBS.map(entry => {
+                          const SubIcon = entry.icon;
+                          const subActive = waSub === entry.id;
+                          return (
+                            <button
+                              key={entry.id}
+                              type="button"
+                              onClick={() => onWaSub(entry.id)}
+                              aria-current={subActive ? 'page' : undefined}
+                              className={`w-full flex items-center gap-2.5 px-2 py-1 rounded-lg text-[12px] leading-5 transition-colors ${
+                                subActive
+                                  ? 'bg-white text-[color:var(--gl-accent-hover)] font-semibold border border-[color:var(--gl-accent-line)]'
+                                  : 'text-slate-500 font-medium border border-transparent hover:bg-slate-100 hover:text-slate-800'
+                              }`}
+                            >
+                              <SubIcon size={14} strokeWidth={1.9} className={subActive ? 'text-[color:var(--gl-accent)] shrink-0' : 'text-slate-400 shrink-0'} />
+                              <span className="truncate">{entry.label}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                    </React.Fragment>
                   );
                 })}
               </div>
@@ -10489,6 +10530,14 @@ const navigate = useNavigate();
     try { localStorage.setItem(`bb_dashboard_tab_${user.role}`, tab); } catch {}
   }, [user.role, setSearchParams]);
 
+  // A section under WhatsApp Automation: same tab, different `sub`. Kept in a
+  // stable callback because the sidebar is memoised.
+  const handleWaSub = useCallback((sub) => {
+    setActiveTab('automation');
+    setSearchParams({ tab: 'automation', sub }, { replace: false });
+    try { localStorage.setItem(`bb_dashboard_tab_${user.role}`, 'automation'); } catch {}
+  }, [user.role, setSearchParams]);
+
   // Sync tab when browser navigates back/forward
   const _urlTab = searchParams.get('tab');
   React.useEffect(() => {
@@ -10510,7 +10559,7 @@ const navigate = useNavigate();
 
   return (
     <div className="min-h-screen bg-[#F8FAFC] text-slate-900 flex admin-shell">
-      <Sidebar activeTab={activeTab} setActiveTab={handleTabChange} user={user} unreadAnnouncements={unreadAnnouncements} onLogout={handleLogout} waiterTableNumbers={waiterTableNumbers} open={sidebarOpen} onClose={() => setSidebarOpen(false)} />
+      <Sidebar activeTab={activeTab} setActiveTab={handleTabChange} waSub={searchParams.get('sub') || 'overview'} onWaSub={handleWaSub} user={user} unreadAnnouncements={unreadAnnouncements} onLogout={handleLogout} waiterTableNumbers={waiterTableNumbers} open={sidebarOpen} onClose={() => setSidebarOpen(false)} />
       <div className="flex-1 md:ml-64 flex flex-col min-h-screen min-w-0 bg-[#F8FAFC]">
         <Header title={profileViewUser ? `${profileViewUser.name || 'Staff'} — Profile` : (TITLE_MAP[activeTab] || '')} onRefresh={handleRefresh} loading={refreshing} onMenuToggle={() => setSidebarOpen(o => !o)} />
         <main className="flex-1 overflow-y-auto px-4 sm:px-6 lg:px-8 py-4 sm:py-6">
@@ -10676,7 +10725,7 @@ const navigate = useNavigate();
               <MotionDiv key="automation" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
                 <WhatsAppAutomation
                   initialSub={searchParams.get('sub') || 'overview'}
-                  onSubChange={(sub) => setSearchParams({ tab: 'automation', sub })}
+                  onSubChange={handleWaSub}
                 />
               </MotionDiv>
             )}

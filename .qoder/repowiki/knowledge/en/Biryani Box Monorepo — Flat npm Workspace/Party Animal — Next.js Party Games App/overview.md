@@ -1,0 +1,1 @@
+A single-screen party-games app (Truth or Dare, Animal Race, Dragon Gate) built on Next.js 16 App Router with Vercel Functions and a Neon Postgres backend.

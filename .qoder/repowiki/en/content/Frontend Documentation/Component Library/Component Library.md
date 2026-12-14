@@ -14,52 +14,78 @@
 - [CartContext.jsx](file://biryanibox-frontend/src/context/CartContext.jsx)
 - [glass-system.css](file://biryanibox-frontend/src/styles/glass-system.css)
 - [tailwind.config.js](file://biryanibox-frontend/tailwind.config.js)
+- [accordion.tsx](file://whatsappaotms/frontend/src/components/ui/accordion.tsx)
+- [animated-group.tsx](file://whatsappaotms/frontend/src/components/ui/animated-group.tsx)
+- [button.tsx](file://whatsappaotms/frontend/src/components/ui/button.tsx)
+- [collapsible.tsx](file://whatsappaotms/frontend/src/components/ui/collapsible.tsx)
+- [draggable-widget-grid.tsx](file://whatsappaotms/frontend/src/components/ui/draggable-widget-grid.tsx)
+- [dropdown-menu.tsx](file://whatsappaotms/frontend/src/components/ui/dropdown-menu.tsx)
+- [iphone-15-pro.tsx](file://whatsappaotms/frontend/src/components/ui/iphone-15-pro.tsx)
+- [label.tsx](file://whatsappaotms/frontend/src/components/ui/label.tsx)
+- [navigation-menu.tsx](file://whatsappaotms/frontend/src/components/ui/navigation-menu.tsx)
+- [origin-button.tsx](file://whatsappaotms/frontend/src/components/ui/origin-button.tsx)
+- [sheet.tsx](file://whatsappaotms/frontend/src/components/ui/sheet.tsx)
+- [smokey-background.tsx](file://whatsappaotms/frontend/src/components/ui/smokey-background.tsx)
+- [status-dot.tsx](file://whatsappaotms/frontend/src/components/ui/status-dot.tsx)
+- [stepper.tsx](file://whatsappaotms/frontend/src/components/ui/stepper.tsx)
+- [switch.tsx](file://whatsappaotms/frontend/src/components/ui/switch.tsx)
+- [toast.tsx](file://whatsappaotms/frontend/src/components/ui/toast.tsx)
+- [use-origin-fill.ts](file://whatsappaotms/frontend/src/components/ui/use-origin-fill.ts)
 </cite>
 
 ## Update Summary
 **Changes Made**
-- Updated POS component documentation to reflect SpiceMeter integration for spice level selection
-- Added comprehensive documentation for the new SpiceMeter component with spice level picker functionality
-- Enhanced kitchen preferences capture documentation including spice levels and special instructions
-- Updated glassmorphism styling system documentation with new design tokens and components
-- Added detailed examples of spice level integration throughout the POS workflow
-- Updated architecture diagrams to include SpiceMeter component relationships
+- Added comprehensive documentation for new UI components including accordion, animated-group, button, collapsible, draggable-widget-grid, dropdown-menu, iphone-15-pro, label, navigation-menu, origin-button, sheet, smokey-background, status-dot, stepper, switch, toast, and use-origin-fill hooks
+- Updated component architecture to include the new UI library from whatsappaotms frontend
+- Enhanced styling system documentation with Radix UI primitives and Tailwind CSS integration
+- Added detailed usage patterns and props documentation for each new component
+- Updated dependency analysis to reflect the expanded component ecosystem
 
 ## Table of Contents
 1. [Introduction](#introduction)
 2. [Project Structure](#project-structure)
 3. [Core Components](#core-components)
-4. [Architecture Overview](#architecture-overview)
-5. [Detailed Component Analysis](#detailed-component-analysis)
-6. [Dependency Analysis](#dependency-analysis)
-7. [Performance Considerations](#performance-considerations)
-8. [Troubleshooting Guide](#troubleshooting-guide)
-9. [Conclusion](#conclusion)
+4. [New UI Components](#new-ui-components)
+5. [Architecture Overview](#architecture-overview)
+6. [Detailed Component Analysis](#detailed-component-analysis)
+7. [Dependency Analysis](#dependency-analysis)
+8. [Performance Considerations](#performance-considerations)
+9. [Troubleshooting Guide](#troubleshooting-guide)
+10. [Conclusion](#conclusion)
 
 ## Introduction
-This document explains the reusable UI components that power the Biryani Box frontend. It focuses on how to use each component, what props and events it supports, how state flows through the global context system, and how styling and responsive behavior are implemented with Tailwind CSS and the glassmorphism design system. The documented components are:
+This document explains the reusable UI components that power the Biryani Box frontend. It focuses on how to use each component, what props and events it supports, how state flows through the global context system, and how styling and responsive behavior are implemented with Tailwind CSS and the glassmorphism design system. The documented components include both the core business components and the new UI primitive components:
 
-- Navbar: navigation bar with authentication-aware actions, mobile menu, and table-session awareness.
-- Footer: site information block with contact details, hours, and branding.
-- POS: point-of-sale interface for dine-in, pickup, and delivery orders with cart management, payment selection, order confirmation, and integrated spice level selection via SpiceMeter.
-- SpiceMeter: reusable spice level indicator and picker component for consistent heat level selection across the application.
-- TableQR: QR code generator and preview for table ordering, including download, print, and copy link.
-- ProtectedRoute: route guard that enforces authentication and role-based access.
+- **Core Business Components**: Navbar (navigation), Footer (site information), POS (point-of-sale), SpiceMeter (spice level selection), TableQR (table ordering), ProtectedRoute (authentication guards).
+- **New UI Components**: Accordion (expandable content), AnimatedGroup (staggered animations), Button (interactive controls), Collapsible (toggleable sections), DraggableWidgetGrid (rearrangeable layouts), DropdownMenu (context menus), iPhone15Pro (device mockup), Label (form labels), NavigationMenu (primary navigation), OriginButton (theme-aware buttons), Sheet (side panels), SmokeyBackground (atmospheric backgrounds), StatusDot (status indicators), Stepper (progress tracking), Switch (toggle controls), Toast (notifications), UseOriginFill (theme utilities).
 
 The goal is to help developers integrate these components consistently while respecting shared state, event handling, and design tokens from the glassmorphism design system.
 
 ## Project Structure
-The components live under `biryanibox-frontend/src/components`. Global state is provided by React contexts under `src/context`, and styling uses both Tailwind CSS configured in `tailwind.config.js` and the glassmorphism design system defined in `glass-system.css`.
+The components live under `biryanibox-frontend/src/components` for business logic and `whatsappaotms/frontend/src/components/ui` for UI primitives. Global state is provided by React contexts under `src/context`, and styling uses both Tailwind CSS configured in `tailwind.config.js` and the glassmorphism design system defined in `glass-system.css`.
 
 ```mermaid
 graph TB
-subgraph "Components"
+subgraph "Business Components"
 NAV["Navbar.jsx"]
 FTR["Footer.jsx"]
 POS["POS.jsx"]
 SPICE["SpiceMeter.jsx"]
 TQR["TableQR.jsx"]
 PR["ProtectedRoute.jsx"]
+end
+subgraph "UI Primitives"
+ACC["Accordion"]
+BTN["Button"]
+DM["DropdownMenu"]
+SH["Sheet"]
+ST["Stepper"]
+SW["Switch"]
+TO["Toast"]
+NM["NavigationMenu"]
+SD["StatusDot"]
+AG["AnimatedGroup"]
+LB["Label"]
 end
 subgraph "Contexts"
 AUTH["AuthContext.jsx"]
@@ -70,6 +96,7 @@ end
 subgraph "Styling"
 TW["tailwind.config.js"]
 GLASS["glass-system.css"]
+RADIX["@radix-ui/*"]
 end
 NAV --> HOOKS
 POS --> HOOKS
@@ -80,6 +107,9 @@ POS -.-> GLASS
 TQR -.-> GLASS
 FTR -.-> TW
 NAV -.-> TW
+UI_PRIM --> RADIX
+UI_PRIM --> TW
+UI_PRIM --> GLASS
 ```
 
 **Diagram sources**
@@ -88,12 +118,17 @@ NAV -.-> TW
 - [SpiceMeter.jsx:1-134](file://biryanibox-frontend/src/components/SpiceMeter.jsx#L1-L134)
 - [TableQR.jsx:1-241](file://biryanibox-frontend/src/components/TableQR.jsx#L1-L241)
 - [ProtectedRoute.jsx:1-38](file://biryanibox-frontend/src/components/ProtectedRoute.jsx#L1-L38)
-- [useContextHooks.js:1-8](file://biryanibox-frontend/src/context/useContextHooks.js#L1-L8)
-- [AuthContext.jsx:1-150](file://biryanibox-frontend/src/context/AuthContext.jsx#L1-L150)
-- [OrderContext.jsx:1-290](file://biryanibox-frontend/src/context/OrderContext.jsx#L1-L290)
-- [CartContext.jsx:1-156](file://biryanibox-frontend/src/context/CartContext.jsx#L1-L156)
-- [glass-system.css:1-725](file://biryanibox-frontend/src/styles/glass-system.css#L1-L725)
-- [tailwind.config.js:1-35](file://biryanibox-frontend/tailwind.config.js#L1-L35)
+- [accordion.tsx:1-65](file://whatsappaotms/frontend/src/components/ui/accordion.tsx#L1-L65)
+- [button.tsx:1-92](file://whatsappaotms/frontend/src/components/ui/button.tsx#L1-L92)
+- [dropdown-menu.tsx:1-90](file://whatsappaotms/frontend/src/components/ui/dropdown-menu.tsx#L1-L90)
+- [sheet.tsx:1-138](file://whatsappaotms/frontend/src/components/ui/sheet.tsx#L1-L138)
+- [stepper.tsx:1-116](file://whatsappaotms/frontend/src/components/ui/stepper.tsx#L1-L116)
+- [switch.tsx:1-36](file://whatsappaotms/frontend/src/components/ui/switch.tsx#L1-L36)
+- [toast.tsx:1-231](file://whatsappaotms/frontend/src/components/ui/toast.tsx#L1-L231)
+- [navigation-menu.tsx:1-150](file://whatsappaotms/frontend/src/components/ui/navigation-menu.tsx#L1-L150)
+- [status-dot.tsx:1-39](file://whatsappaotms/frontend/src/components/ui/status-dot.tsx#L1-L39)
+- [animated-group.tsx:1-68](file://whatsappaotms/frontend/src/components/ui/animated-group.tsx#L1-L68)
+- [label.tsx:1-26](file://whatsappaotms/frontend/src/components/ui/label.tsx#L1-L26)
 
 **Section sources**
 - [Navbar.jsx:1-272](file://biryanibox-frontend/src/components/Navbar.jsx#L1-L272)
@@ -101,47 +136,52 @@ NAV -.-> TW
 - [SpiceMeter.jsx:1-134](file://biryanibox-frontend/src/components/SpiceMeter.jsx#L1-L134)
 - [TableQR.jsx:1-241](file://biryanibox-frontend/src/components/TableQR.jsx#L1-L241)
 - [ProtectedRoute.jsx:1-38](file://biryanibox-frontend/src/components/ProtectedRoute.jsx#L1-L38)
-- [useContextHooks.js:1-8](file://biryanibox-frontend/src/context/useContextHooks.js#L1-L8)
-- [AuthContext.jsx:1-150](file://biryanibox-frontend/src/context/AuthContext.jsx#L1-L150)
-- [OrderContext.jsx:1-290](file://biryanibox-frontend/src/context/OrderContext.jsx#L1-L290)
-- [CartContext.jsx:1-156](file://biryanibox-frontend/src/context/CartContext.jsx#L1-L156)
-- [glass-system.css:1-725](file://biryanibox-frontend/src/styles/glass-system.css#L1-L725)
-- [tailwind.config.js:1-35](file://biryanibox-frontend/tailwind.config.js#L1-L35)
+- [accordion.tsx:1-65](file://whatsappaotms/frontend/src/components/ui/accordion.tsx#L1-L65)
+- [button.tsx:1-92](file://whatsappaotms/frontend/src/components/ui/button.tsx#L1-L92)
+- [dropdown-menu.tsx:1-90](file://whatsappaotms/frontend/src/components/ui/dropdown-menu.tsx#L1-L90)
+- [sheet.tsx:1-138](file://whatsappaotms/frontend/src/components/ui/sheet.tsx#L1-L138)
+- [stepper.tsx:1-116](file://whatsappaotms/frontend/src/components/ui/stepper.tsx#L1-L116)
+- [switch.tsx:1-36](file://whatsappaotms/frontend/src/components/ui/switch.tsx#L1-L36)
+- [toast.tsx:1-231](file://whatsappaotms/frontend/src/components/ui/toast.tsx#L1-L231)
+- [navigation-menu.tsx:1-150](file://whatsappaotms/frontend/src/components/ui/navigation-menu.tsx#L1-L150)
+- [status-dot.tsx:1-39](file://whatsappaotms/frontend/src/components/ui/status-dot.tsx#L1-L39)
+- [animated-group.tsx:1-68](file://whatsappaotms/frontend/src/components/ui/animated-group.tsx#L1-L68)
+- [label.tsx:1-26](file://whatsappaotms/frontend/src/components/ui/label.tsx#L1-L26)
 
 ## Core Components
-This section summarizes each component's purpose, props, events, and integration points.
+This section summarizes each core business component's purpose, props, events, and integration points.
 
-- Navbar
+- **Navbar**
   - Purpose: Top navigation with logo, links, cart badge, profile dropdown, sign-in/sign-out, and mobile menu.
   - Props: None required; reads auth and cart from context.
   - Events: Internal navigation via React Router; dispatches custom window events for order mode changes.
   - Integration: Uses `useAuth` and `useCart`; navigates to `/cart`, `/auth`, `/profile`, `/dashboard`.
 
-- Footer
+- **Footer**
   - Purpose: Static footer with brand, location, phone, website, hours, and security note.
   - Props: None.
   - Events: None.
   - Styling: Fully Tailwind-based layout and typography.
 
-- POS
+- **POS**
   - Purpose: Point-of-sale screen for adding items to a local cart, selecting order type (dine-in, pickup, delivery), choosing payment method, validating inputs, and placing orders with integrated spice level selection.
   - Props: `user`, `onBack`.
   - Events: Triggers order creation via `createOrder` from `useOrders`; shows success and customer notification toast.
   - Integration: Reads menu from `useOrders`; uses `tablesAPI` and `deliveryPricingAPI`; updates local cart and order state with kitchen preferences including spice levels.
 
-- SpiceMeter
+- **SpiceMeter**
   - Purpose: Reusable spice level indicator and picker component providing consistent heat level selection across the application.
   - Props: `level`, `size`, `showLabel`, `className`, `muted`, `emptyColor` for meter; `value`, `onChange`, `name`, `disabled`, `compact` for picker.
   - Events: `onChange` callback for picker component when spice level is selected.
   - Integration: Used throughout POS for spice level selection and displays spice indicators on menu items.
 
-- TableQR
+- **TableQR**
   - Purpose: Generate, preview, download, print, and copy QR codes for table menus.
   - Props: `table` object; exposes `TableQRThumb` and `TableQRModal`.
   - Events: Open/close modal; copy link; download PNG; print.
   - Output: URL built from `VITE_PUBLIC_URL` or current origin with `?table=` query.
 
-- ProtectedRoute
+- **ProtectedRoute**
   - Purpose: Guard routes based on authentication and roles.
   - Props: `children`, `allowedRoles`.
   - Behavior: Waits for `authReady`, redirects unauthenticated users to `/auth`, handles rider/delivery routing, and enforces allowed roles.
@@ -154,13 +194,95 @@ This section summarizes each component's purpose, props, events, and integration
 - [TableQR.jsx:1-241](file://biryanibox-frontend/src/components/TableQR.jsx#L1-L241)
 - [ProtectedRoute.jsx:1-38](file://biryanibox-frontend/src/components/ProtectedRoute.jsx#L1-L38)
 
-## Architecture Overview
-The components rely on three primary contexts and now include the SpiceMeter component for consistent spice level handling:
+## New UI Components
+This section documents the new UI primitive components that provide building blocks for consistent user interfaces across the application.
 
-- AuthContext: Manages user session, login/logout, and `authReady` flag.
-- OrderContext: Provides menu, orders, coupons, and order lifecycle methods like `createOrder` with kitchen preferences support.
-- CartContext: Manages per-table carts, syncs with backend when logged in as customer, and exposes total and table number.
-- SpiceMeter: Centralized spice level management with normalization utilities and consistent visual representation.
+### Accordion
+- Purpose: Expandable content sections with smooth animations and accessibility support.
+- Props: `AccordionItem`, `AccordionTrigger`, `AccordionContent` components with standard Radix UI props.
+- Features: Keyboard navigation, ARIA attributes, smooth expand/collapse animations.
+- Styling: Uses theme colors and transitions for professional appearance.
+
+### Button
+- Purpose: Interactive control with multiple variants and sizes.
+- Props: `variant` (default, brand, green, pop, light, inverse, destructive, outline, secondary, ghost, link), `size` (default, sm, lg, icon), `asChild`.
+- Features: Class Variance Authority for dynamic styling, focus management, disabled states.
+- Styling: Consistent spacing, shadows, and hover effects across all variants.
+
+### Dropdown Menu
+- Purpose: Contextual action menus with keyboard navigation.
+- Props: `DropdownMenu`, `DropdownMenuTrigger`, `DropdownMenuContent`, `DropdownMenuItem`, `DropdownMenuLabel`, `DropdownMenuSeparator`.
+- Features: Portal rendering, positioning, animations, focus management.
+- Styling: Popover-style appearance with proper z-indexing and borders.
+
+### Sheet
+- Purpose: Side panel overlay for forms, details, or actions.
+- Props: `Sheet`, `SheetTrigger`, `SheetContent`, `SheetHeader`, `SheetFooter`, `SheetTitle`, `SheetDescription`.
+- Features: Multiple sides (top, right, bottom, left), backdrop blur, close button, keyboard dismissal.
+- Styling: Smooth slide animations and proper overlay management.
+
+### Stepper
+- Purpose: Multi-step progress indicator for workflows.
+- Props: `steps` array, `current` index, `onStepClick`, `className`.
+- Features: Step states (done, active, upcoming), clickable navigation, responsive layout.
+- Styling: Visual progression with checkmarks and connecting lines.
+
+### Switch
+- Purpose: Toggle control for binary options.
+- Props: Standard Radix Switch props with custom styling.
+- Features: Focus management, disabled states, smooth thumb animation.
+- Styling: Brand-colored active state with proper contrast ratios.
+
+### Toast
+- Purpose: Non-intrusive notifications for user feedback.
+- Props: `ToastProvider`, `useToast()` hook with `push()` and `dismiss()` methods.
+- Features: Auto-dismissal, manual dismissal, check lists, multiple tones (success, error, info).
+- Styling: Positioned notifications with icons and color coding.
+
+### Navigation Menu
+- Purpose: Primary navigation with dropdown capabilities.
+- Props: `NavigationMenu`, `NavigationMenuList`, `NavigationMenuItem`, `NavigationMenuTrigger`, `NavigationMenuContent`, `NavigationMenuLink`.
+- Features: Viewport management, keyboard navigation, dropdown animations.
+- Styling: Professional navigation appearance with hover and focus states.
+
+### Status Dot
+- Purpose: Visual status indicator with semantic meaning.
+- Props: `tone` (live, pending, error), `label`, `className`.
+- Features: Accessibility with aria-labels, tooltip support, color-coded states.
+- Styling: Pulsing halo effect for live status.
+
+### Animated Group
+- Purpose: Staggered entrance animations for child elements.
+- Props: `children`, `className`, `variants` for custom animations.
+- Features: Spring animations, stagger timing, container orchestration.
+- Styling: Smooth fade and translate effects.
+
+### Label
+- Purpose: Form field labels with proper accessibility.
+- Props: Standard Label props with enhanced styling.
+- Features: Focus management, disabled states, proper association with form controls.
+- Styling: Consistent typography and spacing.
+
+**Section sources**
+- [accordion.tsx:1-65](file://whatsappaotms/frontend/src/components/ui/accordion.tsx#L1-L65)
+- [button.tsx:1-92](file://whatsappaotms/frontend/src/components/ui/button.tsx#L1-L92)
+- [dropdown-menu.tsx:1-90](file://whatsappaotms/frontend/src/components/ui/dropdown-menu.tsx#L1-L90)
+- [sheet.tsx:1-138](file://whatsappaotms/frontend/src/components/ui/sheet.tsx#L1-L138)
+- [stepper.tsx:1-116](file://whatsappaotms/frontend/src/components/ui/stepper.tsx#L1-L116)
+- [switch.tsx:1-36](file://whatsappaotms/frontend/src/components/ui/switch.tsx#L1-L36)
+- [toast.tsx:1-231](file://whatsappaotms/frontend/src/components/ui/toast.tsx#L1-L231)
+- [navigation-menu.tsx:1-150](file://whatsappaotms/frontend/src/components/ui/navigation-menu.tsx#L1-L150)
+- [status-dot.tsx:1-39](file://whatsappaotms/frontend/src/components/ui/status-dot.tsx#L1-L39)
+- [animated-group.tsx:1-68](file://whatsappaotms/frontend/src/components/ui/animated-group.tsx#L1-L68)
+- [label.tsx:1-26](file://whatsappaotms/frontend/src/components/ui/label.tsx#L1-L26)
+
+## Architecture Overview
+The components rely on three primary contexts and now include the extensive UI primitive library for consistent user interfaces:
+
+- **AuthContext**: Manages user session, login/logout, and `authReady` flag.
+- **OrderContext**: Provides menu, orders, coupons, and order lifecycle methods like `createOrder` with kitchen preferences support.
+- **CartContext**: Manages per-table carts, syncs with backend when logged in as customer, and exposes total and table number.
+- **UI Primitive Layer**: Radix UI primitives with Tailwind CSS styling for accessible, theme-consistent components.
 
 ```mermaid
 classDiagram
@@ -191,24 +313,18 @@ class SpiceMeter {
 +normalizeSpice(input)
 +spiceMeta(input)
 }
-class SpicePicker {
-+props value
-+props onChange
-+props name
-+props disabled
-+props compact
-}
-class TableQR {
-+props table
-+export TableQRThumb(table, onOpen)
-+export TableQRModal(table, onClose)
-+tableMenuUrl(table)
-+tableDisplayName(table)
-}
-class ProtectedRoute {
-+props children
-+props allowedRoles
-+render()
+class UI_Primitives {
++Accordion
++Button
++DropdownMenu
++Sheet
++Stepper
++Switch
++Toast
++NavigationMenu
++StatusDot
++AnimatedGroup
++Label
 }
 class AuthContext {
 +state user
@@ -233,20 +349,26 @@ Navbar --> CartContext : "uses"
 POS --> OrderContext : "uses"
 POS --> CartContext : "reads tableNumber"
 POS --> SpiceMeter : "integrates"
-POS --> SpicePicker : "uses"
-ProtectedRoute --> AuthContext : "uses"
-SpicePicker --> SpiceMeter : "contains"
+POS --> UI_Primitives : "uses"
+UI_Primitives --> Radix : "built on"
+UI_Primitives --> Tailwind : "styled with"
 ```
 
 **Diagram sources**
 - [Navbar.jsx:1-272](file://biryanibox-frontend/src/components/Navbar.jsx#L1-L272)
 - [POS.jsx:1-1078](file://biryanibox-frontend/src/components/POS.jsx#L1-L1078)
 - [SpiceMeter.jsx:1-134](file://biryanibox-frontend/src/components/SpiceMeter.jsx#L1-L134)
-- [TableQR.jsx:1-241](file://biryanibox-frontend/src/components/TableQR.jsx#L1-L241)
-- [ProtectedRoute.jsx:1-38](file://biryanibox-frontend/src/components/ProtectedRoute.jsx#L1-L38)
-- [AuthContext.jsx:1-150](file://biryanibox-frontend/src/context/AuthContext.jsx#L1-L150)
-- [OrderContext.jsx:1-290](file://biryanibox-frontend/src/context/OrderContext.jsx#L1-L290)
-- [CartContext.jsx:1-156](file://biryanibox-frontend/src/context/CartContext.jsx#L1-L156)
+- [accordion.tsx:1-65](file://whatsappaotms/frontend/src/components/ui/accordion.tsx#L1-L65)
+- [button.tsx:1-92](file://whatsappaotms/frontend/src/components/ui/button.tsx#L1-L92)
+- [dropdown-menu.tsx:1-90](file://whatsappaotms/frontend/src/components/ui/dropdown-menu.tsx#L1-L90)
+- [sheet.tsx:1-138](file://whatsappaotms/frontend/src/components/ui/sheet.tsx#L1-L138)
+- [stepper.tsx:1-116](file://whatsappaotms/frontend/src/components/ui/stepper.tsx#L1-L116)
+- [switch.tsx:1-36](file://whatsappaotms/frontend/src/components/ui/switch.tsx#L1-L36)
+- [toast.tsx:1-231](file://whatsappaotms/frontend/src/components/ui/toast.tsx#L1-L231)
+- [navigation-menu.tsx:1-150](file://whatsappaotms/frontend/src/components/ui/navigation-menu.tsx#L1-L150)
+- [status-dot.tsx:1-39](file://whatsappaotms/frontend/src/components/ui/status-dot.tsx#L1-L39)
+- [animated-group.tsx:1-68](file://whatsappaotms/frontend/src/components/ui/animated-group.tsx#L1-L68)
+- [label.tsx:1-26](file://whatsappaotms/frontend/src/components/ui/label.tsx#L1-L26)
 
 ## Detailed Component Analysis
 
@@ -329,8 +451,6 @@ Tailwind styling:
 ### POS
 POS is the central point-of-sale interface. It manages local cart state, order type selection, table selection, delivery form, payment method selection, validation, and order confirmation with integrated spice level selection and kitchen preferences.
 
-**Updated** Enhanced with SpiceMeter integration for spice level selection and improved kitchen preferences capture.
-
 Props:
 - `user`: Current authenticated user object.
 - `onBack`: Optional callback to navigate back.
@@ -396,8 +516,6 @@ Success --> End(["POS Exit"])
 
 ### SpiceMeter
 SpiceMeter provides a unified approach to displaying and selecting spice levels throughout the application. It ensures consistency between menu items, POS interface, and order data.
-
-**New** Added to support spice level selection and display across all components.
 
 Props:
 - `level`: Spice level value (0-3) or string normalization ("mild", "medium", "hot").
@@ -515,13 +633,14 @@ Tailwind styling:
 - [AuthContext.jsx:1-150](file://biryanibox-frontend/src/context/AuthContext.jsx#L1-L150)
 
 ## Dependency Analysis
-Components depend on contexts and services:
+Components depend on contexts, services, and the new UI primitive layer:
 
-- Navbar depends on `useAuth` and `useCart` for user state and cart badge.
-- POS depends on `useOrders` for menu and order creation, plus services for tables and delivery pricing, and integrates SpiceMeter for spice level handling.
-- SpiceMeter provides centralized spice level utilities used across the application.
-- TableQR depends on `qrcode` library and environment variables for storefront URL.
-- ProtectedRoute depends on `useAuth` for session and role checks.
+- **Navbar** depends on `useAuth` and `useCart` for user state and cart badge.
+- **POS** depends on `useOrders` for menu and order creation, plus services for tables and delivery pricing, and integrates SpiceMeter for spice level handling.
+- **SpiceMeter** provides centralized spice level utilities used across the application.
+- **TableQR** depends on `qrcode` library and environment variables for storefront URL.
+- **ProtectedRoute** depends on `useAuth` for session and role checks.
+- **UI Primitives** depend on Radix UI primitives, Tailwind CSS, and the glassmorphism design system.
 
 ```mermaid
 graph LR
@@ -535,6 +654,9 @@ HOOKS --> CART["CartContext.jsx"]
 POS --> SVC["services/api.js"]
 TQR["TableQR.jsx"] --> ENV["import.meta.env.VITE_PUBLIC_URL"]
 SPICE --> GLASS["glass-system.css"]
+UI_PRIM["UI Primitives"] --> RADIX["@radix-ui/*"]
+UI_PRIM --> TW["tailwind.config.js"]
+UI_PRIM --> GLASS
 ```
 
 **Diagram sources**
@@ -548,6 +670,17 @@ SPICE --> GLASS["glass-system.css"]
 - [CartContext.jsx:1-156](file://biryanibox-frontend/src/context/CartContext.jsx#L1-L156)
 - [TableQR.jsx:1-241](file://biryanibox-frontend/src/components/TableQR.jsx#L1-L241)
 - [glass-system.css:1-725](file://biryanibox-frontend/src/styles/glass-system.css#L1-L725)
+- [accordion.tsx:1-65](file://whatsappaotms/frontend/src/components/ui/accordion.tsx#L1-L65)
+- [button.tsx:1-92](file://whatsappaotms/frontend/src/components/ui/button.tsx#L1-L92)
+- [dropdown-menu.tsx:1-90](file://whatsappaotms/frontend/src/components/ui/dropdown-menu.tsx#L1-L90)
+- [sheet.tsx:1-138](file://whatsappaotms/frontend/src/components/ui/sheet.tsx#L1-L138)
+- [stepper.tsx:1-116](file://whatsappaotms/frontend/src/components/ui/stepper.tsx#L1-L116)
+- [switch.tsx:1-36](file://whatsappaotms/frontend/src/components/ui/switch.tsx#L1-L36)
+- [toast.tsx:1-231](file://whatsappaotms/frontend/src/components/ui/toast.tsx#L1-L231)
+- [navigation-menu.tsx:1-150](file://whatsappaotms/frontend/src/components/ui/navigation-menu.tsx#L1-L150)
+- [status-dot.tsx:1-39](file://whatsappaotms/frontend/src/components/ui/status-dot.tsx#L1-L39)
+- [animated-group.tsx:1-68](file://whatsappaotms/frontend/src/components/ui/animated-group.tsx#L1-L68)
+- [label.tsx:1-26](file://whatsappaotms/frontend/src/components/ui/label.tsx#L1-L26)
 
 **Section sources**
 - [useContextHooks.js:1-8](file://biryanibox-frontend/src/context/useContextHooks.js#L1-L8)
@@ -563,18 +696,24 @@ SPICE --> GLASS["glass-system.css"]
 - Prefer Tailwind utility classes over custom CSS for faster build-time optimization.
 - SpiceMeter normalization is lightweight and cached for repeated calls.
 - Glassmorphism backdrop-filter effects are optimized with reduced motion media queries.
+- UI primitives use Radix UI for optimal performance and accessibility.
+- Toast notifications use efficient state management with cleanup timers.
+- Animated components use requestAnimationFrame for smooth performance.
 
 ## Troubleshooting Guide
 Common issues and resolutions:
 
-- Navbar profile dropdown not closing: Ensure click handlers toggle `isProfileOpen` and close on navigation or logout.
-- POS order placement fails: Verify payment method is selected and delivery fields are valid; check `deliveryError` messages.
-- Spice level not saving: Ensure `spiceLevel` state is properly passed to `createOrder` in `deliveryParams.spiceness`.
-- SpiceMeter not displaying correctly: Check that `level` prop receives numeric values 0-3 or normalized string values.
-- Delivery fee not calculating: Ensure address length meets minimum threshold and backend pricing service is reachable; inspect `geoLoading` and `geoError`.
-- Table QR not pointing to correct storefront: Set `VITE_PUBLIC_URL` in deployment environment; verify `tableMenuUrl` output.
-- ProtectedRoute redirect loop: Confirm `authReady` becomes true after initial `/me` verification; ensure `allowedRoles` matches user role.
-- Glassmorphism styling not applied: Ensure `glass-system.css` is imported and `.gl-scope` class is applied to root elements.
+- **Navbar profile dropdown not closing**: Ensure click handlers toggle `isProfileOpen` and close on navigation or logout.
+- **POS order placement fails**: Verify payment method is selected and delivery fields are valid; check `deliveryError` messages.
+- **Spice level not saving**: Ensure `spiceLevel` state is properly passed to `createOrder` in `deliveryParams.spiceness`.
+- **SpiceMeter not displaying correctly**: Check that `level` prop receives numeric values 0-3 or normalized string values.
+- **Delivery fee not calculating**: Ensure address length meets minimum threshold and backend pricing service is reachable; inspect `geoLoading` and `geoError`.
+- **Table QR not pointing to correct storefront**: Set `VITE_PUBLIC_URL` in deployment environment; verify `tableMenuUrl` output.
+- **ProtectedRoute redirect loop**: Confirm `authReady` becomes true after initial `/me` verification; ensure `allowedRoles` matches user role.
+- **Glassmorphism styling not applied**: Ensure `glass-system.css` is imported and `.gl-scope` class is applied to root elements.
+- **UI primitives not working**: Ensure Radix UI dependencies are installed and theme providers are configured.
+- **Toast not appearing**: Verify `ToastProvider` wraps the application tree and `useToast` is called within provider context.
+- **Sheet not closing**: Ensure proper trigger and close button implementation with correct event handlers.
 
 **Section sources**
 - [POS.jsx:204-267](file://biryanibox-frontend/src/components/POS.jsx#L204-L267)
@@ -582,6 +721,8 @@ Common issues and resolutions:
 - [TableQR.jsx:9-18](file://biryanibox-frontend/src/components/TableQR.jsx#L9-L18)
 - [ProtectedRoute.jsx:8-33](file://biryanibox-frontend/src/components/ProtectedRoute.jsx#L8-L33)
 - [glass-system.css:88-98](file://biryanibox-frontend/src/styles/glass-system.css#L88-L98)
+- [toast.tsx:45-53](file://whatsappaotms/frontend/src/components/ui/toast.tsx#L45-L53)
+- [sheet.tsx:19-21](file://whatsappaotms/frontend/src/components/ui/sheet.tsx#L19-L21)
 
 ## Conclusion
-These components provide a cohesive, accessible, and responsive foundation for the Biryani Box frontend. They integrate cleanly with global contexts for authentication, orders, and cart state, and they leverage both Tailwind CSS and the glassmorphism design system for consistent styling. The addition of SpiceMeter ensures consistent spice level handling throughout the application, from menu display to order confirmation. By following the usage patterns and troubleshooting tips outlined here, teams can extend and compose these components effectively across the application while maintaining design consistency and accessibility standards.
+These components provide a cohesive, accessible, and responsive foundation for the Biryani Box frontend. They integrate cleanly with global contexts for authentication, orders, and cart state, and they leverage both Tailwind CSS and the glassmorphism design system for consistent styling. The addition of the comprehensive UI primitive library ensures consistent user experiences across all interfaces, from simple buttons to complex multi-step workflows. By following the usage patterns and troubleshooting tips outlined here, teams can extend and compose these components effectively across the application while maintaining design consistency and accessibility standards. The new UI components provide building blocks that promote reusability, consistency, and maintainability throughout the entire application ecosystem.

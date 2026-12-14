@@ -1117,8 +1117,19 @@ model WhatsAppAccount {
   display_phone_number String?
   verified_name        String?
   quality_rating       String?
+  // Graph version this number answers on, e.g. v23.0. Held per connection so
+  // bumping the deployment default never migrates a working row.
+  graph_version       String   @default("v23.0")
+  // Legacy plaintext columns. Nothing writes them any more: a verified
+  // connection is sealed into the *_cipher columns below. They survive only so
+  // rows created before sealing keep working until the drop migration runs.
   access_token    String?
   verify_token    String?
+  // AES-256-GCM ciphertext (WHATSAPP_ENCRYPTION_KEY). Only a last-four hint,
+  // and the verify token itself — the operator has to paste that into Meta —
+  // ever leave the API.
+  access_token_cipher String?
+  verify_token_cipher String?
   // Meta app identity (App Dashboard → Settings → Basic). The id is public;
   // the secret signs every webhook delivery, so it is sealed with
   // WHATSAPP_ENCRYPTION_KEY before it is stored and only the webhook opens it.
@@ -1128,6 +1139,23 @@ model WhatsAppAccount {
   status          String   @default("disconnected")
   last_error      String?
   verified_at     DateTime?
+  // Stamped by Meta's GET handshake — the line between "credentials accepted"
+  // and "actually receiving events". The screen derives a stage from it rather
+  // than inventing one, so an empty callback URL cannot look live.
+  webhook_verified_at DateTime?
+  last_event_at       DateTime?
+  event_count         Int      @default(0)
+  // Cache marker for the live re-check, so a page load is not a Graph call.
+  last_check_at     DateTime?
+  // When Meta said the business token lapses. Null means never-expiring or not
+  // yet known; the UI then says nothing rather than guessing.
+  token_expires_at  DateTime?
+  // The sentence the connection screen shows when a live re-check fails.
+  failure_reason    String?
+  // Stamped the first time Meta's per-template insights switch is turned on
+  // for this WABA. The switch is one-way on Meta's side, so the stamp is what
+  // keeps the screen from offering it twice.
+  insights_enabled_at DateTime?
 
   created_at DateTime @default(now())
   updated_at DateTime @updatedAt
@@ -1158,8 +1186,16 @@ model WhatsAppSettings {
   auto_reply         Boolean @default(false)
   business_hours_only Boolean @default(false)
   ai_tone            String  @default("friendly")
+  // Retired: there is no separate greeting turn. A new contact is answered by
+  // the bot's entry card or by the assistant, so nothing writes or reads this
+  // column any more. It stays because Render never runs migrate deploy and a
+  // dropped column is a migration nobody asked for.
   greeting           String  @default("")
   knowledge          String  @default("")
+  // Retired: pricing was Meta's own billing data, so no screen quotes a
+  // per-message or per-conversation rate any more. The column stays so the
+  // existing rows keep their shape; nothing reads or writes it.
+  cost_per_message   Float   @default(0)
 
   updated_at DateTime @updatedAt
 
@@ -1172,6 +1208,9 @@ model WhatsAppContact {
   phone String  @unique
   name  String  @default("")
   email String?
+  // A reference the business already uses (customer id, member id). Imported
+  // with a campaign list; shown to the agent, never sent to Meta.
+  external_id String?
   tags  String[] @default([])
   notes String  @default("")
 
@@ -1190,12 +1229,22 @@ model WhatsAppConversation {
   status         String   @default("open")
   unread         Int      @default(0)
   last_message_at DateTime @default(now())
+  // Business User.id the thread is handed to. Null means nobody owns it yet.
+  // Deliberately not a foreign key: staff can be removed without orphaning
+  // the history of who answered whom.
+  assigned_to String?
+
+  // While this is in the future the bot stays quiet on the thread. A card's
+  // hand-off action sets it so a person can take the conversation over; the
+  // reply desk clears it the moment a human answers.
+  bot_paused_until DateTime?
 
   contact  WhatsAppContact   @relation(fields: [contact_id], references: [id], onDelete: Cascade)
   messages WhatsAppMessage[]
 
   @@index([last_message_at])
   @@index([status])
+  @@index([assigned_to])
   @@map("whatsapp_conversations")
 }
 
@@ -1208,12 +1257,49 @@ model WhatsAppMessage {
   body      String
   // text | template | media | note | ai
   message_type String @default("text")
-  // sent | delivered | read | failed | received
+  // What the message actually is, in Meta's own vocabulary: text | image |
+  // video | audio | document | sticker | location | contacts | reaction.
+  // `message_type` above stays as this app's coarse bucket.
+  kind String @default("text")
+  // Meta's handle for an attachment. It expires on their side, which is why
+  // the bytes are copied into this workspace's own bucket the first time the
+  // thread asks for them.
+  media_id   String?
+  media_mime String?
+  media_name String?
+  media_size Int?
+  // Object key inside the private whatsapp-media bucket. Null until that copy
+  // has been made, and null forever when Meta no longer holds the file.
+  media_path String?
+  // The message this one quotes, as a local row id. Not a foreign key: a
+  // quoted message can be cleared without taking the reply down with it.
+  quoted_id String?
+  // The emoji a customer's reaction left on THIS message. Reactions arrive as
+  // their own webhook message and are folded into the row they point at
+  // rather than adding a line to the thread.
+  reaction String?
+  // sent | delivered | read | failed | received | unconfirmed
+  // `unconfirmed` is written by the receipt sweep when Meta never reported on
+  // a message: it is honest about not knowing, where `sent` claimed progress
+  // that had silently stopped.
   status String @default("sent")
   // Meta's `wamid`, kept so delivery/read receipts in the webhook can be
   // matched back to the row that sent them. Inbound rows carry none.
   meta_id String?
+  // Which template an outgoing message carried, by the name and language it
+  // was sent under. The body above is the rendered text; these two are what
+  // still identify the template after it is edited.
+  template_name     String?
+  template_language String?
+  // The interactive card that was sent, exactly as the customer saw it, so a
+  // later tap can be answered by the menu it actually came from rather than by
+  // whatever the flow has become since.
+  payload Json?
   error  String?
+  // Who wrote an internal note, and when it was last changed. Both stay null on
+  // everything that travels, because only a note has an author to credit.
+  author_id String?
+  edited_at DateTime?
 
   created_at DateTime @default(now())
 
@@ -1221,6 +1307,7 @@ model WhatsAppMessage {
 
   @@index([conversation_id, created_at])
   @@index([meta_id])
+  @@index([template_name])
   @@map("whatsapp_messages")
 }
 
@@ -1235,8 +1322,47 @@ model WhatsAppTemplate {
   body     String
   footer   String @default("")
   variables String[] @default([])
-  // draft | pending | approved | rejected
-  status   String @default("draft")
+  // Meta's own vocabulary, because Meta is the authority on what exists:
+  // APPROVED | PENDING | REJECTED | PAUSED | DISABLED | DELETED |
+  // PENDING_DELETION | IN_APPEAL | FLAGGED | LIMIT_EXCEEDED.
+  status   String @default("PENDING")
+
+  // Meta's own record of the template. `status` above is now the same word
+  // Meta uses; `meta_status` is kept alongside it for rows written by the old
+  // workflow, and both are refreshed from the same sync.
+  meta_id         String?
+  meta_status     String?   // PENDING | APPROVED | REJECTED | PAUSED | DISABLED
+  rejected_reason String?
+  submitted_at    DateTime?
+  synced_at       DateTime?
+  // NAMED | POSITIONAL. Fixed at creation on Meta's side.
+  parameter_format String  @default("POSITIONAL")
+  // GREEN | YELLOW | RED, as Meta grades the template. Null until it has one.
+  quality_score    String?
+  // Meta's component array, exactly as it was submitted or read back. This is
+  // the source the derived columns above are flattened from.
+  components       Json?
+  // When the catalogue was last read from Meta — the 60-second cache marker.
+  last_synced_at   DateTime?
+
+  // NONE | TEXT | IMAGE | VIDEO | DOCUMENT | LOCATION. TEXT puts its words in
+  // `header`; a media header keeps the uploaded file's path and the handle Meta
+  // returned, because that handle is what the submit call needs.
+  header_type       String  @default("NONE")
+  header_media_path String?
+  header_media_id   String?
+  // Facts about the stored sample. The handle lives 30 days on Meta's side and
+  // is re-minted immediately before every submission, so it is a record of the
+  // last upload rather than something later calls reuse.
+  media_mime        String?
+  media_size        Int?
+  media_handle      String?
+  media_uploaded_at DateTime?
+
+  buttons       Json     @default("[]")
+  // One sample per body variable: Meta rejects a template that has placeholders
+  // and no examples.
+  body_examples String[] @default([])
 
   created_at DateTime @default(now())
   updated_at DateTime @updatedAt
@@ -1254,20 +1380,95 @@ model WhatsAppCampaign {
   template_id  String?
   // Contact tag used to build the audience; empty string means everyone.
   audience_tag String    @default("")
+  // LIST: the numbers added to this campaign. SEGMENT: contacts carrying
+  // `audience_tags`, counted when the send starts. One or the other, never both.
+  audience_source String   @default("SEGMENT")
+  audience_tags   String[] @default([])
+  // One entry per {{token}}: the same text for everyone, or a field read from
+  // the recipient. Shape: { token: { kind: 'static'|'contact', ... } }.
+  variables       Json     @default("{}")
+  // URL-button addresses by button position, for a link that has a variable.
+  button_urls     Json     @default("{}")
+  // Meta refuses a marketing template without an explicit opt-in.
+  opt_in_confirmed Boolean @default(false)
+  paused_at       DateTime?
+  // The template's identity when the campaign was written, so the campaign
+  // still describes itself after Meta deletes the template.
+  template_name     String @default("")
+  template_language String @default("")
+  template_category String @default("")
   scheduled_at DateTime?
-  // draft | scheduled | sending | sent | failed
+  // draft | scheduled | sending | paused | sent | failed | cancelled
   status       String    @default("draft")
+  // The size of the audience this campaign was enqueued for.
   recipients   Int       @default(0)
+  // Accepted by Meta (sent + delivered + read).
   delivered    Int       @default(0)
   failed       Int       @default(0)
+  // Denormalised from whatsapp_campaign_recipients after every batch so the
+  // list screen never has to aggregate to draw a progress bar.
+  queued       Int       @default(0)
+  sent         Int       @default(0)
+  read_count   Int       @default(0)
+  skipped      Int       @default(0)
+  started_at   DateTime?
+  finished_at  DateTime?
+  last_error   String    @default("")
+  // How many recipients one claim takes, and the pace the runner keeps.
+  batch_size   Int       @default(25)
+  rating_per_s Int       @default(10)
 
   created_at DateTime @default(now())
   updated_at DateTime @updatedAt
 
-  template WhatsAppTemplate? @relation(fields: [template_id], references: [id], onDelete: SetNull)
+  template       WhatsAppTemplate?          @relation(fields: [template_id], references: [id], onDelete: SetNull)
+  recipient_rows WhatsAppCampaignRecipient[]
 
   @@index([status])
   @@map("whatsapp_campaigns")
+}
+
+/// One row per contact per campaign.
+///
+/// The old send route pushed up to 500 Graph calls inside the request and wrote
+/// its counters once at the end, so a deploy in the middle lost the work and the
+/// screen could not say who had failed. Each contact now owns a row that moves
+/// queued -> sending -> sent -> delivered -> read, or -> failed after three
+/// attempts, which makes the run resumable and the counts derivable.
+model WhatsAppCampaignRecipient {
+  id String @id @default(dbgenerated("substr(replace(gen_random_uuid()::text, '-', ''), 1, 24)"))
+
+  campaign_id String
+  contact_id  String
+  // Copied at enqueue time: the row still sends if the contact is renamed, and
+  // the Graph call never has to join.
+  phone String
+  name  String @default("")
+  // Imported with a campaign list; shown to the agent, never sent to Meta.
+  email       String  @default("")
+  external_id String  @default("")
+
+  // queued | sending | sent | delivered | read | failed | skipped
+  status   String @default("queued")
+  attempts Int    @default(0)
+  error    String @default("")
+  // Meta's wamid, so a later delivery receipt can find this row back.
+  meta_id  String?
+  sent_at  DateTime?
+  // Stamped by the receipt, so the detail table can show the clocks rather
+  // than only the status.
+  delivered_at DateTime?
+  read_at      DateTime?
+
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  campaign WhatsAppCampaign @relation(fields: [campaign_id], references: [id], onDelete: Cascade)
+
+  @@unique([campaign_id, contact_id])
+  @@index([campaign_id, status])
+  @@index([meta_id])
+  @@map("whatsapp_campaign_recipients")
 }
 
 model WhatsAppBot {
@@ -1285,6 +1486,126 @@ model WhatsAppBot {
   updated_at DateTime @updatedAt
 
   @@map("whatsapp_bots")
+}
+
+// The bot itself: one authored tree of cards and keyword rules for the whole
+// workspace, stored as JSON because it is read whole and can only be replaced
+// whole. `scope` keeps the door open for per-number flows without a migration.
+model WhatsAppBotFlow {
+  id String @id @default(dbgenerated("substr(replace(gen_random_uuid()::text, '-', ''), 1, 24)"))
+
+  scope String @unique @default("account")
+  data  Json
+
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  @@map("whatsapp_bot_flows")
+}
+
+// The assistant that reads the material below. One row for the restaurant, the
+// same singleton shape as the settings row: `id` is always 'assistant'.
+//
+// The free-text `knowledge` column on WhatsAppSettings still answers when this
+// row cannot be read — a deployment that has not run the migration keeps its
+// old assistant — but everything new is authored here.
+model WhatsAppAssistant {
+  id String @id @default("assistant")
+
+  name            String @default("Biryani Box assistant")
+  description     String @default("")
+  // The owner's own instruction, appended to the built-in prompt.
+  system_prompt   String @default("")
+  max_reply_chars Int    @default(900)
+  // A message containing one of these goes to a person instead of an answer.
+  escalate_keywords String[] @default([])
+  is_active       Boolean  @default(false)
+  // TEST answers only allowed_numbers; LIVE answers everyone.
+  reply_mode      String   @default("LIVE")
+  allowed_numbers String[] @default([])
+
+  updated_at DateTime @updatedAt
+
+  @@map("whatsapp_assistant")
+}
+
+// One piece of material the assistant may quote: a note the owner typed, or a
+// file whose text was extracted. `body` is what the chunker reads; the original
+// file stays in the private bucket under `storage_path` so it can be opened.
+model WhatsAppAssistantSource {
+  id String @id @default(dbgenerated("substr(replace(gen_random_uuid()::text, '-', ''), 1, 24)"))
+
+  // TEXT | FILE
+  kind         String  @default("TEXT")
+  title        String
+  mime         String?
+  size         Int     @default(0)
+  body         String  @default("")
+  storage_path String?
+  // PENDING | PROCESSING | READY | FAILED
+  status       String  @default("READY")
+  error        String?
+  char_count   Int     @default(0)
+  chunk_count  Int     @default(0)
+  indexed_at   DateTime?
+  meta         Json?
+  // A new version of an older file. The older row is retired once this one is
+  // READY, so a half-indexed replacement never silences a working document.
+  replaces_source_id String?
+
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  chunks WhatsAppAssistantChunk[]
+
+  @@index([status])
+  @@map("whatsapp_assistant_sources")
+}
+
+model WhatsAppAssistantChunk {
+  id String @id @default(dbgenerated("substr(replace(gen_random_uuid()::text, '-', ''), 1, 24)"))
+
+  source_id String
+  source    WhatsAppAssistantSource @relation(fields: [source_id], references: [id], onDelete: Cascade)
+
+  text     String
+  page     Int?
+  sheet    String?
+  row_from Int?
+  row_to   Int?
+  heading  String?
+
+  created_at DateTime @default(now())
+
+  @@index([source_id])
+  @@map("whatsapp_assistant_chunks")
+}
+
+// One question asked, whether it was answered or skipped. The activity table
+// reads these; a skip keeps its reason so an empty answer is explainable.
+model WhatsAppAssistantRun {
+  id String @id @default(dbgenerated("substr(replace(gen_random_uuid()::text, '-', ''), 1, 24)"))
+
+  // PLAYGROUND asks without sending; REPLY answers a customer.
+  kind   String @default("PLAYGROUND")
+  // QUEUED | CLAIMED | SENT | SKIPPED | FAILED
+  status String @default("SENT")
+  // paused | superseded | window-closed | no-context | unavailable | test-mode | handoff
+  reason String?
+
+  conversation_id String?
+  question        String  @default("")
+  answer          String  @default("")
+  citations       Json?
+  // model | extractive | legacy
+  via             String?
+  latency_ms      Int     @default(0)
+  error           String?
+
+  created_at DateTime @default(now())
+
+  @@index([created_at])
+  @@map("whatsapp_assistant_runs")
 }
 
 model WhatsAppTeamMember {

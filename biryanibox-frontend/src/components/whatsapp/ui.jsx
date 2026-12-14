@@ -77,6 +77,8 @@ export const Toggle = ({ checked, onChange, label, help }) => (
 const TONES = {
   connected: 'success', approved: 'success', sent: 'success', read: 'success', active: 'success', open: 'success',
   pending: 'warning', draft: 'neutral', sending: 'warning', scheduled: 'info', delivered: 'info', received: 'info', closed: 'neutral',
+  cancelled: 'neutral', skipped: 'neutral', queued: 'neutral',
+  unconfirmed: 'warning',
   error: 'error', failed: 'error', rejected: 'error', disconnected: 'error',
 };
 
@@ -204,6 +206,32 @@ export const when = (value) => {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return '—';
   return date.toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+};
+
+/**
+ * A clock that ticks.
+ *
+ * A countdown that only updates when something else re-renders is a countdown
+ * that lies between those renders, so the deadline gets a timer of its own. The
+ * interval is a parameter because a caller may want a cheap idle rate.
+ */
+export const useNow = (intervalMs = 1000) => {
+  const [now, setNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), intervalMs);
+    return () => clearInterval(timer);
+  }, [intervalMs]);
+
+  return now;
+};
+
+/** Hours:minutes:seconds, rounded down — the shape a deadline is read in. */
+export const countdown = (ms) => {
+  const total = Math.max(0, Math.floor(Number(ms) / 1000) || 0);
+  const pad = (value) => String(value).padStart(2, '0');
+  return `${pad(Math.floor(total / 3600))}:${pad(Math.floor((total % 3600) / 60))}:${pad(total % 60)}`;
 };
 
 /** Splits a phone into the readable form the inbox header shows. */

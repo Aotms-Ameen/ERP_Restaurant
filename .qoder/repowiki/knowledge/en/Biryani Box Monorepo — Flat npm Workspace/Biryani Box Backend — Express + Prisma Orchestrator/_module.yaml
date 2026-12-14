@@ -1,0 +1,10 @@
+schema_version: 1
+module_path: biryani_box_backend
+title: Biryani Box Backend — Express + Prisma Orchestrator
+scope:
+    - biryanibox-backend/
+source_files: []
+depends_on: []
+related_to:
+    - path: aotms_marketing_site
+    - path: biryani_box_frontend

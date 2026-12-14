@@ -1,0 +1,1 @@
+React 18 + Vite SPA on Tailwind CSS glassmorphism primitives (`gl-*` classes from `glass-system.css`), lucide-react icons, framer-motion animations, and Vercel deployment via `vercel.json`.

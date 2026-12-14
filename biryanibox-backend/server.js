@@ -63,6 +63,7 @@ app.use('/api/recipes',       require('./routes/recipes'));
 app.use('/api/orders',        require('./routes/orders'));
 app.use('/api/cart',          require('./routes/cart'));
 app.use('/api/checkout',      require('./routes/checkout'));
+app.use('/api/leads',         require('./routes/leads'));
 app.use('/api/reservations',  require('./routes/reservations'));
 app.use('/api/catering',      require('./routes/catering'));
 app.use('/api/gift-cards',    require('./routes/giftCards'));
@@ -153,7 +154,36 @@ app.listen(PORT, () => {
   startReservationJob();
   // Start catering 24-hour reminder job
   startCateringReminderJob();
+  // Start the WhatsApp delivery-receipt repair sweep
+  startWhatsAppReceiptJob();
+  // Start the campaign runner: resumes interrupted sends and drains scheduled
+  // campaigns. Nothing waits on it — the send route answers 202.
+  require('./services/whatsappCampaignRunner').start();
 });
+
+// ── Background job: WhatsApp delivery receipts ────────────────────────────────
+// Meta sends each status callback once and never replays it, so a message that
+// never heard back would otherwise sit at "sent" for good. The sweep marks it
+// as unconfirmed (visible as "no receipt") and repairs a lapsed app
+// subscription, which is the only cause of missing receipts that can be fixed
+// from here.
+function startWhatsAppReceiptJob() {
+  const receipts = require('./services/whatsappReceipts');
+
+  const tick = async () => {
+    try {
+      await receipts.run();
+    } catch (err) {
+      console.error('[WhatsAppReceiptJob] Error:', err.message);
+    }
+  };
+
+  // Every ten minutes: quick enough to matter, slow enough to stay quiet.
+  setInterval(tick, 10 * 60 * 1000);
+  // Also run once at startup, after the DB connection has settled.
+  setTimeout(tick, 15000);
+  console.log('[WhatsAppReceiptJob] delivery-receipt repair started (runs every 10 min)');
+}
 
 // ── Background job: 24-hour catering event reminder ───────────────────────────
 function startCateringReminderJob() {

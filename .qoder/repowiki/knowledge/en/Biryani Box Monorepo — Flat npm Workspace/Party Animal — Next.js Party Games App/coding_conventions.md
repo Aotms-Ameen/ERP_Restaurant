@@ -1,0 +1,6 @@
+- API routes wrap their handler with `route(handler, { mutation })` from `lib/http.js`, using `readJson`/`str` for input validation and throwing `HttpError` for status-coded responses.
+- Database access goes through `lib/db.js`'s `q()` and `tx()`, which lazily run idempotent additive DDL migrations and an advisory-locked schema seed before any query.
+- Password hashes are Argon2id stored in Postgres; plaintext passwords never reach the server or logs, and sessions use SHA-256 token hashes with httpOnly cookies.
+- Cross-origin mutations enforce CSRF via `assertSameOrigin` (SameSite=Lax cookie + strict Origin host check) on every `mutation: true` route.
+- New games opt into the end-of-game wheel by adding a slot in `lib/gameSlots.js` and using `useEndWheel('<game-id>')` on the page, then calling `end.finish({ order, room|ticket })`.
+- All SQL is parameterized and all inputs are validated through `str`/`readJson` helpers; no raw user values are interpolated into queries.

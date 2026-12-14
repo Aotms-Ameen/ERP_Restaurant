@@ -1,0 +1,1 @@
+Run `npm run dev` / `npm run build` / `npm run start`; tests via `npm test` (node --test against `lib/dragon-gate/*.test.js`, `lib/spin-wheel.test.js`, `lib/i18n/*.test.js`). Requires env vars `DATABASE_URL` (Neon), `ADMIN_SETUP_SECRET` for first admin, optional `WHEEL_SECRET`, `RESEND_API_KEY`, `RESET_FROM`, `RESET_EMAIL_API_URL`. First admin created once through `/api/setup`.

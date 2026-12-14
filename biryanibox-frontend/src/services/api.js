@@ -31,14 +31,34 @@ const clearAuthOnUnauthorized = () => {
   window.dispatchEvent(new Event('bb:unauthorized'));
 };
 
+/**
+ * A request that never answers is the one failure the UI cannot get out of: the
+ * caller holds its busy flag until the promise settles, so a dead connection
+ * used to wedge a composer indefinitely. Every call therefore carries a
+ * deadline — generous enough for a 16 MB upload, short enough that a broken
+ * link is noticed while the operator is still looking at it.
+ */
+const REQUEST_TIMEOUT_MS = 120000;
+
 const request = async (path, options = {}) => {
+  const { timeout = REQUEST_TIMEOUT_MS, ...rest } = options;
+  // AbortSignal.timeout() exists in every browser this dashboard supports; the
+  // guard keeps the helper usable where it does not.
+  const deadline = typeof AbortSignal !== 'undefined' && AbortSignal.timeout
+    ? AbortSignal.timeout(timeout)
+    : undefined;
+
   let res;
   try {
     res = await fetch(joinUrl(path), {
-      ...options,
-      headers: headers(options.headers, options.body instanceof FormData),
+      ...rest,
+      signal: rest.signal || deadline,
+      headers: headers(rest.headers, rest.body instanceof FormData),
     });
   } catch (networkErr) {
+    if (networkErr?.name === 'TimeoutError' || networkErr?.name === 'AbortError') {
+      throw new Error('The server took too long to answer — check the connection and try again.');
+    }
     throw new Error('Network error — is the server running?');
   }
 
@@ -75,6 +95,23 @@ const request = async (path, options = {}) => {
     throw err;
   }
   return data;
+};
+
+/**
+ * A file rather than an envelope. The campaign report downloads as CSV, so it
+ * cannot go through `request()`, which always parses JSON.
+ */
+const requestBlob = async (path) => {
+  const res = await fetch(joinUrl(path), { headers: headers() });
+
+  if (res.status === 401) {
+    clearAuthOnUnauthorized();
+    throw new Error('401');
+  }
+
+  if (!res.ok) throw new Error('The file could not be downloaded');
+
+  return res.blob();
 };
 
 // ── AUTH ──────────────────────────────────────────────────────────
@@ -149,6 +186,21 @@ export const ordersAPI = {
   waiterOrders: (waiterId, period) => request(`/orders/my-waiter-orders/${waiterId}?period=${period}`),
   chefOrders:    (chefId, period)    => request(`/orders/my-chef-orders/${chefId}?period=${period}`),
   getByCustomer: (customerId, params = '') => request(`/orders?customer_id=${customerId}${params}`),
+};
+
+// ── LEADS (public) ────────────────────────────────────────────────
+// A booking's name / phone / email become a lead, and the lines it carries
+// become the chatbot session's own note. Public on purpose: a table guest has
+// no account. The route stores both and sends nothing — no WhatsApp message
+// leaves the server for this call.
+export const leadsAPI = {
+  recordBooking: (body) => request('/leads/order-booking', {
+    method: 'POST',
+    body: JSON.stringify(body),
+    // The order may render its success banner — or the guest may close the
+    // tab — before this settles; keepalive lets the record finish anyway.
+    keepalive: true,
+  }),
 };
 
 // ── USERS / STAFF / CUSTOMERS ─────────────────────────────────────
@@ -507,10 +559,25 @@ export const whatsappAutomationAPI = {
   overview:        () => request(`${WA}/overview`),
 
   // Connection
+  //
+  // `connect` is the only writer of credentials: it proves each field against
+  // Meta and stores nothing unless every check passes. It resolves with
+  // `{ ok, summary, checks, account }` whether or not the checks passed — a
+  // failed verdict also arrives as a thrown error (code `CHECKS_FAILED` or
+  // `INVALID_INPUT`) carrying `checks`/`errors` in `err.data`.
+  connection:      () => request(`${WA}/connection`),
+  connect:         (body) => waPost('/account/connect', body),
   getAccount:      () => request(`${WA}/account`),
   updateAccount:   (body) => waPut('/account', body),
   verifyAccount:   () => waPost('/account/verify'),
   disconnect:      () => waPost('/account/disconnect'),
+  rotateVerifyToken: () => waPost('/verify-token/rotate'),
+  subscribe:       () => waPost('/account/subscribe'),
+  status:          () => request(`${WA}/status`),
+  check:           () => waPost('/check'),
+  // Repeats Meta's handshake from the server and reports what came back, so a
+  // failed "couldn't be validated" has a cause instead of a guess.
+  checkWebhook:    () => waPost('/check/webhook'),
 
   // Business profile
   getProfile:      () => request(`${WA}/profile`),
@@ -523,28 +590,126 @@ export const whatsappAutomationAPI = {
   testAi:          (question) => waPost('/ai/test', { question }),
 
   // Templates
+  //
+  // Meta is the source of truth: `list(true)` forces the round trip behind the
+  // Refresh button, while a plain read answers from the cache for a minute.
+  // A refused draft carries `errors` (one line per field) in `err.data`; a
+  // refusal from Meta carries Meta's own sentence in `err.message`.
   templates: {
-    list:   () => request(`${WA}/templates`),
+    list:   (refresh = false) => request(`${WA}/templates${refresh ? '?refresh=1' : ''}`),
+    get:    (id) => request(`${WA}/templates/${id}`),
     create: (body) => waPost('/templates', body),
-    update: (id, body) => waPut(`/templates/${id}`, body),
+    // Name and language are fixed at Meta, so an edit sends content only.
+    update: (id, body) => waPatch(`/templates/${id}`, body),
+    // Leaves a local tombstone; campaigns still point at it.
     remove: (id) => waDel(`/templates/${id}`),
+    analytics: (id, days = 30) => request(`${WA}/templates/${id}/analytics?days=${days}`),
+    // Delivered count and spend for every template, in one read per ten.
+    performance: (days = 30) => request(`${WA}/templates/performance?days=${days}`),
+    // Turns Meta's per-template insights on for the whole account. One-way.
+    insights: () => waPost('/templates/insights'),
+    media:  (id) => request(`${WA}/templates/${id}/media`),
+    // A header sample goes to our own bucket first; Meta receives a copy only
+    // when the template is submitted. The browser owns the multipart boundary.
+    uploadMedia: (file, name) => {
+      const form = new FormData();
+      form.append('file', file, file.name);
+      if (name?.trim()) form.append('name', name.trim());
+      return request(`${WA}/templates/media`, { method: 'POST', body: form });
+    },
   },
 
   // Campaigns
+  //
+  // The AOTMS module's contract: one audience — a list of numbers or the
+  // contacts carrying tags — per-token bindings, and a lifecycle of
+  // start/pause/resume/cancel. `start` answers once the audience is queued; the
+  // Graph calls happen in the server's runner afterwards, and `get` is what the
+  // progress view polls.
   campaigns: {
-    list:   () => request(`${WA}/campaigns`),
-    create: (body) => waPost('/campaigns', body),
-    update: (id, body) => waPut(`/campaigns/${id}`, body),
-    remove: (id) => waDel(`/campaigns/${id}`),
-    send:   (id) => waPost(`/campaigns/${id}/send`),
+    options:  () => request(`${WA}/campaigns/options`),
+    audience: (tags = []) => request(
+      `${WA}/campaigns/audience${tags.length ? `?tags=${encodeURIComponent(tags.join(','))}` : ''}`,
+    ),
+    list:     (status = '') => request(`${WA}/campaigns${status ? `?status=${encodeURIComponent(status)}` : ''}`),
+    get:      (id, cursor = '') => request(`${WA}/campaigns/${id}${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`),
+    create:   (body) => waPost('/campaigns', body),
+    update:   (id, body) => waPatch(`/campaigns/${id}`, body),
+    remove:   (id) => waDel(`/campaigns/${id}`),
+    addRecipients:   (id, recipients) => waPost(`/campaigns/${id}/recipients`, { recipients }),
+    removeRecipient: (id, recipientId) => waDel(`/campaigns/${id}/recipients/${recipientId}`),
+    start:    (id) => waPost(`/campaigns/${id}/start`),
+    pause:    (id) => waPost(`/campaigns/${id}/pause`),
+    resume:   (id) => waPost(`/campaigns/${id}/resume`),
+    cancel:   (id) => waPost(`/campaigns/${id}/cancel`),
+    test:     (id, to) => waPost(`/campaigns/${id}/test`, { to }),
+    // The report the PRD asks for, in the shape a spreadsheet opens.
+    recipientsCsv: (id) => requestBlob(`${WA}/campaigns/${id}/recipients.csv`),
   },
 
   // Chat bots
+  //
+  // `flow` is the whole authored bot — cards, rules and its settings — saved in
+  // one document. The keyword rows under it are the shape the module shipped
+  // with: they are read once to seed the first draft, and answer only until
+  // that draft is saved.
   bots: {
     list:   () => request(`${WA}/bots`),
     create: (body) => waPost('/bots', body),
     update: (id, body) => waPut(`/bots/${id}`, body),
     remove: (id) => waDel(`/bots/${id}`),
+    flow:   () => request(`${WA}/bots/flow`),
+    saveFlow: (flow) => waPut('/bots/flow', { flow }),
+    // Card pictures and files live in their own public bucket: Meta fetches the
+    // link when it delivers the card, so it cannot be private.
+    media: {
+      list:   () => request(`${WA}/bots/flow/media`),
+      upload: (file) => {
+        const form = new FormData();
+        form.append('file', file, file.name);
+        return request(`${WA}/bots/flow/media`, { method: 'POST', body: form });
+      },
+      // A key contains slashes, so it rides as a query parameter.
+      remove: (path) => waDel(`/bots/flow/media?path=${encodeURIComponent(path)}`),
+    },
+  },
+
+  // AI assistant
+  //
+  // One assistant per number, and the number is the account. `state` is the
+  // whole screen in one read; every write answers with that same shape, so a
+  // save never leaves a stale panel behind. `ask` answers from the indexed
+  // material without sending anything to a customer.
+  //
+  // Indexing here is synchronous: a source is READY or FAILED before the
+  // response returns, so the screen does not poll for it.
+  ai: {
+    state:      () => request(`${WA}/ai`),
+    // Name, description, instructions, reply ceiling and escalation words in
+    // one body — a partial send would make "unchanged" and "cleared" alike.
+    save:       (body) => waPut('/ai/assistant', body),
+    activate:   () => waPost('/ai/assistant/activate'),
+    deactivate: () => waPost('/ai/assistant/deactivate'),
+    replyMode:  (body) => waPut('/ai/reply-mode', body),
+    note:       (body) => waPost('/ai/sources/text', body),
+    // The browser owns the multipart boundary; the file is the only field.
+    upload: (file) => {
+      const form = new FormData();
+      form.append('file', file, file.name);
+      return request(`${WA}/ai/sources/file`, { method: 'POST', body: form });
+    },
+    // A new version of one file; the older row answers until this one is READY.
+    replace: (id, file) => {
+      const form = new FormData();
+      form.append('file', file, file.name);
+      return request(`${WA}/ai/sources/${id}/file`, { method: 'PUT', body: form });
+    },
+    remove:     (id) => waDel(`/ai/sources/${id}`),
+    retry:      (id) => waPost(`/ai/sources/${id}/retry`),
+    download:   (id) => request(`${WA}/ai/sources/${id}/download`),
+    ask:        (question) => waPost('/ai/ask', { question }),
+    // `kind`/`status` filters and the `cursor` are the endpoint's own paging.
+    runs:       (query = '') => request(`${WA}/ai/runs${query ? `?${query}` : ''}`),
   },
 
   // Contacts
@@ -553,19 +718,74 @@ export const whatsappAutomationAPI = {
     create: (body) => waPost('/contacts', body),
     update: (id, body) => waPut(`/contacts/${id}`, body),
     remove: (id) => waDel(`/contacts/${id}`),
+    // The sheet upload: one request, one report — not a loop of creates.
+    import: (contacts) => waPost('/contacts/import', { contacts }),
   },
 
   // Inbox
   inbox: {
-    list:     (status = '') => request(`${WA}/inbox${status ? `?status=${status}` : ''}`),
-    get:      (id) => request(`${WA}/inbox/${id}`),
-    reply:    (id, text) => waPost(`/inbox/${id}/reply`, { text }),
+    // One page of conversations, newest activity first. `before` walks back in
+    // time, so a busy account is never silently truncated at a fixed cap.
+    list: (options = {}) => {
+      const { status = '', limit = 50, before = '' } = typeof options === 'string' ? { status: options } : options;
+      const params = new URLSearchParams();
+      if (status) params.set('status', status);
+      if (before) params.set('before', before);
+      if (limit) params.set('limit', String(limit));
+      const query = params.toString();
+      return request(`${WA}/inbox${query ? `?${query}` : ''}`);
+    },
+    // One page of a thread. `before` walks back in time (a created_at cursor),
+    // so history is never silently truncated the way a fixed cap would.
+    get:      (id, before = '') => request(`${WA}/inbox/${id}${before ? `?before=${encodeURIComponent(before)}` : ''}`),
+    reply:    (id, text, quotedId = '') => waPost(`/inbox/${id}/reply`, { text, quoted_id: quotedId || undefined }),
+    // A file leaves as multipart so the browser owns the boundary; whatever is
+    // typed becomes the caption WhatsApp shows underneath it.
+    sendMedia: (id, file, caption = '', quotedId = '') => {
+      const form = new FormData();
+      // Fields first: a server that streams the upload needs them before the
+      // file arrives, and memory storage keeps the order harmless.
+      if (quotedId) form.append('quoted_id', quotedId);
+      form.append('file', file, file.name);
+      if (caption.trim()) form.append('caption', caption.trim());
+      return request(`${WA}/inbox/${id}/media`, { method: 'POST', body: form });
+    },
+    // A note is internal: it lands in the thread and never reaches Meta.
+    note:     (id, text, quotedId = '') => waPost(`/inbox/${id}/notes`, { text, quoted_id: quotedId || undefined }),
+    // A note can be corrected or withdrawn by its author; neither reaches the
+    // customer, because a note never left this database.
+    updateNote: (id, noteId, text) => waPatch(`/inbox/${id}/notes/${noteId}`, { text }),
+    removeNote: (id, noteId) => waDel(`/inbox/${id}/notes/${noteId}`),
+    // The only thing that can reopen a closed 24-hour window. A link button
+    // whose address ends in a variable opens the address typed for it.
+    sendTemplate: (id, templateId, variables = [], buttonUrls = {}) => waPost(`/inbox/${id}/templates`, { template_id: templateId, variables, button_urls: buttonUrls }),
+    // An operator's own reaction, addressed to Meta by the wamid of the message
+    // being reacted to; an empty emoji takes it back.
+    react:    (id, messageId, emoji) => waPost(`/inbox/${id}/react`, { message_id: messageId, emoji }),
     aiReply:  (id) => waPost(`/inbox/${id}/ai-reply`),
     markRead: (id) => waPost(`/inbox/${id}/read`),
+    // One attachment, opened in the thread. The answer carries a signed URL that
+    // lives for minutes, so it is never cached by the caller.
+    media:    (messageId) => request(`${WA}/inbox/messages/${messageId}/media`),
+    // "typing…" in the customer's chat; throttled by the caller.
+    typing:   (id) => waPost(`/inbox/${id}/typing`),
     update:   (id, body) => waPatch(`/inbox/${id}`, body),
   },
 
   analytics: (days = 30) => request(`${WA}/analytics?days=${days}`),
+
+  /**
+   * The live change feed for the inbox.
+   *
+   * EventSource cannot send an Authorization header, so the token travels in the
+   * query string for this one endpoint. `null` means there is no token to send,
+   * which is the caller's cue not to open a stream at all.
+   */
+  inboxStream: () => {
+    const token = getToken();
+    if (!token) return null;
+    return `${joinUrl('whatsapp-automation/inbox/stream')}?token=${encodeURIComponent(token)}`;
+  },
 
   // Team & permissions
   team: {

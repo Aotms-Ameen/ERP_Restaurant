@@ -507,7 +507,7 @@ const TemplateSheet = ({ onClose, onSend, sending, inline = false }) => {
         <div className="wa-sheet__head">
           <div>
             <span className="gl-eyebrow">Outside the 24-hour window</span>
-            <h4 className="gl-h3" style={{ fontSize: 15 }}>Send an approved template</h4>
+            <h4 className="gl-h3" style={{ fontSize: 14, marginTop: 2 }}>Send an approved template</h4>
           </div>
           <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
             <button
@@ -600,11 +600,11 @@ const TemplateSheet = ({ onClose, onSend, sending, inline = false }) => {
                 />
               </Field>
             ))}
-            <div className="gl-row" style={{ justifyContent: 'flex-end', gap: 8 }}>
-              <button type="button" className="gl-btn gl-btn-ghost" onClick={onClose}>Cancel</button>
+            <div className="gl-row" style={{ justifyContent: 'flex-end', gap: 6 }}>
+              <button type="button" className="gl-btn gl-btn-ghost gl-btn-sm" onClick={onClose}>Cancel</button>
               <button
                 type="button"
-                className="gl-btn gl-btn-primary"
+                className="gl-btn gl-btn-primary gl-btn-sm"
                 onClick={() => onSend(picked, values, links)}
                 disabled={sending || !valuesFilled || !linksFilled}
               >

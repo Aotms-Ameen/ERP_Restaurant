@@ -1386,20 +1386,20 @@ html.admin-light-body ::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
 /* Reply or note. */
 .wa-modes {
   display: inline-flex;
-  padding: 2px;
+  padding: 1px;
   border: 1px solid var(--gl-line);
   border-radius: 999px;
   background: var(--gl-surface-sunken);
 }
 
 .wa-mode {
-  height: 20px;
-  padding: 0 9px;
+  height: 18px;
+  padding: 0 8px;
   border: 0;
   border-radius: 999px;
   background: transparent;
   color: var(--gl-ink-muted);
-  font-size: 10.5px;
+  font-size: 10px;
   font-weight: 800;
   cursor: pointer;
 }
@@ -1476,15 +1476,17 @@ html.admin-light-body ::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
 
 /* The same picker standing where the input bar was: no scrim and no overlay,
    because choosing a template is now one of the things the composer holds
-   rather than a dialog laid over the thread. */
+   rather than a dialog laid over the thread. Its width is the composer's, not
+   the thread's: a picker stretched across a wide pane reads as a page. */
 .wa-sheet--inline {
   display: block;
   width: 100%;
 }
 
 .wa-sheet--inline .wa-sheet__panel {
-  width: 100%;
-  max-height: min(52vh, 420px);
+  width: min(540px, 100%);
+  max-height: min(52vh, 400px);
+  padding: 12px;
 }
 
 .wa-sheet__head {
@@ -1503,8 +1505,8 @@ html.admin-light-body ::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
 .wa-sheet__row {
   display: flex;
   flex-direction: column;
-  gap: 3px;
-  padding: 9px 11px;
+  gap: 2px;
+  padding: 7px 9px;
   border: 1px solid var(--gl-line);
   border-radius: 10px;
   background: var(--gl-surface);
@@ -1518,10 +1520,16 @@ html.admin-light-body ::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
 }
 
 .wa-sheet__body {
-  font-size: 11.5px;
-  line-height: 1.5;
+  font-size: 11px;
+  line-height: 1.45;
   color: var(--gl-ink-muted);
   white-space: pre-wrap;
+  /* Two lines is enough to tell two templates apart; the whole body belongs
+     in the preview, not in the list. */
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 
 /* The selected template standing at phone width: centred, with no frame of its

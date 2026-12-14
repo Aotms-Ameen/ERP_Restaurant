@@ -102,9 +102,9 @@ export function MessageBlock({
               style={{
                 display: 'flex',
                 flexDirection: 'column',
-                gap: 4,
+                gap: 3,
                 margin: '0 -1px -1px',
-                padding: 6,
+                padding: 5,
                 borderTop: '1px solid var(--gl-line)',
               }}
             >
@@ -115,9 +115,9 @@ export function MessageBlock({
                     minWidth: 0,
                     borderRadius: 999,
                     border: '1px solid var(--gl-accent-line)',
-                    padding: '5px 8px',
+                    padding: '3px 8px',
                     textAlign: 'center',
-                    fontSize: 11.5,
+                    fontSize: 11,
                     fontWeight: 600,
                     lineHeight: 1.25,
                     color: 'var(--gl-accent)',

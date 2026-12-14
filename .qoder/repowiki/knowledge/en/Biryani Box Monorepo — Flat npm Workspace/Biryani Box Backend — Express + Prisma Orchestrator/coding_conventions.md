@@ -9,3 +9,4 @@
 - Services that talk to Meta's Graph API import the shared whatsappService for token/version/account resolution and wrap external calls in try/catch so scheduler ticks never crash the process.
 - Feature services split pure logic (validation, rendering, scoring) from persistence and side effects, mirroring the aiAgent/aiKnowledge/aiAnswer/aiExtract and botFlow/botRender/whatsappBotFlow split.
 - Phone numbers entering the system are normalised with a shared withCountry helper so bare ten-digit inputs are prefixed with the store's country code before comparison against Meta's full international wa_id.
+- In-process fan-out utilities like utils/inboxBus.js hold a module-level Set of response objects and publish events from any route/service so SSE streams stay in sync without polling.

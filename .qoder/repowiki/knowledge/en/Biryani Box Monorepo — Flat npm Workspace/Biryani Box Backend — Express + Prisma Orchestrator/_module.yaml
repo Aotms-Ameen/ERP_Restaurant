@@ -1,6 +1,6 @@
 schema_version: 1
 module_path: biryani_box_backend
-title: Biryani Box Backend — Express + Prisma Monolith
+title: Biryani Box Backend — Express + Prisma Orchestrator
 scope:
     - biryanibox-backend/
 source_files: []

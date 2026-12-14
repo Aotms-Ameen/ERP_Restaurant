@@ -14,6 +14,7 @@ import {
   Users,
 } from 'lucide-react';
 import '../styles/glass-system.css';
+import { MessageBlock } from '../features/templates/components/message-block';
 
 /**
  * AOTMS — White Glassmorphism reference page.
@@ -437,6 +438,34 @@ export default function DesignSystem() {
               </p>
               <button type="button" className="gl-btn gl-btn-secondary gl-btn-sm">Retry</button>
             </div>
+          </div>
+        </Section>
+
+        {/* Message block: the one shape a template send is previewed in */}
+        <Section
+          eyebrow="08 · Messages"
+          title="Template message"
+          description="Picture, words, footer and buttons in one bubble at phone width. The inbox picker and the campaign preview both draw this, so what is approved is what is read."
+        >
+          <div className="gl-row" style={{ alignItems: 'flex-start', gap: 24, flexWrap: 'wrap' }}>
+            <MessageBlock
+              width={264}
+              mediaKind="IMAGE"
+              header="Weekend biryani offer"
+              body="Hi Priya, the dum handi is open till 10 tonight. Chicken Dum Biryani, hot from the sealed pot."
+              footer="Biryani Box · Benz Circle"
+              buttons={[
+                { label: 'See the menu' },
+                { label: 'Order on WhatsApp' },
+              ]}
+            />
+
+            <MessageBlock
+              width={264}
+              body="Your table for 4 is confirmed at 8:30 PM tonight."
+              footer="Reply here to change it"
+              buttons={[{ label: 'Call the counter' }]}
+            />
           </div>
         </Section>
 

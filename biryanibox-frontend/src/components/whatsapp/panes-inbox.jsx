@@ -5,14 +5,18 @@ import {
   MessageSquare, Paperclip, Pencil, Quote, RefreshCw, Search, Send, SmilePlus, Sparkles, StickyNote, Trash2, User, BarChart3, X,
 } from 'lucide-react';
 import { whatsappAutomationAPI } from '../../services/api';
-import { templateParts, urlButtonsOf } from '../../features/templates/components-shape';
+import { templateParts, urlButtonsOf, buttonLabel, fillTemplate } from '../../features/templates/components-shape';
 import { fillVariables, variablesOf } from '../../features/templates/format';
+import { MessageBlock } from '../../features/templates/components/message-block';
 import {
   Pane, Field, INPUT, SELECT, Status, Empty, Loading,
   useLoader, useAction, Flash, Busy, timeAgo, when, prettyPhone, useNow, countdown,
 } from './ui';
 
 // ── Inbox ───────────────────────────────────────────────────────────────────
+
+/** Template header formats that draw a file instead of a line of text. */
+const MEDIA_KINDS = new Set(['IMAGE', 'VIDEO', 'DOCUMENT']);
 
 const FILTERS = [
   { value: '', label: 'All' },
@@ -475,6 +479,24 @@ const TemplateSheet = ({ onClose, onSend, sending, inline = false }) => {
     Object.fromEntries(template.tokens.map((token, index) => [token, values[index] ?? ''])),
   );
 
+  // The same values the body reads, so a header token is filled from the one
+  // input that also fills the body — Meta fills both from one namespace.
+  const previewValues = picked
+    ? Object.fromEntries(picked.tokens.map((token, index) => [token, values[index] ?? '']))
+    : {};
+
+  // The buttons the message will carry, in Meta's own order. A link button
+  // shows the address once it has been typed, so the operator reads the final
+  // destination instead of the approved template's placeholder.
+  const previewButtons = picked
+    ? picked.buttons.map((button, index) => {
+      const link = picked.urlButtons.find((row) => row.index === index);
+      const typed = links[index]?.trim();
+
+      return { label: buttonLabel(button), detail: link && typed ? typed : '' };
+    })
+    : [];
+
   // A link button whose address ends in a variable is only sent once its
   // address is here, so the form refuses before Meta does.
   const linksFilled = picked ? picked.urlButtons.every((button) => /^https?:\/\//i.test(links[button.index]?.trim() ?? '')) : false;
@@ -537,9 +559,20 @@ const TemplateSheet = ({ onClose, onSend, sending, inline = false }) => {
             <button type="button" className="gl-btn gl-btn-ghost gl-btn-sm" onClick={() => setPicked(null)} style={{ alignSelf: 'flex-start' }}>
               <ArrowLeft size={12} /> All templates
             </button>
-            <div className="wa-sheet__preview">{previewOf(picked)}</div>
-            {picked.headerKind === 'IMAGE' ? (
-              <p className="gl-muted" style={{ margin: 0, fontSize: 11.5 }}>
+            {/* One block, the way the customer reads it: the image header, the
+                words and the buttons inside a single bubble at phone width. */}
+            <div className="wa-sheet__preview">
+              <MessageBlock
+                width={264}
+                header={picked.header ? fillTemplate(picked.header, previewValues) : ''}
+                body={previewOf(picked)}
+                footer={picked.footer ? fillTemplate(picked.footer, previewValues) : ''}
+                mediaKind={MEDIA_KINDS.has(picked.headerKind) ? picked.headerKind : ''}
+                buttons={previewButtons}
+              />
+            </div>
+            {MEDIA_KINDS.has(picked.headerKind) ? (
+              <p className="gl-muted" style={{ margin: 0, fontSize: 10.5 }}>
                 The header is the image stored with this template; it travels with the send.
               </p>
             ) : null}

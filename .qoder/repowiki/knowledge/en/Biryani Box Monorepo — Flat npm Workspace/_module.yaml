@@ -1,6 +1,6 @@
 schema_version: 1
 module_path: ""
-title: BiryaniBox & AOTMS Monorepo Root
+title: Biryani Box Monorepo — Flat npm Workspace
 scope:
     - .gitignore
     - package.json

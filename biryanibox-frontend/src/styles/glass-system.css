@@ -1517,19 +1517,19 @@ html.admin-light-body ::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
   background: var(--gl-accent-soft);
 }
 
-.wa-sheet__body,
-.wa-sheet__preview {
+.wa-sheet__body {
   font-size: 11.5px;
   line-height: 1.5;
   color: var(--gl-ink-muted);
   white-space: pre-wrap;
 }
 
+/* The selected template standing at phone width: centred, with no frame of its
+   own, because the bubble inside already draws one. */
 .wa-sheet__preview {
-  padding: 9px 11px;
-  border: 1px dashed var(--gl-line);
-  border-radius: 10px;
-  background: var(--gl-surface-sunken);
+  display: flex;
+  justify-content: center;
+  padding: 2px 0;
 }
 
 /* One pane at a time on a phone, the way the customer's own app reads. */

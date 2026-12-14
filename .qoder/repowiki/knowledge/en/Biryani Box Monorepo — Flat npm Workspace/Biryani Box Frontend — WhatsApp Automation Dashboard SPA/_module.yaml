@@ -1,6 +1,6 @@
 schema_version: 1
 module_path: biryani_box_frontend
-title: Biryani Box Frontend — Vite/React SPA & WhatsApp Automation Dashboard
+title: Biryani Box Frontend — WhatsApp Automation Dashboard SPA
 scope:
     - biryanibox-frontend/
 source_files: []

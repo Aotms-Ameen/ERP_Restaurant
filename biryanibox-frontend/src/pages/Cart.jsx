@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useCart, useAuth } from '../context/useContextHooks';
-import { ordersAPI, tablesAPI, giftCardsAPI, loyaltyAPI, deliveryPricingAPI, paymentsAPI, leadsAPI } from '../services/api';
+import { ordersAPI, giftCardsAPI, loyaltyAPI, deliveryPricingAPI, paymentsAPI, leadsAPI } from '../services/api';
 import { useNavigate } from 'react-router-dom';
 import {
   ShoppingBag, Plus, Minus, ArrowRight, ChevronLeft,
@@ -518,7 +518,7 @@ const OrderSuccessBanner = ({ orderNum, orderType = 'dinein', knockBell = true, 
 
 // ── Main Cart ─────────────────────────────────────────────────────────────────
 const Cart = () => {
-  const { cart, addToCart, removeFromCart, removeLines, clearCart, total, tableNumber, tableToken } = useCart();
+  const { cart, addToCart, removeFromCart, removeLines, clearCart, total, tableNumber, tableToken, releaseTableSession } = useCart();
   const { user }  = useAuth();
   const navigate  = useNavigate();
   const userId    = user?._id || user?.id || user?.email || null;
@@ -536,11 +536,9 @@ const Cart = () => {
   const [couponError,   setCouponError]   = useState('');
   const [placing,       setPlacing]       = useState(false);
   const [newCoupon,     setNewCoupon]     = useState(null);
-  const [orderMode,     setOrderMode]     = useState('dinein'); // 'dinein' | 'takeaway'
+  // A scanned table QR pins the order to dine-in; a plain visit starts at pickup.
+  const [orderMode,     setOrderMode]     = useState(() => (String(tableNumber || '').trim() ? 'dinein' : 'pickup')); // 'dinein' | 'pickup' | 'delivery'
   const [selectedTable, setSelectedTable] = useState(null);
-  const [tableNotice,   setTableNotice]   = useState('');
-  const [availTables,   setAvailTables]   = useState([]);
-  const [tablesLoading, setTablesLoading] = useState(false);
   const [deliveryAddr,  setDeliveryAddr]  = useState('');
   const [deliveryNotes, setDeliveryNotes] = useState('');
 
@@ -554,8 +552,12 @@ const Cart = () => {
   // Guests ordering from a table QR never need an account — the table session
   // is enough, and their name/phone are captured on the order itself.
   const tableSession = String(tableNumber || '').trim();
+  // A table binding means this device came from a table QR — dine-in only.
+  const qrSession    = !!tableSession;
   const isGuest       = !user;
-  const guestCheckout = !user && !!tableSession;
+  const guestCheckout = !user && qrSession;
+  // Dine-in is settled at the table, so only pickup and delivery ask for a method.
+  const needsPayment  = orderMode !== 'dinein';
 
   // The contact form can be dismissed with Escape as well as Cancel / ✕
   useEffect(() => {
@@ -649,41 +651,24 @@ const Cart = () => {
     if (orderMode !== 'delivery') { setPricingData(null); setPricingError(''); }
   }, [orderMode]);
 
-  // Load available tables when dine-in is selected.
-  // If the customer scanned a table QR, that table is pre-selected.
+  // A scanned table QR fixes the table for the whole session — the floor-plan
+  // list is never fetched, so the guest cannot land on someone else's table.
   useEffect(() => {
-    if (orderMode === 'dinein') {
-      setTablesLoading(true);
-      setTableNotice('');
-      tablesAPI.getAvailable()
-        .then(r => {
-          const list = r.data || [];
-          const wanted = String(tableNumber || '').trim();
-          const match = wanted
-            ? list.find(t => String(t.table_number) === wanted || String(t.label || '') === wanted)
-            : null;
-          // The scanned table belongs to this guest — keep it selectable even if
-          // the floor plan marks it occupied (e.g. right after their first order).
-          const sessionTable = wanted && !match
-            ? {
-                _id: `session-${wanted}`,
-                label: /^\d+$/.test(wanted) ? `Table ${wanted}` : wanted,
-                table_number: wanted,
-                type: 'regular',
-              }
-            : null;
-          setAvailTables(sessionTable ? [sessionTable, ...list] : list);
-          setSelectedTable(match ? match.label : (sessionTable ? sessionTable.label : null));
-          setTableNotice('');
-        })
-        .catch(() => { setAvailTables([]); setSelectedTable(null); })
-        .finally(() => setTablesLoading(false));
+    if (qrSession) {
+      setSelectedTable(/^\d+$/.test(tableSession) ? `Table ${tableSession}` : tableSession);
     } else {
       setSelectedTable('Takeaway');
-      setAvailTables([]);
-      setTableNotice('');
     }
-  }, [orderMode, tableNumber]);
+  }, [qrSession, tableSession]);
+
+  // Ordering for pickup / delivery instead: drop the table binding so this
+  // device stops being tied to the scanned table's session. Anything already
+  // picked moves into the regular cart instead of disappearing.
+  const leaveTableSession = () => {
+    releaseTableSession();
+    setOrderMode('pickup');
+    setSelectedTable('Takeaway');
+  };
 
   // How many plates the cart holds — the booking note and the contact form's
   // "saved with this order" line both read it.
@@ -785,14 +770,14 @@ const Cart = () => {
     // require an account so loyalty / history keep working.
     if (!user && !guestCheckout) { navigate('/auth'); return; }
 
-    // Validate table for dine-in
-    if (orderMode === 'dinein' && !selectedTable) { setOrderError('Please select a table.'); return; }
+    // A table QR fixes the table, so this only fires when the scan is missing.
+    if (orderMode === 'dinein' && !selectedTable) { setOrderError('Scan the QR code on your table so we know where to serve you.'); return; }
 
     // Validate address for delivery
     if (orderMode === 'delivery' && !deliveryAddr.trim()) { setOrderError('Delivery address is required for home delivery.'); return; }
 
-    // Validate payment method
-    if (!paymentMethod) { setOrderError('Please select a payment method to continue.'); return; }
+    // Validate payment method — dine-in pays at the table, so it is not required
+    if (needsPayment && !paymentMethod) { setOrderError('Please select a payment method to continue.'); return; }
 
     // Prefill: account details win, then whatever was used on the last order
     let remembered = {};
@@ -827,7 +812,7 @@ const Cart = () => {
       table_number: table || null,
       items,
       total: Number(grandTotal.toFixed(2)),
-      payment_method: paymentMethod,
+      payment_method: needsPayment ? paymentMethod : null,
       // The chatbot session's own message: stored, never sent.
       note: bookingGreeting({ name, items, total: grandTotal, orderType, tableNumber: table }),
     }).catch((err) => {
@@ -937,7 +922,8 @@ const Cart = () => {
         customer_phone:  contact.phone || undefined,
         customer_email:  contact.email || undefined,
         total:           grandTotal,
-        payment_method:  paymentMethod,
+        // Dine-in is paid at the table, so no method is collected up front.
+        payment_method:  needsPayment ? paymentMethod : undefined,
         // ── Discount fields so backend saves correct final total ──────────
         coupon_discount:    couponDiscAmt  > 0 ? couponDiscAmt  : undefined,
         gift_card_discount: giftDiscAmt    > 0 ? giftDiscAmt    : undefined,
@@ -998,7 +984,7 @@ const Cart = () => {
       setShowSuccess(true);
 
       // Card / UPI opens the gateway right away. Cash is settled at the counter.
-      if (orderId && paymentMethod !== 'cash') {
+      if (orderId && needsPayment && paymentMethod !== 'cash') {
         await runPayment(orderId, { orderNumber: orderNum, contact });
       }
     } catch (err) {
@@ -1472,53 +1458,43 @@ const Cart = () => {
                 </div>
               )}
 
-              {/* Order mode: Dine-In / Pickup / Delivery — table guests are dine-in only */}
+              {/* Order mode — a scanned table QR is dine-in only, with the table fixed */}
               <div className="bg-secondary/30 border border-white/10 rounded-2xl p-4 space-y-4">
-                <p className="text-[10px] font-black uppercase tracking-widest text-text-muted">{isGuest ? 'Your Table' : 'Order Type'}</p>
-                {!isGuest && (
-                <div className="flex bg-white/5 p-1 rounded-xl border border-white/10 gap-1">
-                  <button onClick={() => setOrderMode('dinein')}
-                    className={'flex-1 flex items-center justify-center gap-2 py-2.5 rounded-lg text-xs font-black uppercase tracking-widest transition-all ' + (orderMode === 'dinein' ? 'bg-primary text-white' : 'text-text-muted hover:text-white')}>
-                    <UtensilsCrossed size={13} /> Dine-In
-                  </button>
-                  <button onClick={() => setOrderMode('pickup')}
-                    className={'flex-1 flex items-center justify-center gap-2 py-2.5 rounded-lg text-xs font-black uppercase tracking-widest transition-all ' + (orderMode === 'pickup' ? 'bg-primary text-white' : 'text-text-muted hover:text-white')}>
-                    <Package size={13} /> Pickup
-                  </button>
-                  <button onClick={() => setOrderMode('delivery')}
-                    className={'flex-1 flex items-center justify-center gap-2 py-2.5 rounded-lg text-xs font-black uppercase tracking-widest transition-all ' + (orderMode === 'delivery' ? 'bg-primary text-white' : 'text-text-muted hover:text-white')}>
-                    <Truck size={13} /> Delivery
-                  </button>
-                </div>
-                )}
-
-                {/* Table selection for dine-in */}
-                {orderMode === 'dinein' && (
-                  <div className="space-y-2">
-                    <p className="text-[10px] font-black uppercase tracking-widest text-text-muted">Select Table *</p>
-                    {tablesLoading ? (
-                      <div className="flex items-center gap-2 text-text-muted text-xs">
-                        <Loader size={13} className="animate-spin" /> Loading tables...
-                      </div>
-                    ) : availTables.length === 0 ? (
-                      <p className="text-red-400 text-xs font-bold">No tables available right now.</p>
-                    ) : (
-                      <div className="flex flex-wrap gap-2">
-                        {availTables.map(t => (
-                          <button key={t._id} onClick={() => setSelectedTable(t.label)}
-                            className={'px-3 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest border transition-all ' + (selectedTable === t.label ? 'bg-primary border-primary text-white' : 'bg-white/5 border-white/10 text-text-muted hover:border-white/30 hover:text-white')}>
-                            {t.type === 'vip' && '⭐ '}{t.label}
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                    {!selectedTable && !tablesLoading && availTables.length > 0 && (
-                      <p className="text-[10px] text-yellow-400 font-bold">Please select a table to continue</p>
-                    )}
-                    {tableNotice && (
-                      <p className="text-[10px] text-red-400 font-bold">{tableNotice}</p>
-                    )}
-                  </div>
+                {qrSession ? (
+                  <>
+                    <p className="text-[10px] font-black uppercase tracking-widest text-text-muted">Your Table</p>
+                    <div className="flex items-center gap-2 bg-secondary border border-white/15 rounded-xl px-3 py-2.5">
+                      <UtensilsCrossed size={13} className="text-primary shrink-0" />
+                      <span className="text-xs font-black uppercase tracking-widest text-white">
+                        Dine-In · {selectedTable || tableSession}
+                      </span>
+                    </div>
+                    <p className="text-[11px] leading-relaxed text-text-muted">
+                      You scanned this table&rsquo;s QR code, so the order is served here — pickup and delivery are not offered.
+                      Payment is settled at the table, so no payment method is needed now.
+                    </p>
+                    <button type="button" onClick={leaveTableSession}
+                      className="text-[10px] font-black uppercase tracking-widest text-primary hover:opacity-80 transition-opacity text-left">
+                      Ordering for pickup or delivery instead? →
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <p className="text-[10px] font-black uppercase tracking-widest text-text-muted">Order Type</p>
+                    <div className="flex bg-white/5 p-1 rounded-xl border border-white/10 gap-1">
+                      <button onClick={() => setOrderMode('pickup')}
+                        className={'flex-1 flex items-center justify-center gap-2 py-2.5 rounded-lg text-xs font-black uppercase tracking-widest transition-all ' + (orderMode === 'pickup' ? 'bg-primary text-white' : 'text-text-muted hover:text-white')}>
+                        <Package size={13} /> Pickup
+                      </button>
+                      <button onClick={() => setOrderMode('delivery')}
+                        className={'flex-1 flex items-center justify-center gap-2 py-2.5 rounded-lg text-xs font-black uppercase tracking-widest transition-all ' + (orderMode === 'delivery' ? 'bg-primary text-white' : 'text-text-muted hover:text-white')}>
+                        <Truck size={13} /> Delivery
+                      </button>
+                    </div>
+                    <p className="text-[10px] text-text-muted">
+                      Dining in? Scan the QR code on your table to order for that table.
+                    </p>
+                  </>
                 )}
 
                 {/* Pickup — no address needed */}
@@ -1660,7 +1636,8 @@ const Cart = () => {
                 )}
               </div>
 
-              {/* ── Payment Method (required) ── */}
+              {/* ── Payment Method — pickup and delivery only ── */}
+              {needsPayment && (
               <div className="bg-secondary/30 border border-white/10 rounded-2xl p-4 space-y-3">
                 <p className="text-[10px] font-black uppercase tracking-widest text-text-muted flex items-center gap-2">
                   <CreditCard size={13} className="text-primary" /> Payment Method <span className="text-red-400">*</span>
@@ -1687,6 +1664,7 @@ const Cart = () => {
                   <p className="text-[10px] text-yellow-400 font-bold">⚠ Select a payment method to place your order</p>
                 )}
               </div>
+              )}
 
               {/* Error */}
               {orderError && (
@@ -1698,7 +1676,7 @@ const Cart = () => {
               {/* Place order button */}
               <button
                 onClick={openContactForm}
-                disabled={placing || cart.length === 0 || !paymentMethod || (orderMode === 'dinein' && !selectedTable) || (orderMode === 'delivery' && !deliveryAddr.trim())}
+                disabled={placing || cart.length === 0 || (needsPayment && !paymentMethod) || (orderMode === 'dinein' && !selectedTable) || (orderMode === 'delivery' && !deliveryAddr.trim())}
                 className="relative w-full py-5 rounded-2xl font-black text-sm uppercase tracking-widest overflow-hidden group disabled:opacity-60 disabled:cursor-not-allowed transition-all"
                 style={{ background: 'linear-gradient(135deg, #f59e0b 0%, #d97706 100%)', boxShadow: '0 4px 24px rgba(245,158,11,0.35)' }}
               >

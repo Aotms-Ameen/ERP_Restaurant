@@ -245,19 +245,24 @@ const Sidebar = React.memo(({ activeTab, setActiveTab, waSub, onWaSub, user, unr
 
 // ─── Header ──────────────────────────────────────────────────────────────────
 // ─── Notification Bell ──────────────────────────────────────────────────────
-const NotificationBell = ({ userId, role, onOpenKitchen }) => {
+const NotificationBell = ({ userId, role, onOpenKitchen, onOpenOrders }) => {
   const [open, setOpen] = useState(false);
   const [notifs, setNotifs] = useState([]);
   const [unread, setUnread] = useState(0);
-  // Chef "New Order in Kitchen" alerts pop up once per notification per
-  // dashboard session; they stay in the bell list either way.
+  // Chef "New Order in Kitchen" and waiter "Order Ready" alerts pop up once per
+  // notification per dashboard session; they stay in the bell list either way.
   const [popupQueue, setPopupQueue] = useState([]);
   const seenPopupIds = useRef(new Set());
   const bellRef = useRef(null);
 
-  const isChefOrderAlert = useCallback((n) => (
-    role === 'chef' && n.type === 'new_order' && !n.is_read
-  ), [role]);
+  // Which unread notifications raise an ERP popup for this role:
+  // chef → new order in kitchen; waiter → order ready to serve / dispatch.
+  const getPopupKind = useCallback((n) => {
+    if (!n || n.is_read) return null;
+    if (role === 'chef' && n.type === 'new_order') return 'kitchen';
+    if (role === 'waiter' && n.type === 'order_ready') return 'ready';
+    return null;
+  }, [role]);
 
   const load = useCallback(async (silent = false) => {
     try {
@@ -266,21 +271,21 @@ const NotificationBell = ({ userId, role, onOpenKitchen }) => {
       setNotifs(items);
       setUnread(r.unreadCount || 0);
 
-      // Fresh kitchen alerts → popup queue (oldest first). The ref guard keeps
+      // Fresh alerts → popup queue (oldest first). The ref guard keeps
       // overlapping polls from queueing the same notification twice.
       const fresh = items
-        .filter(n => isChefOrderAlert(n) && !seenPopupIds.current.has(n._id))
+        .filter(n => getPopupKind(n) && !seenPopupIds.current.has(n._id))
         .sort((a, b) => new Date(a.created_at) - new Date(b.created_at));
       if (fresh.length) {
         fresh.forEach(n => seenPopupIds.current.add(n._id));
         setPopupQueue(q => [...q, ...fresh]);
       }
     } catch {}
-  }, [isChefOrderAlert]);
+  }, [getPopupKind]);
 
   useEffect(() => { load(); }, [load]);
-  // Chefs need new orders fast; other roles can wait for the slower poll.
-  useAutoRefresh(load, role === 'chef' ? 5000 : 15000);
+  // Chefs and waiters need order alerts fast; other roles can use the slower poll.
+  useAutoRefresh(load, (role === 'chef' || role === 'waiter') ? 5000 : 15000);
 
   useEffect(() => {
     const handler = (e) => { if (bellRef.current && !bellRef.current.contains(e.target)) setOpen(false); };
@@ -350,19 +355,24 @@ const NotificationBell = ({ userId, role, onOpenKitchen }) => {
     if (role === 'chef' && n.type === 'new_order') {
       setOpen(false);
       onOpenKitchen?.(orderNoFromNotif(n));
+    } else if (role === 'waiter' && n.type === 'order_ready') {
+      setOpen(false);
+      onOpenOrders?.(orderNoFromNotif(n));
     }
   };
 
   const popup = popupQueue[0] || null;
+  const isReadyPopup = popup ? getPopupKind({ ...popup, is_read: false }) === 'ready' : false;
   const dismissPopup = () => setPopupQueue(q => q.slice(1));
-  const openKitchenFromPopup = () => {
+  const openAlertFromPopup = () => {
     if (popup) markOne(popup._id);
     const orderNumber = orderNoFromNotif(popup);
-    // The kitchen tab already lists every pending order, so no need to stack
-    // the remaining alerts after this one.
+    // The destination screen already lists every pending order, so no need to
+    // stack the remaining alerts after this one.
     setPopupQueue([]);
     setOpen(false);
-    onOpenKitchen?.(orderNumber);
+    if (isReadyPopup) onOpenOrders?.(orderNumber);
+    else onOpenKitchen?.(orderNumber);
   };
 
   const NOTIF_ICON = { new_order: '🛒', order_ready: '✅', cooking: '🔥', delivery: '🚴', reservation: '📅', catering: '🍽️', info: '🔔' };
@@ -421,20 +431,20 @@ const NotificationBell = ({ userId, role, onOpenKitchen }) => {
         )}
       </AnimatePresence>
     </div>
-    {/* Chef kitchen order popup — stays until opened or dismissed; the
-        notification itself remains in the bell list above. */}
+    {/* Role alert popup — chef (new order) / waiter (order ready). Stays
+        until opened or dismissed; the notification itself remains in the bell. */}
     <AnimatePresence>
       {popup && (
         <MotionDiv key={popup._id}
           initial={{ opacity: 0, y: -12, scale: 0.96 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: -12, scale: 0.96 }}
           role="alert"
-          className="fixed right-4 top-20 sm:right-6 sm:top-24 w-[calc(100vw-2rem)] max-w-sm bg-white border-2 border-amber-300 rounded-3xl shadow-2xl z-[10000] overflow-hidden">
-          <div className="h-1.5 bg-gradient-to-r from-amber-500 via-orange-500 to-amber-500" />
+          className={`fixed right-4 top-20 sm:right-6 sm:top-24 w-[calc(100vw-2rem)] max-w-sm bg-white border-2 rounded-3xl shadow-2xl z-[10000] overflow-hidden ${isReadyPopup ? 'border-emerald-300' : 'border-amber-300'}`}>
+          <div className={`h-1.5 bg-gradient-to-r ${isReadyPopup ? 'from-emerald-500 via-green-500 to-emerald-500' : 'from-amber-500 via-orange-500 to-amber-500'}`} />
           <div className="p-5">
             <div className="flex items-start gap-3">
-              <div className="w-11 h-11 rounded-2xl bg-amber-50 border border-amber-200 flex items-center justify-center text-xl shrink-0">👨‍🍳</div>
+              <div className={`w-11 h-11 rounded-2xl border flex items-center justify-center text-xl shrink-0 ${isReadyPopup ? 'bg-emerald-50 border-emerald-200' : 'bg-amber-50 border-amber-200'}`}>{isReadyPopup ? '✅' : '👨‍🍳'}</div>
               <div className="flex-1 min-w-0">
-                <p className="text-[10px] font-black uppercase tracking-widest text-amber-600">Kitchen Alert</p>
+                <p className={`text-[10px] font-black uppercase tracking-widest ${isReadyPopup ? 'text-emerald-600' : 'text-amber-600'}`}>{isReadyPopup ? 'Order Ready Alert' : 'Kitchen Alert'}</p>
                 <p className="text-sm font-black text-slate-900 mt-0.5">{popup.title}</p>
                 <p className="text-xs text-slate-600 mt-1 leading-relaxed">{popup.message}</p>
                 <p className="text-[10px] text-slate-400 mt-1.5">{new Date(popup.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</p>
@@ -445,9 +455,9 @@ const NotificationBell = ({ userId, role, onOpenKitchen }) => {
               </button>
             </div>
             <div className="flex items-center gap-2 mt-4">
-              <button onClick={openKitchenFromPopup}
-                className="flex-1 h-10 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 text-white text-xs font-black uppercase tracking-wider flex items-center justify-center gap-1.5 shadow-md shadow-amber-500/25 hover:from-amber-600 hover:to-orange-600 transition-all">
-                <ChefHat size={15} /> Open My Kitchen
+              <button onClick={openAlertFromPopup}
+                className={`flex-1 h-10 rounded-xl bg-gradient-to-r text-white text-xs font-black uppercase tracking-wider flex items-center justify-center gap-1.5 shadow-md transition-all ${isReadyPopup ? 'from-emerald-500 to-green-600 shadow-emerald-500/25 hover:from-emerald-600 hover:to-green-700' : 'from-amber-500 to-orange-500 shadow-amber-500/25 hover:from-amber-600 hover:to-orange-600'}`}>
+                {isReadyPopup ? <><Bell size={15} /> Open Orders</> : <><ChefHat size={15} /> Open My Kitchen</>}
               </button>
               <button onClick={dismissPopup}
                 className="h-10 px-4 rounded-xl bg-slate-100 text-slate-600 text-xs font-bold hover:bg-slate-200 transition-all">
@@ -462,7 +472,7 @@ const NotificationBell = ({ userId, role, onOpenKitchen }) => {
   );
 };
 
-const Header = ({ title, onRefresh, loading, onMenuToggle, onOpenKitchen }) => {
+const Header = ({ title, onRefresh, loading, onMenuToggle, onOpenKitchen, onOpenOrders }) => {
   const { user } = useAuth();
   return (
     <header className="h-16 flex items-center justify-between px-4 md:px-8 border-b border-slate-200/80 bg-white/95 backdrop-blur-md sticky top-0 z-40 shrink-0">
@@ -481,7 +491,7 @@ const Header = ({ title, onRefresh, loading, onMenuToggle, onOpenKitchen }) => {
         </div>
       </div>
       <div className="flex items-center gap-2 md:gap-3 shrink-0">
-        <NotificationBell userId={user?.id} role={user?.role} onOpenKitchen={onOpenKitchen} />
+        <NotificationBell userId={user?.id} role={user?.role} onOpenKitchen={onOpenKitchen} onOpenOrders={onOpenOrders} />
         <button
           type="button"
           onClick={onRefresh}
@@ -969,13 +979,38 @@ const ConfirmDialog = ({ open, title, message, confirmText = 'Confirm', cancelTe
 };
 
 
-const OrderTable = ({ orders, user, onStatusUpdate, onConfirmOrder, onDelete, statusColors, waiterTableNumbers }) => {
+const OrderTable = ({ orders, user, onStatusUpdate, onConfirmOrder, onDelete, statusColors, waiterTableNumbers, focusOrder }) => {
   const chefStatuses     = ['start_cooking', 'completed_cooking'];
   const waiterStatuses  = ['served', 'paid'];
   // Manager/owner cannot start or complete cooking — that's chef/waiter only
   const managerStatuses  = ['dispatched', 'served', 'paid', 'cancelled'];
   // Tap an order's items to inspect the full order card
   const [detailOrder, setDetailOrder] = useState(null);
+  // Row called out after opening an "Order Ready" alert from the bell
+  const [highlightOrderId, setHighlightOrderId] = useState(null);
+  const handledFocusRef = useRef(null);
+  const highlightTimerRef = useRef(null);
+
+  // Opening a ready alert lands on that order: scroll it into view and
+  // highlight the row briefly so the waiter can serve / dispatch at once.
+  useEffect(() => {
+    const token = focusOrder?.orderNumber ? `${focusOrder.orderNumber}|${focusOrder.at || ''}` : '';
+    if (!token || handledFocusRef.current === token) return;
+    const needle = String(focusOrder.orderNumber).toLowerCase();
+    const match = orders.find(o => String(o.order_number || '').toLowerCase() === needle);
+    if (!match) return; // still loading or hidden by a filter — reruns when it appears
+    handledFocusRef.current = token;
+    const id = match._id || match.id;
+    setHighlightOrderId(id);
+    setTimeout(() => {
+      const el = document.getElementById(`order-row-${id}`);
+      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 150);
+    clearTimeout(highlightTimerRef.current);
+    highlightTimerRef.current = setTimeout(() => setHighlightOrderId(null), 6000);
+  }, [focusOrder, orders]);
+
+  useEffect(() => () => clearTimeout(highlightTimerRef.current), []);
 
   // Delivery waiter = waiter with no assigned tables
   const isDeliveryWaiter = user.role === 'waiter' && (!waiterTableNumbers || waiterTableNumbers.length === 0);
@@ -1107,12 +1142,20 @@ const OrderTable = ({ orders, user, onStatusUpdate, onConfirmOrder, onDelete, st
             const items = ord.items || [];
             const total = typeof ord.total === 'number' ? ord.total : 0;
             const inZone = isWaiterOrderInZone(ord);
+            const isHighlightedRow = highlightOrderId === id;
             return (
-              <tr key={id} className={user.role === 'waiter' && !inZone ? 'opacity-60' : undefined}>
+              <tr key={id} id={`order-row-${id}`}
+                className={`${user.role === 'waiter' && !inZone ? 'opacity-60' : ''} ${isHighlightedRow ? 'order-row-highlight' : ''}`}
+                style={isHighlightedRow ? { background: '#fffbeb', boxShadow: 'inset 0 0 0 2px #f59e0b' } : undefined}>
                 <td className="px-4 py-3">
                   {/* Long order numbers wrap after the dash rather than forcing the
                       whole table into horizontal scroll. */}
                   <p className="font-bold text-slate-900">{ord.order_number || `#${id?.slice(-6).toUpperCase()}`}</p>
+                  {isHighlightedRow && (
+                    <span className="inline-flex items-center gap-1 mt-1 px-1.5 py-0.5 rounded-full text-[8px] font-black uppercase tracking-wider" style={{ background: '#059669', color: '#ffffff' }}>
+                      <Bell size={8} /> Ready — Act Now
+                    </span>
+                  )}
                   <p className="gl-muted" style={{ fontSize: 10 }}>{ord.customerName || 'Walk-in'}</p>
                 </td>
                 <td className="px-4 py-3">
@@ -7255,7 +7298,7 @@ const IngredientManager = ({ ingredients, updateIngredientStock }) => {
 };
 
 // ─── ORDER BOOKING (live orders panel + POS) ─────────────────────────────────
-const OrderBookingPanel = ({ orders, user, updateOrderStatus, confirmOrder, deleteOrder, waiterTableNumbers, liveDeliveries = [] }) => {
+const OrderBookingPanel = ({ orders, user, updateOrderStatus, confirmOrder, deleteOrder, waiterTableNumbers, liveDeliveries = [], focusOrder }) => {
   // Augment each delivery order with its live delivery record for dispatch gating
   const ordersWithDelivery = React.useMemo(() => {
     if (!liveDeliveries.length) return orders;
@@ -7269,6 +7312,11 @@ const OrderBookingPanel = ({ orders, user, updateOrderStatus, confirmOrder, dele
     );
   }, [orders, liveDeliveries]);
   const [filterStatus, setFilterStatus] = useState('all');
+
+  // A ready-order alert should reveal the order even if a status chip was active.
+  useEffect(() => {
+    if (focusOrder?.orderNumber) setFilterStatus('all');
+  }, [focusOrder]);
 
   // Declare BEFORE useMemo to avoid temporal dead zone
   const isDeliveryWaiter = user.role === 'waiter' && (!waiterTableNumbers || waiterTableNumbers.length === 0);
@@ -7343,7 +7391,7 @@ const OrderBookingPanel = ({ orders, user, updateOrderStatus, confirmOrder, dele
       )}
 
       <div className="gl-panel" style={{ padding: 0, overflow: 'hidden' }}>
-        <OrderTable orders={filtered} user={user} onStatusUpdate={updateOrderStatus} onConfirmOrder={confirmOrder} onDelete={deleteOrder} statusColors={STATUS_COLORS} waiterTableNumbers={waiterTableNumbers} />
+        <OrderTable orders={filtered} user={user} onStatusUpdate={updateOrderStatus} onConfirmOrder={confirmOrder} onDelete={deleteOrder} statusColors={STATUS_COLORS} waiterTableNumbers={waiterTableNumbers} focusOrder={focusOrder} />
       </div>
     </div>
   );
@@ -10591,6 +10639,7 @@ const navigate = useNavigate();
   const [waiterTableNumbers, setWaiterTableNumbers] = useState([]);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [kitchenFocus, setKitchenFocus] = useState(null);
+  const [orderFocus, setOrderFocus] = useState(null);
   // Check-in gate for non-owner staff
   const [checkedIn, setCheckedIn] = useState(
     user.role === 'owner' || user.role === 'customer'
@@ -10723,6 +10772,13 @@ const navigate = useNavigate();
     handleRefresh();
   }, [handleTabChange, handleRefresh]);
 
+  // Waiter "Order Ready" alert → Orders screen, pointed at that order's row.
+  const openOrders = useCallback((orderNumber) => {
+    setOrderFocus(orderNumber ? { orderNumber, at: Date.now() } : null);
+    handleTabChange('orders');
+    handleRefresh();
+  }, [handleTabChange, handleRefresh]);
+
   // A section under WhatsApp Automation: same tab, different `sub`. Kept in a
   // stable callback because the sidebar is memoised.
   const handleWaSub = useCallback((sub) => {
@@ -10754,7 +10810,7 @@ const navigate = useNavigate();
     <div className="min-h-screen bg-[#F8FAFC] text-slate-900 flex admin-shell">
       <Sidebar activeTab={activeTab} setActiveTab={handleTabChange} waSub={searchParams.get('sub') || 'overview'} onWaSub={handleWaSub} user={user} unreadAnnouncements={unreadAnnouncements} onLogout={handleLogout} waiterTableNumbers={waiterTableNumbers} open={sidebarOpen} onClose={() => setSidebarOpen(false)} />
       <div className="flex-1 md:ml-64 flex flex-col min-h-screen min-w-0 bg-[#F8FAFC]">
-        <Header title={profileViewUser ? `${profileViewUser.name || 'Staff'} — Profile` : (TITLE_MAP[activeTab] || '')} onRefresh={handleRefresh} loading={refreshing} onMenuToggle={() => setSidebarOpen(o => !o)} onOpenKitchen={openKitchen} />
+        <Header title={profileViewUser ? `${profileViewUser.name || 'Staff'} — Profile` : (TITLE_MAP[activeTab] || '')} onRefresh={handleRefresh} loading={refreshing} onMenuToggle={() => setSidebarOpen(o => !o)} onOpenKitchen={openKitchen} onOpenOrders={openOrders} />
         <main className="flex-1 overflow-y-auto px-4 sm:px-6 lg:px-8 py-4 sm:py-6">
           {/* ── Shift Badge — hidden for owner ───────────────────────────── */}
           {user.role !== 'owner' && (
@@ -10809,7 +10865,7 @@ const navigate = useNavigate();
             {activeTab === 'orders' && (
               <MotionDiv key="orders" initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0 }}>
                 <KitchenFlowBar orders={orders} />
-                <OrderBookingPanel orders={orders} user={user} updateOrderStatus={updateOrderStatus} confirmOrder={confirmOrder} deleteOrder={deleteOrder} waiterTableNumbers={waiterTableNumbers} liveDeliveries={liveDeliveries} />
+                <OrderBookingPanel orders={orders} user={user} updateOrderStatus={updateOrderStatus} confirmOrder={confirmOrder} deleteOrder={deleteOrder} waiterTableNumbers={waiterTableNumbers} liveDeliveries={liveDeliveries} focusOrder={orderFocus} />
               </MotionDiv>
             )}
 

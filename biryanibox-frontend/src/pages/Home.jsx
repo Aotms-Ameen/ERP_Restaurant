@@ -10,7 +10,18 @@ import MenuSection from '../components/landing/MenuSection';
 import QrAccessSection from '../components/landing/QrAccessSection';
 import ContactSection from '../components/landing/ContactSection';
 import LandingFooter from '../components/landing/LandingFooter';
+import OrderModeChooser from '../components/landing/OrderModeChooser';
 import { tablesAPI } from '../services/api';
+import {
+  ORDER_MODE_LABELS,
+  PAYMENT_LABELS,
+  normalizeOrderMode,
+  normalizePaymentMethod,
+  readOrderSetup,
+  setSavedLandingTable,
+  setSavedOrderMode,
+  setSavedPaymentMethod,
+} from '../utils/orderPreference';
 import '../styles/landing.css';
 
 function useLandingBodyClass() {
@@ -149,13 +160,6 @@ function TableMenuView({ tableParam, qrToken }) {
             {qrState.status === 'invalid' && (
               <span className="bb-table-qr-note is-bad" role="alert">{qrState.message}</span>
             )}
-            <button
-              type="button"
-              className="bb-bag-pill"
-              onClick={() => navigate('/')}
-            >
-              Full Landing Page
-            </button>
           </div>
         </div>
       </div>
@@ -186,7 +190,7 @@ function TableMenuView({ tableParam, qrToken }) {
 export default function Home() {
   useLandingBodyClass();
 
-  const { cart, addToCart } = useCart();
+  const { cart, addToCart, tableNumber, releaseTableSession } = useCart();
   const { user } = useAuth();
   const { menu, orders } = useOrders();
   const navigate = useNavigate();
@@ -200,6 +204,15 @@ export default function Home() {
   const popupDismissedRef = useRef(false);
   const autoHideTimerRef = useRef(null);
   const countdownRef = useRef(null);
+
+  // Guests entering the menu from the landing page pick Dine-in / Take away /
+  // Delivery (plus table or payment) before browsing. The choice is remembered
+  // for this visit and handed to the Cart.
+  const [orderSetup, setOrderSetup] = useState(() => readOrderSetup());
+  const [chooserOpen, setChooserOpen] = useState(false);
+  const [pendingAfterRelease, setPendingAfterRelease] = useState(null);
+  const orderSetupChosenRef = useRef(false);
+  const pendingActionRef = useRef(null);
 
   useEffect(() => {
     if (!user || popupDismissedRef.current) return;
@@ -269,13 +282,33 @@ export default function Home() {
       window.scrollTo({ top: 0, behavior: 'smooth' });
       return;
     }
+    // Entering the menu from the landing page while signed out asks the guest
+    // to choose their order type first.
+    if (sectionId === 'menu' && needsOrderSetup()) {
+      openChooser({ type: 'scroll', sectionId: 'menu' });
+      return;
+    }
     const target = document.getElementById(sectionId);
     if (target) {
       target.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
   };
 
-  const handleHeroOrderNow = () => {
+  function needsOrderSetup() {
+    return !user && !orderSetupChosenRef.current;
+  }
+
+  function openChooser(action) {
+    pendingActionRef.current = action;
+    setChooserOpen(true);
+  }
+
+  const closeChooser = () => {
+    pendingActionRef.current = null;
+    setChooserOpen(false);
+  };
+
+  const runHeroOrderNow = () => {
     if (cart.length > 0) {
       navigate('/cart');
       return;
@@ -305,6 +338,103 @@ export default function Home() {
     scrollToSection('menu');
   };
 
+  const handleHeroOrderNow = () => {
+    if (needsOrderSetup()) {
+      openChooser({ type: 'hero' });
+      return;
+    }
+    runHeroOrderNow();
+  };
+
+  // Add to cart from the menu — guarded so the setup modal appears before the
+  // first item is added.
+  const handleMenuBeforeAdd = (item) => {
+    if (needsOrderSetup()) {
+      openChooser({ type: 'add', item });
+      return false;
+    }
+    return true;
+  };
+
+  const handleConfirmOrderSetup = (choice) => {
+    const mode = normalizeOrderMode(choice?.mode) || 'pickup';
+    const payment = mode === 'dinein' ? '' : normalizePaymentMethod(choice?.payment);
+    const table = mode === 'dinein' ? String(choice?.table || '').trim() : '';
+
+    // A previously scanned table QR pins this device to that table; the choice
+    // made on the landing page replaces it. Lines already picked at the table
+    // move into the regular cart instead of disappearing.
+    const hadTableSession = !!String(tableNumber || '').trim();
+    if (hadTableSession) releaseTableSession();
+
+    setSavedOrderMode(mode);
+    setSavedPaymentMethod(payment);
+    setSavedLandingTable(table);
+    orderSetupChosenRef.current = true;
+    setOrderSetup({ mode, payment, table });
+    setChooserOpen(false);
+
+    const action = pendingActionRef.current;
+    pendingActionRef.current = null;
+    if (!action) return;
+
+    // Releasing the table session re-renders CartContext; wait for that commit
+    // so an add lands in the regular cart rather than the old table bucket.
+    if (hadTableSession) {
+      setPendingAfterRelease(action);
+    } else {
+      runOrderSetupAction(action);
+    }
+  };
+
+  function runOrderSetupAction(action) {
+    if (!action) return;
+    if (action.type === 'scroll') {
+      scrollToSection(action.sectionId);
+    } else if (action.type === 'add' && action.item) {
+      const item = action.item;
+      const id = item._id || item.id;
+      addToCart({
+        id,
+        _id: id,
+        name: item.name,
+        category: item.category,
+        price: Number(item.price || 0),
+        image: item.image,
+        image_url: item.image_url,
+      });
+      scrollToSection('menu');
+    } else if (action.type === 'hero') {
+      runHeroOrderNow();
+    }
+  }
+
+  // Runs the pending action once the old table binding has cleared from context.
+  useEffect(() => {
+    if (!pendingAfterRelease) return;
+    if (String(tableNumber || '').trim()) return;
+    const action = pendingAfterRelease;
+    setPendingAfterRelease(null);
+    runOrderSetupAction(action);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingAfterRelease, tableNumber]);
+
+  const menuOrderSummary = (() => {
+    if (user) return null;
+    const { mode, payment, table } = orderSetup;
+    if (!mode) return null;
+    if (mode === 'dinein') {
+      return {
+        label: `Dine-in${table ? ` · ${table}` : ''}`,
+        detail: 'Pay at table',
+      };
+    }
+    return {
+      label: ORDER_MODE_LABELS[mode] || mode,
+      detail: payment ? `Pay by ${PAYMENT_LABELS[payment] || payment}` : '',
+    };
+  })();
+
   if (scannedTable || scannedQr) {
     return <TableMenuView tableParam={scannedTable} qrToken={scannedQr} />;
   }
@@ -330,12 +460,23 @@ export default function Home() {
 
         <IngredientsSection />
         <CraftSection onOrderNow={() => scrollToSection('menu')} />
-        <MenuSection />
+        <MenuSection
+          onBeforeAdd={handleMenuBeforeAdd}
+          orderSummary={menuOrderSummary}
+          onChangeOrderMode={() => setChooserOpen(true)}
+        />
         <QrAccessSection />
         <ContactSection />
       </main>
 
       <LandingFooter onScrollToSection={scrollToSection} />
+
+      <OrderModeChooser
+        open={chooserOpen}
+        initial={readOrderSetup()}
+        onConfirm={handleConfirmOrderSetup}
+        onClose={closeChooser}
+      />
     </div>
   );
 }

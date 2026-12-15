@@ -611,11 +611,15 @@ const createOrder = async (req, res, next) => {
     if (needsAddress && (!delivery_address || !delivery_address.trim()))
       return res.status(400).json({ success: false, message: 'Delivery address is required for home delivery orders.' });
 
-    // Guests may only order dine-in from a table QR code.
-    if (isGuest && (isDelivery || isTakeaway || (!table_number && !table_token)))
+    // Guests may order dine-in from a table, or take away / get delivery.
+    // A dine-in order still needs a table (QR token or table number); take away
+    // and delivery only need the contact details checked above (plus an address
+    // for delivery).
+    const needsTable = !isDelivery && !isTakeaway;
+    if (isGuest && needsTable && (!table_number && !table_token))
       return res.status(403).json({
         success: false,
-        message: 'Please scan the QR code on your table to place an order, or sign in to order online.',
+        message: 'Please scan the QR code on your table to place a dine-in order, or choose take away / delivery.',
       });
 
     // Validate items. One query instead of one per line, and the response names
@@ -705,7 +709,7 @@ const createOrder = async (req, res, next) => {
     // Cards printed before tokens existed still work through ?table=N alone.
     // Either way the row carries the waiter, so no second lookup is needed.
     let tableWaiterId = null;
-    if (isGuest) {
+    if (isGuest && needsTable) {
       const token = String(table_token || '').trim();
       if (token) {
         const tokenTable = await prisma.restaurantTable.findFirst({

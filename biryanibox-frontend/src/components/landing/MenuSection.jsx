@@ -13,7 +13,7 @@ const formatINR = (amount) => {
   return `₹${Number.isInteger(num) ? num : num.toFixed(2)}`;
 };
 
-export default function MenuSection() {
+export default function MenuSection({ onBeforeAdd, orderSummary, onChangeOrderMode } = {}) {
   const { menu } = useOrders();
   const { cart, addToCart, removeFromCart, total } = useCart();
   const navigate = useNavigate();
@@ -107,6 +107,9 @@ export default function MenuSection() {
   );
 
   const handleAdd = (item) => {
+    // A guest entering the menu from the landing page must pick their order
+    // type before the first item lands in the cart.
+    if (onBeforeAdd && !onBeforeAdd(item)) return;
     const id = item._id || item.id;
     addToCart({
       id,
@@ -137,15 +140,31 @@ export default function MenuSection() {
             </h2>
           </div>
 
-          {cartCount > 0 && (
-            <button type="button" className="bb-btn-primary" onClick={() => navigate('/cart')}>
-              <ShoppingBag size={15} strokeWidth={1.75} />
-              <span>
-                View Cart ({cartCount}) · {formatINR(total)}
-              </span>
-              <ArrowRight size={15} strokeWidth={1.75} />
-            </button>
-          )}
+          <div className="bb-menu-header-actions">
+            {orderSummary && (
+              <div className="bb-order-pill">
+                <span className="bb-order-pill-main">{orderSummary.label}</span>
+                {orderSummary.detail && (
+                  <span className="bb-order-pill-sub">{orderSummary.detail}</span>
+                )}
+                {onChangeOrderMode && (
+                  <button type="button" className="bb-order-pill-change" onClick={onChangeOrderMode}>
+                    Change
+                  </button>
+                )}
+              </div>
+            )}
+
+            {cartCount > 0 && (
+              <button type="button" className="bb-btn-primary" onClick={() => navigate('/cart')}>
+                <ShoppingBag size={15} strokeWidth={1.75} />
+                <span>
+                  View Cart ({cartCount}) · {formatINR(total)}
+                </span>
+                <ArrowRight size={15} strokeWidth={1.75} />
+              </button>
+            )}
+          </div>
         </div>
 
         <div className="bb-menu-toolbar">

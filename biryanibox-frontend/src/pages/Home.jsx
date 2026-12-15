@@ -288,10 +288,6 @@ export default function Home() {
     }
   };
 
-  function needsOrderSetup() {
-    return !orderSetupChosenRef.current;
-  }
-
   function openChooser(action) {
     pendingActionRef.current = action;
     setChooserOpen(true);
@@ -324,16 +320,6 @@ export default function Home() {
       image_url: signature.image_url,
     });
     return true;
-  };
-
-  // Only the top-right cart button asks how the order should be fulfilled —
-  // once the customer has added everything they want.
-  const handleCartClick = () => {
-    if (cart.length > 0 && needsOrderSetup()) {
-      openChooser({ type: 'cart' });
-      return;
-    }
-    navigate('/cart');
   };
 
   const handleHeroOrderNow = () => {
@@ -419,7 +405,7 @@ export default function Home() {
 
   return (
     <div className="bb-app">
-      <LandingNavbar onScrollToSection={scrollToSection} onCartClick={handleCartClick} />
+      <LandingNavbar onScrollToSection={scrollToSection} />
 
       {showPrevOrderPopup && (
         <PreviousOrderPopup

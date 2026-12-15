@@ -19,6 +19,9 @@ export default function MenuSection({ orderSummary, onChangeOrderMode } = {}) {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
 
+  // Cart entry points (View Cart, Checkout) go straight to the cart page.
+  const openCart = () => navigate('/cart');
+
   const [searchQuery, setSearchQuery] = useState('');
   const [dietFilter, setDietFilter] = useState('all'); // 'all' | 'veg' | 'non-veg'
   const [recentlyAdded, setRecentlyAdded] = useState(null);
@@ -153,7 +156,7 @@ export default function MenuSection({ orderSummary, onChangeOrderMode } = {}) {
             )}
 
             {cartCount > 0 && (
-              <button type="button" className="bb-btn-primary" onClick={() => navigate('/cart')}>
+              <button type="button" className="bb-btn-primary" onClick={openCart}>
                 <ShoppingBag size={15} strokeWidth={1.75} />
                 <span>
                   View Cart ({cartCount}) · {formatINR(total)}
@@ -331,7 +334,7 @@ export default function MenuSection({ orderSummary, onChangeOrderMode } = {}) {
             <button
               type="button"
               className="bb-btn-primary bb-btn-full"
-              onClick={() => navigate('/cart')}
+              onClick={openCart}
             >
               <ShoppingBag size={15} strokeWidth={1.75} />
               <span>

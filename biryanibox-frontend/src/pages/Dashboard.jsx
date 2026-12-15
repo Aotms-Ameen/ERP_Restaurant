@@ -338,11 +338,18 @@ const NotificationBell = ({ userId, role, onOpenKitchen }) => {
 
   // Clicking a bell entry marks it read; a chef's kitchen alert also jumps to
   // My Kitchen so the order can be started right away.
+  // New-order alerts carry "Order #BOX-…" in the message; pull it out so My
+  // Kitchen can scroll straight to that order's card.
+  const orderNoFromNotif = (n) => {
+    const m = String(n?.message || '').match(/Order\s*#\s*([A-Za-z0-9-]+)/i);
+    return m ? m[1] : null;
+  };
+
   const handleNotifClick = (n) => {
     markOne(n._id);
     if (role === 'chef' && n.type === 'new_order') {
       setOpen(false);
-      onOpenKitchen?.();
+      onOpenKitchen?.(orderNoFromNotif(n));
     }
   };
 
@@ -350,11 +357,12 @@ const NotificationBell = ({ userId, role, onOpenKitchen }) => {
   const dismissPopup = () => setPopupQueue(q => q.slice(1));
   const openKitchenFromPopup = () => {
     if (popup) markOne(popup._id);
+    const orderNumber = orderNoFromNotif(popup);
     // The kitchen tab already lists every pending order, so no need to stack
     // the remaining alerts after this one.
     setPopupQueue([]);
     setOpen(false);
-    onOpenKitchen?.();
+    onOpenKitchen?.(orderNumber);
   };
 
   const NOTIF_ICON = { new_order: '🛒', order_ready: '✅', cooking: '🔥', delivery: '🚴', reservation: '📅', catering: '🍽️', info: '🔔' };
@@ -1321,7 +1329,7 @@ const OrderTable = ({ orders, user, onStatusUpdate, onConfirmOrder, onDelete, st
 };
 
 // ─── CHEF KITCHEN MODULE ─────────────────────────────────────────────────────
-const ChefKitchenModule = ({ orders, updateOrderStatus, ingredients, onEstimate }) => {
+const ChefKitchenModule = ({ orders, updateOrderStatus, ingredients, onEstimate, focusOrder }) => {
   const { user } = useAuth();
   const [statusFilter, setStatusFilter] = useState('active');
   const [localIngredients, setLocalIngredients] = useState(ingredients);
@@ -1330,6 +1338,10 @@ const ChefKitchenModule = ({ orders, updateOrderStatus, ingredients, onEstimate 
   const [reduceQty, setReduceQty] = useState('');
   // Tap an order's items to inspect the full order card
   const [detailOrder, setDetailOrder] = useState(null);
+  // Card called out after opening a kitchen alert from the notification bell
+  const [highlightOrderId, setHighlightOrderId] = useState(null);
+  const handledFocusRef = useRef(null);
+  const highlightTimerRef = useRef(null);
 
   useEffect(() => { setLocalIngredients(ingredients); }, [ingredients]);
 
@@ -1370,6 +1382,33 @@ const ChefKitchenModule = ({ orders, updateOrderStatus, ingredients, onEstimate 
     : activeOrders;
 
   const lowStockIngredients = localIngredients.filter(i => i.stock < i.min_stock);
+
+  // Opening a new-order alert should land on that order's card: make sure it
+  // is in the active view, scroll it to the centre and highlight it briefly.
+  useEffect(() => {
+    const token = focusOrder?.orderNumber ? `${focusOrder.orderNumber}|${focusOrder.at || ''}` : '';
+    if (!token || handledFocusRef.current === token) return;
+    const needle = String(focusOrder.orderNumber).toLowerCase();
+    const match = orders.find(o => String(o.order_number || '').toLowerCase() === needle);
+    if (!match) return; // orders still loading — reruns once the refreshed list lands
+    handledFocusRef.current = token;
+    const id = match._id || match.id;
+    const ordChefId = match.chef_id?._id || match.chef_id;
+    const isVisible =
+      match.status === 'pending' ||
+      (match.status === 'start_cooking' && ordChefId && ordChefId.toString() === chefId?.toString());
+    if (!isVisible) return;
+    setStatusFilter('active');
+    setHighlightOrderId(id);
+    setTimeout(() => {
+      const el = document.getElementById(`kitchen-order-${id}`);
+      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 150);
+    clearTimeout(highlightTimerRef.current);
+    highlightTimerRef.current = setTimeout(() => setHighlightOrderId(null), 6000);
+  }, [focusOrder, orders, chefId]);
+
+  useEffect(() => () => clearTimeout(highlightTimerRef.current), []);
 
   return (
     <div className="space-y-8">
@@ -1433,12 +1472,27 @@ const ChefKitchenModule = ({ orders, updateOrderStatus, ingredients, onEstimate 
             const id = ord._id || ord.id;
             const isPending = ord.status === 'pending';
             const isCooking = ord.status === 'start_cooking';
+            const isHighlighted = highlightOrderId === id;
             return (
-              <MotionDiv key={id} initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }}
+              <MotionDiv key={id} id={`kitchen-order-${id}`} initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }}
                 className="gl-card space-y-4" style={{
                   background: isPending ? 'var(--gl-warning-soft)' : 'var(--gl-accent-soft)',
-                  borderColor: isPending ? 'rgba(217,119,6,.26)' : 'var(--gl-accent-line)',
+                  borderColor: isHighlighted ? '#f59e0b' : (isPending ? 'rgba(217,119,6,.26)' : 'var(--gl-accent-line)'),
+                  ...(isHighlighted ? {
+                    boxShadow: '0 0 0 3px rgba(245,158,11,.55), 0 20px 45px -18px rgba(245,158,11,.75)',
+                    transition: 'box-shadow .25s ease, border-color .25s ease',
+                  } : {}),
                 }}>
+                {isHighlighted && (
+                  <div style={{
+                    display: 'inline-flex', alignItems: 'center', gap: 6, padding: '4px 10px',
+                    borderRadius: 999, background: '#f59e0b', color: '#ffffff',
+                    fontSize: 9, fontWeight: 800, letterSpacing: '.08em', textTransform: 'uppercase',
+                    boxShadow: '0 6px 14px -6px rgba(245,158,11,.9)',
+                  }}>
+                    <Bell size={10} /> Order from notification
+                  </div>
+                )}
                 <div className="flex items-center justify-between">
                   <div>
                     <p className="gl-eyebrow" style={{ marginBottom: 2 }}>{ord.table_number ? formatTableLabel(ord.table_number) : 'Takeaway'}</p>
@@ -10536,6 +10590,7 @@ const navigate = useNavigate();
   const [profileViewUser, setProfileViewUser] = useState(null);
   const [waiterTableNumbers, setWaiterTableNumbers] = useState([]);
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [kitchenFocus, setKitchenFocus] = useState(null);
   // Check-in gate for non-owner staff
   const [checkedIn, setCheckedIn] = useState(
     user.role === 'owner' || user.role === 'customer'
@@ -10660,8 +10715,10 @@ const navigate = useNavigate();
     try { localStorage.setItem(`bb_dashboard_tab_${user.role}`, tab); } catch {}
   }, [user.role, setSearchParams]);
 
-  // Kitchen alert popup / bell click → jump to My Kitchen with fresh orders.
-  const openKitchen = useCallback(() => {
+  // Kitchen alert popup / bell click → jump to My Kitchen with fresh orders,
+  // pointing the kitchen at the order named in the notification.
+  const openKitchen = useCallback((orderNumber) => {
+    setKitchenFocus(orderNumber ? { orderNumber, at: Date.now() } : null);
     handleTabChange('kitchen');
     handleRefresh();
   }, [handleTabChange, handleRefresh]);
@@ -10760,7 +10817,7 @@ const navigate = useNavigate();
             {activeTab === 'kitchen' && (
               <MotionDiv key="kitchen" initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0 }}>
                 <KitchenFlowBar orders={orders} />
-                <ChefKitchenModule orders={orders} updateOrderStatus={updateOrderStatus} ingredients={ingredients} onEstimate={updateOrderEstimate} />
+                <ChefKitchenModule orders={orders} updateOrderStatus={updateOrderStatus} ingredients={ingredients} onEstimate={updateOrderEstimate} focusOrder={kitchenFocus} />
               </MotionDiv>
             )}
 

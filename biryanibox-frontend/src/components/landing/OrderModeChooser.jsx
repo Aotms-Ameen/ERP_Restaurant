@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { CreditCard, Package, Truck, UtensilsCrossed, X } from 'lucide-react';
 import { tablesAPI } from '../../services/api';
+import '../../styles/landing.css';
 import {
   ORDER_MODE_LABELS,
   PAYMENT_LABELS,
@@ -36,11 +37,17 @@ const PAYMENT_OPTIONS = [
 ];
 
 /**
- * Shown when a guest enters the menu from the landing page: pick Dine-in
- * (with a table), Take away or Delivery — the latter two require the payment
- * method up front.
+ * Shown once the customer has picked their items and heads to the cart:
+ * pick Dine-in (with a table), Take away or Delivery — the latter two
+ * require the payment method up front.
  */
-export default function OrderModeChooser({ open, initial = {}, onConfirm, onClose }) {
+export default function OrderModeChooser({
+  open,
+  initial = {},
+  onConfirm,
+  onClose,
+  confirmLabel = 'Continue',
+}) {
   const [mode, setMode] = useState('');
   const [payment, setPayment] = useState('');
   const [table, setTable] = useState('');
@@ -233,7 +240,7 @@ export default function OrderModeChooser({ open, initial = {}, onConfirm, onClos
             disabled={!canConfirm}
             onClick={handleConfirm}
           >
-            Continue to Menu
+            {confirmLabel}
           </button>
         </div>
       </div>

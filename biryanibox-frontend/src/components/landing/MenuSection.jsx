@@ -13,7 +13,7 @@ const formatINR = (amount) => {
   return `₹${Number.isInteger(num) ? num : num.toFixed(2)}`;
 };
 
-export default function MenuSection({ onBeforeAdd, orderSummary, onChangeOrderMode } = {}) {
+export default function MenuSection({ orderSummary, onChangeOrderMode } = {}) {
   const { menu } = useOrders();
   const { cart, addToCart, removeFromCart, total } = useCart();
   const navigate = useNavigate();
@@ -107,9 +107,6 @@ export default function MenuSection({ onBeforeAdd, orderSummary, onChangeOrderMo
   );
 
   const handleAdd = (item) => {
-    // A guest entering the menu from the landing page must pick their order
-    // type before the first item lands in the cart.
-    if (onBeforeAdd && !onBeforeAdd(item)) return;
     const id = item._id || item.id;
     addToCart({
       id,

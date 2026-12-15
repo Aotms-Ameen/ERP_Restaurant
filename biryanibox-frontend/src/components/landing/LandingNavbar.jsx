@@ -3,7 +3,7 @@ import { ChevronDown, LayoutDashboard, LogOut, Menu, ShoppingBag, User, X } from
 import { useNavigate } from 'react-router-dom';
 import { useAuth, useCart } from '../../context/useContextHooks';
 
-export default function LandingNavbar({ onScrollToSection, forceVisible = false }) {
+export default function LandingNavbar({ onScrollToSection, forceVisible = false, onCartClick }) {
   const [scrolled, setScrolled] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
@@ -67,6 +67,15 @@ export default function LandingNavbar({ onScrollToSection, forceVisible = false 
     setMobileMenuOpen(false);
     setProfileOpen(false);
     navigate(path);
+  };
+
+  // The top-right cart button lets the host page ask for the order preference
+  // before the cart opens; without a handler it just navigates.
+  const handleCartClick = () => {
+    setMobileMenuOpen(false);
+    setProfileOpen(false);
+    if (onCartClick) onCartClick();
+    else navigate('/cart');
   };
 
   const handleLogout = () => {
@@ -137,7 +146,7 @@ export default function LandingNavbar({ onScrollToSection, forceVisible = false 
           <button
             type="button"
             className="bb-bag-pill"
-            onClick={() => handleRoute('/cart')}
+            onClick={handleCartClick}
             aria-label={`View cart with ${totalItems} items`}
           >
             <ShoppingBag size={14} strokeWidth={1.75} />

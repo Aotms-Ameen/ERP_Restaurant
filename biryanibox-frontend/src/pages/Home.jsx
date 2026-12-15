@@ -282,12 +282,6 @@ export default function Home() {
       window.scrollTo({ top: 0, behavior: 'smooth' });
       return;
     }
-    // Entering the menu from the landing page while signed out asks the guest
-    // to choose their order type first.
-    if (sectionId === 'menu' && needsOrderSetup()) {
-      openChooser({ type: 'scroll', sectionId: 'menu' });
-      return;
-    }
     const target = document.getElementById(sectionId);
     if (target) {
       target.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -295,7 +289,7 @@ export default function Home() {
   };
 
   function needsOrderSetup() {
-    return !user && !orderSetupChosenRef.current;
+    return !orderSetupChosenRef.current;
   }
 
   function openChooser(action) {
@@ -308,11 +302,8 @@ export default function Home() {
     setChooserOpen(false);
   };
 
-  const runHeroOrderNow = () => {
-    if (cart.length > 0) {
-      navigate('/cart');
-      return;
-    }
+  // Adds the signature dish to the cart; returns true when one was added.
+  const addSignatureToCart = () => {
     const signature =
       menu.find(
         (item) =>
@@ -321,39 +312,40 @@ export default function Home() {
       ) ||
       menu.find((item) => item.is_available ?? item.available ?? true);
 
-    if (signature) {
-      const id = signature._id || signature.id;
-      addToCart({
-        id,
-        _id: id,
-        name: signature.name,
-        category: signature.category,
-        price: Number(signature.price || 0),
-        image: signature.image,
-        image_url: signature.image_url,
-      });
+    if (!signature) return false;
+    const id = signature._id || signature.id;
+    addToCart({
+      id,
+      _id: id,
+      name: signature.name,
+      category: signature.category,
+      price: Number(signature.price || 0),
+      image: signature.image,
+      image_url: signature.image_url,
+    });
+    return true;
+  };
+
+  // Only the top-right cart button asks how the order should be fulfilled —
+  // once the customer has added everything they want.
+  const handleCartClick = () => {
+    if (cart.length > 0 && needsOrderSetup()) {
+      openChooser({ type: 'cart' });
+      return;
+    }
+    navigate('/cart');
+  };
+
+  const handleHeroOrderNow = () => {
+    if (cart.length > 0) {
+      navigate('/cart');
+      return;
+    }
+    if (addSignatureToCart()) {
       navigate('/cart');
       return;
     }
     scrollToSection('menu');
-  };
-
-  const handleHeroOrderNow = () => {
-    if (needsOrderSetup()) {
-      openChooser({ type: 'hero' });
-      return;
-    }
-    runHeroOrderNow();
-  };
-
-  // Add to cart from the menu — guarded so the setup modal appears before the
-  // first item is added.
-  const handleMenuBeforeAdd = (item) => {
-    if (needsOrderSetup()) {
-      openChooser({ type: 'add', item });
-      return false;
-    }
-    return true;
   };
 
   const handleConfirmOrderSetup = (choice) => {
@@ -391,21 +383,8 @@ export default function Home() {
     if (!action) return;
     if (action.type === 'scroll') {
       scrollToSection(action.sectionId);
-    } else if (action.type === 'add' && action.item) {
-      const item = action.item;
-      const id = item._id || item.id;
-      addToCart({
-        id,
-        _id: id,
-        name: item.name,
-        category: item.category,
-        price: Number(item.price || 0),
-        image: item.image,
-        image_url: item.image_url,
-      });
-      scrollToSection('menu');
-    } else if (action.type === 'hero') {
-      runHeroOrderNow();
+    } else if (action.type === 'cart' || action.type === 'hero') {
+      navigate('/cart');
     }
   }
 
@@ -420,7 +399,6 @@ export default function Home() {
   }, [pendingAfterRelease, tableNumber]);
 
   const menuOrderSummary = (() => {
-    if (user) return null;
     const { mode, payment, table } = orderSetup;
     if (!mode) return null;
     if (mode === 'dinein') {
@@ -441,7 +419,7 @@ export default function Home() {
 
   return (
     <div className="bb-app">
-      <LandingNavbar onScrollToSection={scrollToSection} />
+      <LandingNavbar onScrollToSection={scrollToSection} onCartClick={handleCartClick} />
 
       {showPrevOrderPopup && (
         <PreviousOrderPopup
@@ -461,7 +439,6 @@ export default function Home() {
         <IngredientsSection />
         <CraftSection onOrderNow={() => scrollToSection('menu')} />
         <MenuSection
-          onBeforeAdd={handleMenuBeforeAdd}
           orderSummary={menuOrderSummary}
           onChangeOrderMode={() => setChooserOpen(true)}
         />

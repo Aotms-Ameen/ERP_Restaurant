@@ -245,22 +245,42 @@ const Sidebar = React.memo(({ activeTab, setActiveTab, waSub, onWaSub, user, unr
 
 // ─── Header ──────────────────────────────────────────────────────────────────
 // ─── Notification Bell ──────────────────────────────────────────────────────
-const NotificationBell = ({ userId }) => {
+const NotificationBell = ({ userId, role, onOpenKitchen }) => {
   const [open, setOpen] = useState(false);
   const [notifs, setNotifs] = useState([]);
   const [unread, setUnread] = useState(0);
+  // Chef "New Order in Kitchen" alerts pop up once per notification per
+  // dashboard session; they stay in the bell list either way.
+  const [popupQueue, setPopupQueue] = useState([]);
+  const seenPopupIds = useRef(new Set());
   const bellRef = useRef(null);
+
+  const isChefOrderAlert = useCallback((n) => (
+    role === 'chef' && n.type === 'new_order' && !n.is_read
+  ), [role]);
 
   const load = useCallback(async (silent = false) => {
     try {
       const r = await notificationsAPI.getAll();
-      setNotifs(r.data || []);
+      const items = r.data || [];
+      setNotifs(items);
       setUnread(r.unreadCount || 0);
+
+      // Fresh kitchen alerts → popup queue (oldest first). The ref guard keeps
+      // overlapping polls from queueing the same notification twice.
+      const fresh = items
+        .filter(n => isChefOrderAlert(n) && !seenPopupIds.current.has(n._id))
+        .sort((a, b) => new Date(a.created_at) - new Date(b.created_at));
+      if (fresh.length) {
+        fresh.forEach(n => seenPopupIds.current.add(n._id));
+        setPopupQueue(q => [...q, ...fresh]);
+      }
     } catch {}
-  }, []);
+  }, [isChefOrderAlert]);
 
   useEffect(() => { load(); }, [load]);
-  useAutoRefresh(load, 15000);
+  // Chefs need new orders fast; other roles can wait for the slower poll.
+  useAutoRefresh(load, role === 'chef' ? 5000 : 15000);
 
   useEffect(() => {
     const handler = (e) => { if (bellRef.current && !bellRef.current.contains(e.target)) setOpen(false); };
@@ -269,16 +289,78 @@ const NotificationBell = ({ userId }) => {
   }, []);
 
   const markAllRead = async () => {
-    try { await notificationsAPI.markAllRead(); setUnread(0); setNotifs(prev => prev.map(n => ({ ...n, is_read: true }))); } catch {}
+    try {
+      await notificationsAPI.markAllRead();
+      setUnread(0);
+      setNotifs(prev => prev.map(n => ({ ...n, is_read: true })));
+      setPopupQueue([]);
+    } catch {}
+  };
+
+  const clearAll = async () => {
+    try {
+      await notificationsAPI.clearAll();
+    } catch {
+      // Older backend without the bulk route — fall back to per-item deletes
+      // so "Clear all" still empties the list.
+      try {
+        await Promise.all(notifs.map(n => notificationsAPI.delete(n._id)));
+      } catch {}
+    }
+    setNotifs([]);
+    setUnread(0);
+    seenPopupIds.current.clear();
+    setPopupQueue([]);
+  };
+
+  const deleteOne = async (e, id) => {
+    e?.stopPropagation?.();
+    const target = notifs.find(n => n._id === id);
+    try {
+      await notificationsAPI.delete(id);
+    } catch {
+      return; // keep the row if the server refused
+    }
+    setNotifs(prev => prev.filter(n => n._id !== id));
+    if (target && !target.is_read) setUnread(p => Math.max(0, p - 1));
+    setPopupQueue(q => q.filter(n => n._id !== id));
   };
 
   const markOne = async (id) => {
-    try { await notificationsAPI.markRead(id); setNotifs(prev => prev.map(n => n._id === id ? { ...n, is_read: true } : n)); setUnread(p => Math.max(0, p - 1)); } catch {}
+    const target = notifs.find(n => n._id === id);
+    if (target && target.is_read) return;
+    try {
+      await notificationsAPI.markRead(id);
+      setNotifs(prev => prev.map(n => n._id === id ? { ...n, is_read: true } : n));
+      setUnread(p => Math.max(0, p - 1));
+    } catch {}
+  };
+
+  // Clicking a bell entry marks it read; a chef's kitchen alert also jumps to
+  // My Kitchen so the order can be started right away.
+  const handleNotifClick = (n) => {
+    markOne(n._id);
+    if (role === 'chef' && n.type === 'new_order') {
+      setOpen(false);
+      onOpenKitchen?.();
+    }
+  };
+
+  const popup = popupQueue[0] || null;
+  const dismissPopup = () => setPopupQueue(q => q.slice(1));
+  const openKitchenFromPopup = () => {
+    if (popup) markOne(popup._id);
+    // The kitchen tab already lists every pending order, so no need to stack
+    // the remaining alerts after this one.
+    setPopupQueue([]);
+    setOpen(false);
+    onOpenKitchen?.();
   };
 
   const NOTIF_ICON = { new_order: '🛒', order_ready: '✅', cooking: '🔥', delivery: '🚴', reservation: '📅', catering: '🍽️', info: '🔔' };
 
   return (
+    <>
     <div className="relative" ref={bellRef}>
       <button onClick={() => { setOpen(o => !o); if (!open) load(); }}
         className="relative w-9 h-9 rounded-xl bg-white border border-slate-200 flex items-center justify-center text-slate-600 hover:text-amber-600 hover:border-amber-300 shadow-sm transition-all">
@@ -295,24 +377,34 @@ const NotificationBell = ({ userId }) => {
             className="absolute right-0 top-full mt-3 w-72 sm:w-80 bg-white border border-slate-200 rounded-2xl shadow-xl z-[9999] overflow-hidden">
             <div className="flex items-center justify-between px-4 py-3 border-b border-slate-100 bg-slate-50/70">
               <span className="text-xs font-extrabold uppercase tracking-wider text-slate-600">Notifications</span>
-              {unread > 0 && (
-                <button onClick={markAllRead} className="text-[11px] text-amber-600 hover:text-amber-700 hover:underline font-bold">Mark all read</button>
-              )}
+              <div className="flex items-center gap-3">
+                {unread > 0 && (
+                  <button onClick={markAllRead} className="text-[11px] text-amber-600 hover:text-amber-700 hover:underline font-bold">Mark all read</button>
+                )}
+                {notifs.length > 0 && (
+                  <button onClick={clearAll} className="text-[11px] text-rose-500 hover:text-rose-600 hover:underline font-bold">Clear all</button>
+                )}
+              </div>
             </div>
             <div className="max-h-80 overflow-y-auto">
               {notifs.length === 0 ? (
                 <div className="py-10 text-center text-slate-400 text-xs font-semibold">No notifications</div>
               ) : (
                 notifs.slice(0, 20).map(n => (
-                  <div key={n._id} onClick={() => markOne(n._id)}
+                  <div key={n._id} onClick={() => handleNotifClick(n)}
                     className={`flex items-start gap-3 px-4 py-3 border-b border-slate-100 cursor-pointer hover:bg-slate-50 transition-all ${!n.is_read ? 'bg-amber-50/50' : ''}`}>
-                    <span className="text-base mt-0.5 flex-shrink-0">{NOTIF_ICON[n.type] || '🔔'}</span>
+                    <span className="text-base mt-0.5 flex-shrink-0">{n.type === 'new_order' && role === 'chef' ? '👨‍🍳' : (NOTIF_ICON[n.type] || '🔔')}</span>
                     <div className="flex-1 min-w-0">
                       <p className={`text-xs font-bold ${!n.is_read ? 'text-slate-900' : 'text-slate-600'}`}>{n.title}</p>
                       <p className="text-[11px] text-slate-500 mt-0.5 leading-relaxed">{n.message}</p>
                       <p className="text-[10px] text-slate-400 mt-1">{new Date(n.created_at).toLocaleString()}</p>
                     </div>
                     {!n.is_read && <span className="w-2 h-2 bg-amber-500 rounded-full flex-shrink-0 mt-1.5" />}
+                    <button type="button" onClick={(e) => deleteOne(e, n._id)}
+                      aria-label="Delete notification" title="Remove notification"
+                      className="w-6 h-6 -mr-1 rounded-lg text-slate-300 hover:text-rose-500 hover:bg-rose-50 flex items-center justify-center flex-shrink-0 transition-all">
+                      <X size={13} />
+                    </button>
                   </div>
                 ))
               )}
@@ -321,10 +413,48 @@ const NotificationBell = ({ userId }) => {
         )}
       </AnimatePresence>
     </div>
+    {/* Chef kitchen order popup — stays until opened or dismissed; the
+        notification itself remains in the bell list above. */}
+    <AnimatePresence>
+      {popup && (
+        <MotionDiv key={popup._id}
+          initial={{ opacity: 0, y: -12, scale: 0.96 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: -12, scale: 0.96 }}
+          role="alert"
+          className="fixed right-4 top-20 sm:right-6 sm:top-24 w-[calc(100vw-2rem)] max-w-sm bg-white border-2 border-amber-300 rounded-3xl shadow-2xl z-[10000] overflow-hidden">
+          <div className="h-1.5 bg-gradient-to-r from-amber-500 via-orange-500 to-amber-500" />
+          <div className="p-5">
+            <div className="flex items-start gap-3">
+              <div className="w-11 h-11 rounded-2xl bg-amber-50 border border-amber-200 flex items-center justify-center text-xl shrink-0">👨‍🍳</div>
+              <div className="flex-1 min-w-0">
+                <p className="text-[10px] font-black uppercase tracking-widest text-amber-600">Kitchen Alert</p>
+                <p className="text-sm font-black text-slate-900 mt-0.5">{popup.title}</p>
+                <p className="text-xs text-slate-600 mt-1 leading-relaxed">{popup.message}</p>
+                <p className="text-[10px] text-slate-400 mt-1.5">{new Date(popup.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</p>
+              </div>
+              <button onClick={dismissPopup} aria-label="Dismiss notification"
+                className="w-7 h-7 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 flex items-center justify-center shrink-0">
+                <X size={14} />
+              </button>
+            </div>
+            <div className="flex items-center gap-2 mt-4">
+              <button onClick={openKitchenFromPopup}
+                className="flex-1 h-10 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 text-white text-xs font-black uppercase tracking-wider flex items-center justify-center gap-1.5 shadow-md shadow-amber-500/25 hover:from-amber-600 hover:to-orange-600 transition-all">
+                <ChefHat size={15} /> Open My Kitchen
+              </button>
+              <button onClick={dismissPopup}
+                className="h-10 px-4 rounded-xl bg-slate-100 text-slate-600 text-xs font-bold hover:bg-slate-200 transition-all">
+                Later
+              </button>
+            </div>
+          </div>
+        </MotionDiv>
+      )}
+    </AnimatePresence>
+    </>
   );
 };
 
-const Header = ({ title, onRefresh, loading, onMenuToggle }) => {
+const Header = ({ title, onRefresh, loading, onMenuToggle, onOpenKitchen }) => {
   const { user } = useAuth();
   return (
     <header className="h-16 flex items-center justify-between px-4 md:px-8 border-b border-slate-200/80 bg-white/95 backdrop-blur-md sticky top-0 z-40 shrink-0">
@@ -343,7 +473,7 @@ const Header = ({ title, onRefresh, loading, onMenuToggle }) => {
         </div>
       </div>
       <div className="flex items-center gap-2 md:gap-3 shrink-0">
-        <NotificationBell userId={user?.id} />
+        <NotificationBell userId={user?.id} role={user?.role} onOpenKitchen={onOpenKitchen} />
         <button
           type="button"
           onClick={onRefresh}
@@ -10530,6 +10660,12 @@ const navigate = useNavigate();
     try { localStorage.setItem(`bb_dashboard_tab_${user.role}`, tab); } catch {}
   }, [user.role, setSearchParams]);
 
+  // Kitchen alert popup / bell click → jump to My Kitchen with fresh orders.
+  const openKitchen = useCallback(() => {
+    handleTabChange('kitchen');
+    handleRefresh();
+  }, [handleTabChange, handleRefresh]);
+
   // A section under WhatsApp Automation: same tab, different `sub`. Kept in a
   // stable callback because the sidebar is memoised.
   const handleWaSub = useCallback((sub) => {
@@ -10561,7 +10697,7 @@ const navigate = useNavigate();
     <div className="min-h-screen bg-[#F8FAFC] text-slate-900 flex admin-shell">
       <Sidebar activeTab={activeTab} setActiveTab={handleTabChange} waSub={searchParams.get('sub') || 'overview'} onWaSub={handleWaSub} user={user} unreadAnnouncements={unreadAnnouncements} onLogout={handleLogout} waiterTableNumbers={waiterTableNumbers} open={sidebarOpen} onClose={() => setSidebarOpen(false)} />
       <div className="flex-1 md:ml-64 flex flex-col min-h-screen min-w-0 bg-[#F8FAFC]">
-        <Header title={profileViewUser ? `${profileViewUser.name || 'Staff'} — Profile` : (TITLE_MAP[activeTab] || '')} onRefresh={handleRefresh} loading={refreshing} onMenuToggle={() => setSidebarOpen(o => !o)} />
+        <Header title={profileViewUser ? `${profileViewUser.name || 'Staff'} — Profile` : (TITLE_MAP[activeTab] || '')} onRefresh={handleRefresh} loading={refreshing} onMenuToggle={() => setSidebarOpen(o => !o)} onOpenKitchen={openKitchen} />
         <main className="flex-1 overflow-y-auto px-4 sm:px-6 lg:px-8 py-4 sm:py-6">
           {/* ── Shift Badge — hidden for owner ───────────────────────────── */}
           {user.role !== 'owner' && (

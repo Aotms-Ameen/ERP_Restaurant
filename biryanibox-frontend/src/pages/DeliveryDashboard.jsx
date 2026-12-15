@@ -176,6 +176,34 @@ const NotifBell = () => {
     document.addEventListener('mousedown', h);
     return () => document.removeEventListener('mousedown', h);
   }, []);
+  const markAllRead = async () => {
+    try {
+      await notificationsAPI.markAllRead();
+      setUnread(0);
+      setNotifs(prev => prev.map(n => ({ ...n, is_read: true })));
+    } catch {}
+  };
+  const clearAll = async () => {
+    try {
+      await notificationsAPI.clearAll();
+    } catch {
+      try {
+        await Promise.all(notifs.map(n => notificationsAPI.delete(n._id)));
+      } catch {}
+    }
+    setNotifs([]);
+    setUnread(0);
+  };
+  const deleteOne = async (e, n) => {
+    e?.stopPropagation?.();
+    try {
+      await notificationsAPI.delete(n._id);
+    } catch {
+      return;
+    }
+    setNotifs(prev => prev.filter(x => x._id !== n._id));
+    if (!n.is_read) setUnread(p => Math.max(0, p - 1));
+  };
   return (
     <div className="relative" ref={ref}>
       <button onClick={() => { setOpen(o => !o); load(); }}
@@ -189,15 +217,25 @@ const NotifBell = () => {
             className="absolute right-0 top-full mt-2 w-80 bg-[#181818] border border-white/10 rounded-2xl shadow-2xl z-50 overflow-hidden">
             <div className="flex items-center justify-between px-4 py-3 border-b border-white/10">
               <span className="text-xs font-black uppercase tracking-widest text-white/50">Notifications</span>
-              {unread > 0 && <button onClick={() => { notificationsAPI.markAllRead(); setUnread(0); }} className="text-[10px] text-orange-400 font-bold hover:underline">Mark all read</button>}
+              <div className="flex items-center gap-3">
+                {unread > 0 && <button onClick={markAllRead} className="text-[10px] text-orange-400 font-bold hover:underline">Mark all read</button>}
+                {notifs.length > 0 && <button onClick={clearAll} className="text-[10px] text-rose-400 font-bold hover:underline">Clear all</button>}
+              </div>
             </div>
             <div className="max-h-72 overflow-y-auto">
               {notifs.length === 0 ? <div className="py-8 text-center text-white/30 text-xs font-bold">No notifications</div> :
                 notifs.slice(0, 15).map(n => (
-                  <div key={n._id} className={`px-4 py-3 border-b border-white/5 hover:bg-white/5 cursor-pointer ${!n.is_read ? 'bg-orange-500/5' : ''}`}>
-                    <p className={`text-xs font-bold ${!n.is_read ? 'text-white' : 'text-white/50'}`}>{n.title}</p>
-                    <p className="text-[10px] text-white/40 mt-0.5 leading-relaxed">{n.message}</p>
-                    <p className="text-[9px] text-white/20 mt-1">{new Date(n.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</p>
+                  <div key={n._id} className={`flex items-start gap-2 px-4 py-3 border-b border-white/5 hover:bg-white/5 cursor-pointer ${!n.is_read ? 'bg-orange-500/5' : ''}`}>
+                    <div className="flex-1 min-w-0">
+                      <p className={`text-xs font-bold ${!n.is_read ? 'text-white' : 'text-white/50'}`}>{n.title}</p>
+                      <p className="text-[10px] text-white/40 mt-0.5 leading-relaxed">{n.message}</p>
+                      <p className="text-[9px] text-white/20 mt-1">{new Date(n.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</p>
+                    </div>
+                    <button type="button" onClick={(e) => deleteOne(e, n)}
+                      aria-label="Delete notification" title="Remove notification"
+                      className="w-6 h-6 rounded-lg text-white/25 hover:text-rose-400 hover:bg-rose-500/10 flex items-center justify-center flex-shrink-0 transition-all">
+                      <XCircle size={13} />
+                    </button>
                   </div>
                 ))}
             </div>

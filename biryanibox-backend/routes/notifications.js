@@ -30,6 +30,16 @@ router.patch('/read-all', protect, async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+// DELETE /api/notifications — clear every notification for the signed-in user
+router.delete('/', protect, async (req, res, next) => {
+  try {
+    const result = await prisma.notification.deleteMany({
+      where: { user_id: req.user.id },
+    });
+    res.json({ success: true, message: 'All notifications cleared', deleted: result.count });
+  } catch (err) { next(err); }
+});
+
 // PATCH /api/notifications/:id/read
 router.patch('/:id/read', protect, async (req, res, next) => {
   try {

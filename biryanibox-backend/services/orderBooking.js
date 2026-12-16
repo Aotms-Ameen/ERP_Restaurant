@@ -1,0 +1,409 @@
+// Order booking — what an order leaves behind, written down — and what the
+// customer is told.
+//
+// The customer who orders at a table or at the counter has already given a
+// name, a number and an email. Those become a lead the restaurant can message
+// later, and the lines they ordered become one note in that lead's chat
+// session: the greeting that says what was ordered and what it came to.
+//
+// This lives in a service (not only in the public route) because the order
+// itself is created by the backend: `routes/orders.js` calls it right after the
+// order row exists, so a QR guest whose browser never calls `/api/leads` still
+// lands in Leads and still gets their copy. The public route stays as a thin
+// wrapper for callers that already post there.
+//
+// The note is the team's copy. Its `meta_id` is null so the receipt sweep never
+// touches it, and its `payload` carries the priced lines so the Leads screen can
+// show the order rather than re-parsing a sentence.
+//
+// The customer's copy is a real message sent underneath it, and only while their
+// 24-hour window is open — WhatsApp refuses a free-form message after that, and
+// an approved template is the only way through. Whether it went out is stamped
+// back onto the note, so the Leads screen never has to guess which happened.
+
+const prisma = require('../config/prisma');
+const inboxBus = require('../utils/inboxBus');
+const wa = require('./whatsappService');
+const botFlowService = require('./whatsappBotFlow');
+const { normaliseWaId } = require('../utils/phone');
+
+const RUPEES = new Intl.NumberFormat('en-IN', {
+  style: 'currency',
+  currency: 'INR',
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
+
+const ORDER_LABEL = {
+  'dine-in': 'Dine-in',
+  dinein: 'Dine-in',
+  takeaway: 'Takeaway',
+  pickup: 'Pickup',
+  delivery: 'Home delivery',
+};
+
+/**
+ * WhatsApp's customer service window: a free-form message is accepted for this
+ * long after the customer's own last message, and not a minute longer.
+ */
+const WINDOW_MS = 24 * 60 * 60 * 1000;
+
+/** A retried booking must not send the same confirmation twice. */
+const DUPLICATE_MS = 2 * 60 * 1000;
+
+/**
+ * How long a booking note is treated as "the same order" when another caller
+ * records it again (the page's own booking call and the order route racing).
+ */
+const SAME_BOOKING_MS = 10 * 60 * 1000;
+
+/** A refusal the route can turn into a status without guessing at the message. */
+class BookingError extends Error {
+  constructor(message, status = 400) {
+    super(message);
+    this.name = 'BookingError';
+    this.status = status;
+  }
+}
+
+/** A price, or nothing. Never NaN, never a float tail, never a guess. */
+const money = (value) => {
+  const number = Number(value);
+
+  return Number.isFinite(number) && number > 0 ? Number(number.toFixed(2)) : 0;
+};
+
+/**
+ * The store's own country for a bare ten-digit mobile.
+ *
+ * Every guest who orders at a table types `98765 43210`, but WhatsApp reports
+ * the same person as `919876543210`. Storing the ten digits as typed would put
+ * this lead on one row and that customer's chat on another, so the country
+ * code is added here — and only here, for the storefront, where the country is
+ * not a guess. utils/phone.js still refuses to invent one for a campaign.
+ */
+const withCountry = (digits) => (digits && /^\d{10}$/.test(digits) ? `91${digits}` : digits);
+
+/** The cart as the note records it: one line per item, priced per line. */
+const pricedLines = (raw) => (Array.isArray(raw) ? raw : [])
+  .slice(0, 60)
+  .map((line) => {
+    const quantity = Math.max(1, Math.trunc(Number(line?.quantity) || 1));
+    const unit = money(line?.unit_price);
+
+    return {
+      name: String(line?.name ?? 'Item').trim().slice(0, 120) || 'Item',
+      quantity,
+      unit_price: unit,
+      line_total: money(line?.line_total) || Number((unit * quantity).toFixed(2)),
+    };
+  });
+
+/** A table reads as "Table 4" whether the caller sent "4" or "Table 4". */
+const tableLabelOf = (raw) => {
+  const value = String(raw ?? '').trim();
+  if (!value) return '';
+
+  const match = value.match(/\d+/);
+  if (match) return `Table ${parseInt(match[0], 10)}`;
+
+  return value;
+};
+
+/**
+ * The greeting. Both the team's note and the customer's copy read this, so a
+ * note always says who ordered, what they ordered, what it came to and where.
+ * Callers that already built the sentence may send it as `note`.
+ */
+const composeNote = ({ name, items, total, orderType, tableNumber, orderNumber }) => {
+  const parts = [name ? `Thank You For Ordering, ${name}!` : 'Thank You For Ordering!'];
+
+  if (orderNumber) parts.push(`Order #${orderNumber}`);
+
+  const lines = items.map((item) => `${item.name} × ${item.quantity} — ${RUPEES.format(item.line_total)}`);
+
+  if (lines.length > 0) parts.push('', ...lines);
+
+  parts.push('', `Total: ${RUPEES.format(total)}`);
+
+  const where = [ORDER_LABEL[orderType] ?? orderType, tableLabelOf(tableNumber)]
+    .filter(Boolean)
+    .join(' · ');
+
+  if (where) parts.push(where);
+
+  return parts.join('\n');
+};
+
+/**
+ * The customer's own copy of the order.
+ *
+ * Two gates, both facts about WhatsApp rather than choices: the number must
+ * still be able to send at all, and the customer must have written within the
+ * window. Outside it the send is skipped and said so, because attempting it
+ * would only produce a failed row and an error the customer never sees.
+ *
+ * The order route fires this without waiting for an answer, so a retry is
+ * cheap to produce and expensive to get wrong: a confirmation already sent in
+ * the last two minutes for this thread means this booking is that retry.
+ */
+const confirmToCustomer = async ({ contact, conversation, text, noteId }) => {
+  const recent = await prisma.whatsAppMessage.findFirst({
+    where: {
+      conversation_id: conversation.id,
+      direction: 'out',
+      message_type: 'text',
+      payload: { path: ['source'], equals: 'order-booking' },
+      created_at: { gte: new Date(Date.now() - DUPLICATE_MS) },
+    },
+    select: { id: true },
+  });
+
+  if (recent) return { sent: false, reason: 'duplicate' };
+
+  const lastInbound = await prisma.whatsAppMessage.findFirst({
+    where: { direction: 'in', conversation: { is: { contact_id: contact.id } } },
+    orderBy: { created_at: 'desc' },
+    select: { created_at: true },
+  });
+
+  if (!lastInbound || Date.now() - lastInbound.created_at.getTime() > WINDOW_MS) {
+    return { sent: false, reason: 'outside-24h' };
+  }
+
+  const account = await wa.getAccount();
+
+  if (!wa.canSend(account)) return { sent: false, reason: 'cannot-send' };
+
+  // `sendLine` records the row with its own Meta id and turns a refusal into a
+  // failed row rather than an exception, so the booking stands either way.
+  const outcome = await botFlowService.sendLine({
+    account,
+    contact,
+    conversation,
+    text,
+    // Stamped so the frontend can tell this from a reply, and so the retry
+    // guard above can find it. It carries no flow snapshot, which is what keeps
+    // tap routing from reading it as a card.
+    payload: { source: 'order-booking', note_id: noteId },
+  });
+
+  return outcome.status === 'sent'
+    ? { sent: true, meta_id: outcome.metaId }
+    : { sent: false, reason: 'refused', error: outcome.error ?? null };
+};
+
+/** The lead row, with blank columns filled and never overwritten. */
+const upsertContact = async ({ phone, name, email }) => {
+  let contact = await prisma.whatsAppContact.findUnique({ where: { phone } });
+
+  if (!contact) {
+    try {
+      contact = await prisma.whatsAppContact.create({ data: { phone, name, email } });
+    } catch (err) {
+      // Two orders placed at once from the same number: the second insert
+      // loses the unique index, and the winner's row is the one to use.
+      if (err?.code !== 'P2002') throw err;
+
+      contact = await prisma.whatsAppContact.findUnique({ where: { phone } });
+    }
+  } else {
+    const fill = {};
+
+    if (!contact.name && name) fill.name = name;
+    if (!contact.email && email) fill.email = email;
+
+    if (Object.keys(fill).length > 0) {
+      contact = await prisma.whatsAppContact.update({ where: { id: contact.id }, data: fill });
+    }
+  }
+
+  return contact;
+};
+
+/**
+ * A booking already written for this same order in the last few minutes.
+ *
+ * The order route runs after the order exists, while an older page build still
+ * posts `/api/leads/order-booking` just before it. Matching on the order id
+ * (when both sides sent one) or on the order's fingerprint keeps one order to
+ * one note instead of two.
+ */
+const existingBooking = async ({ conversation, orderId, total, orderType, tableNumber, name }) => {
+  const recent = await prisma.whatsAppMessage.findFirst({
+    where: {
+      conversation_id: conversation.id,
+      message_type: 'note',
+      payload: { path: ['source'], equals: 'order-booking' },
+      created_at: { gte: new Date(Date.now() - SAME_BOOKING_MS) },
+    },
+    orderBy: { created_at: 'desc' },
+    select: { id: true, payload: true },
+  });
+
+  if (!recent) return null;
+
+  const payload = recent.payload && typeof recent.payload === 'object' ? recent.payload : {};
+
+  if (orderId && payload.order_id && String(payload.order_id) === String(orderId)) return recent;
+
+  const sameLines = payload.total === total
+    && String(payload.order_type ?? '') === String(orderType ?? '')
+    && String(payload.table_number ?? '') === String(tableNumber ?? '')
+    && String(payload.customer_name ?? '') === String(name ?? '');
+
+  // An older page build does not send the order id; the fingerprints still line up.
+  return !payload.order_id && sameLines ? recent : null;
+};
+
+/**
+ * Records an order on the Leads side and sends the customer their copy.
+ *
+ * Answers `{ lead_id, conversation_id, note_id, delivery, duplicate }`.
+ * Throws a BookingError for input the caller must fix (no phone / no items).
+ */
+const recordOrderBooking = async (input = {}) => {
+  const phone = withCountry(normaliseWaId(input.phone));
+
+  if (!phone) throw new BookingError('A phone number with its country code is required');
+
+  const items = pricedLines(input.items);
+
+  if (items.length === 0) throw new BookingError('An order without items cannot be recorded');
+
+  const name = String(input.name || '').trim().slice(0, 120);
+  const email = String(input.email || '').trim().slice(0, 160) || null;
+  const orderType = String(input.order_type || '').trim().slice(0, 30);
+  const tableNumber = String(input.table_number || '').trim().slice(0, 20);
+  const paymentMethod = String(input.payment_method || '').trim().slice(0, 30);
+  const orderId = input.order_id ? String(input.order_id) : null;
+  const orderNumber = input.order_number ? String(input.order_number).slice(0, 40) : null;
+  // The total the customer is actually paying, after coupons and gift cards.
+  // Only when the caller omitted it does the sum of the lines stand in.
+  const total = money(input.total)
+    || Number(items.reduce((sum, line) => sum + line.line_total, 0).toFixed(2));
+
+  const body = String(input.note || '').trim().slice(0, 4000)
+    || composeNote({ name, items, total, orderType, tableNumber, orderNumber });
+
+  const contact = await upsertContact({ phone, name, email });
+
+  if (!contact) throw new BookingError('The lead could not be stored — try the order again', 503);
+
+  // The session this booking speaks into. Reuse an open thread, the same way
+  // the inbound webhook does, so the customer's own messages continue the
+  // conversation rather than starting a second one beside it.
+  let conversation = await prisma.whatsAppConversation.findFirst({
+    where: { contact_id: contact.id, status: 'open' },
+    orderBy: { last_message_at: 'desc' },
+  });
+
+  if (!conversation) {
+    conversation = await prisma.whatsAppConversation.create({ data: { contact_id: contact.id } });
+  }
+
+  // The priced lines, and later the delivery stamp, in one object: the Leads
+  // screen reads the order from here rather than parsing the sentence.
+  const payload = {
+    source: 'order-booking',
+    items,
+    total,
+    order_type: orderType || null,
+    table_number: tableNumber || null,
+    payment_method: paymentMethod || null,
+    customer_name: name || null,
+    order_id: orderId,
+    order_number: orderNumber,
+  };
+
+  const previous = await existingBooking({
+    conversation,
+    orderId,
+    total,
+    orderType,
+    tableNumber,
+    name,
+  });
+
+  let note;
+
+  if (previous) {
+    note = await prisma.whatsAppMessage.findUnique({ where: { id: previous.id } });
+  } else {
+    note = await prisma.whatsAppMessage.create({
+      data: {
+        conversation_id: conversation.id,
+        direction: 'out',
+        message_type: 'note',
+        kind: 'note',
+        status: 'sent',
+        // Deliberately null: nothing was handed to Meta, so no delivery receipt
+        // can ever arrive for it and the receipt sweep must skip it.
+        meta_id: null,
+        body,
+        payload,
+      },
+    });
+
+    // A note is not a customer message, so `unread` stays where it was — but
+    // the thread did move, and the inbox list sorts on that.
+    await prisma.whatsAppConversation.update({
+      where: { id: conversation.id },
+      data: { last_message_at: note.created_at, status: 'open' },
+    });
+  }
+
+  const storedPayload = note.payload && typeof note.payload === 'object' ? note.payload : payload;
+  const alreadySent = storedPayload.delivery && storedPayload.delivery.sent === true
+    ? storedPayload.delivery
+    : null;
+
+  // The customer's copy. Written after the note so the thread reads in the
+  // order it happened: the team's record, then the message they received.
+  let delivery;
+
+  if (previous && alreadySent) {
+    // The same order was recorded a moment ago and the customer already has
+    // their copy — a retry must not send a second one or erase that fact.
+    delivery = alreadySent;
+  } else {
+    try {
+      delivery = await confirmToCustomer({ contact, conversation, text: note.body, noteId: note.id });
+    } catch (err) {
+      // A send that could not even be attempted is still a fact worth showing.
+      delivery = { sent: false, reason: 'error', error: String(err?.message || 'Could not send') };
+    }
+
+    try {
+      await prisma.whatsAppMessage.update({
+        where: { id: note.id },
+        data: { payload: { ...storedPayload, delivery } },
+      });
+    } catch (err) {
+      // The stamp is how Leads explains what happened; losing it must not undo
+      // a booking that is already written.
+      console.error('[Leads] the delivery stamp was not written:', err.message);
+    }
+  }
+
+  // Open inboxes re-read the thread instead of waiting for their next poll.
+  try { inboxBus.publish(conversation.id); } catch { /* nobody listening */ }
+
+  return {
+    lead_id: contact.id,
+    conversation_id: conversation.id,
+    note_id: note.id,
+    delivery,
+    duplicate: Boolean(previous),
+  };
+};
+
+module.exports = {
+  BookingError,
+  recordOrderBooking,
+  composeNote,
+  pricedLines,
+  withCountry,
+  WINDOW_MS,
+  DUPLICATE_MS,
+};

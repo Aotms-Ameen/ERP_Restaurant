@@ -10,6 +10,7 @@ const { notify, notifyMany } = require('../utils/notify');
 const { Resend } = require('resend');
 const { protect, optionalProtect, authorize, requireCheckIn } = require('../middleware/auth');
 const { normalizeSpiceWord, cleanInstructions } = require('../utils/spice');
+const orderBooking = require('../services/orderBooking');
 
 // ── Email (Resend) ─────────────────────────────────────────────────────────
 const resend = new Resend(process.env.RESEND_API_KEY);
@@ -907,6 +908,34 @@ const createOrder = async (req, res, next) => {
           message: `Order #${order.order_number} — ${order.delivery_address || 'Address not set'}. Fee: ₹${order.delivery_fee || 0}`,
         })));
       }
+    }
+
+    // ── The lead and the customer's own copy ─────────────────────────────
+    // Whoever typed a name and a number gets recorded in Leads, and their
+    // WhatsApp gets the same note the team sees — name, lines, total and
+    // table. This runs in the backend so a QR guest lands there whether or
+    // not the page called the leads route, and it never holds up the order:
+    // a slow Meta call must not delay the receipt to the table.
+    if (contactPhone) {
+      orderBooking.recordOrderBooking({
+        name: contactName,
+        email: contactEmail || null,
+        phone: contactPhone,
+        order_type: finalOrderType,
+        // Only a dine-in order has a table; pickup and delivery carry none.
+        table_number: isDineIn ? (tableLabel || (resolvedTableNum ?? '')) : '',
+        payment_method: order.payment_method,
+        items: createdItems.map(item => ({
+          name: item.name,
+          quantity: item.quantity,
+          unit_price: item.unit_price,
+        })),
+        total: order.total,
+        order_id: order.id,
+        order_number: order.order_number,
+      }).catch(err => {
+        console.error('[Leads] The order booking was not recorded:', err?.message || err);
+      });
     }
 
     res.status(201).json({ success: true, data: { ...withId(order), items: withIds(createdItems), ...cancelMetaFor(order) } });

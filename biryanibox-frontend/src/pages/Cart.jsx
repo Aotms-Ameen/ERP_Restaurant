@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useCart, useAuth } from '../context/useContextHooks';
-import { ordersAPI, giftCardsAPI, loyaltyAPI, deliveryPricingAPI, paymentsAPI, leadsAPI, tablesAPI } from '../services/api';
+import { ordersAPI, giftCardsAPI, loyaltyAPI, deliveryPricingAPI, paymentsAPI, tablesAPI } from '../services/api';
 import { useNavigate } from 'react-router-dom';
 import {
   ShoppingBag, Plus, Minus, ArrowRight, ChevronLeft,
@@ -15,7 +15,7 @@ import { resolveMenuImage, getLocalMenuImage } from '../utils/menuImage';
 import OrderCountdown from '../components/OrderCountdown';
 import CancelWindow from '../components/CancelWindow';
 import { openRazorpayCheckout } from '../utils/razorpay';
-import { bookedItems, bookingGreeting, rupees } from '../utils/orderBooking';
+import { rupees } from '../utils/orderBooking';
 import {
   PAYMENT_LABELS,
   getSavedLandingTable,
@@ -855,35 +855,6 @@ const Cart = () => {
     setShowContact(true);
   };
 
-  /**
-   * The booking leaves two records before the order row exists: a lead the
-   * restaurant can message later, and one note in the chatbot session. Both are
-   * written by this single call — nothing is sent to the customer — and neither
-   * may hold up the order, so the promise is never awaited.
-   */
-  const recordBookingLead = ({ name, phone, email }) => {
-    const items = bookedItems(cart);
-    const orderType = orderMode === 'dinein' ? 'dine-in' : orderMode;
-    const table = orderMode === 'dinein' ? selectedTable : '';
-
-    leadsAPI.recordBooking({
-      name,
-      email: email || null,
-      phone,
-      source: 'order_booking',
-      order_type: orderType,
-      table_number: table || null,
-      items,
-      total: Number(grandTotal.toFixed(2)),
-      payment_method: needsPayment ? paymentMethod : null,
-      // The chatbot session's own message: stored, never sent.
-      note: bookingGreeting({ name, items, total: grandTotal, orderType, tableNumber: table }),
-    }).catch((err) => {
-      // A lead that cannot be recorded is not a reason to lose the order.
-      console.warn('[Leads] The booking was not recorded:', err?.message);
-    });
-  };
-
   const handleContactSubmit = async (e) => {
     e.preventDefault();
     const name  = contactName.trim();
@@ -902,9 +873,8 @@ const Cart = () => {
       const key = user ? `bb_contact_${user._id || user.id || 'member'}` : 'bb_guest_contact';
       localStorage.setItem(key, JSON.stringify({ name, phone, email }));
     } catch {}
-    // Written first: the lead and the chat note exist even if the kitchen
-    // submission has to be retried.
-    recordBookingLead({ name, phone, email });
+    // The backend records the lead and sends the customer their WhatsApp copy
+    // the moment the order row exists — nothing to call from here.
     await placeOrder({ name, phone, email });
   };
 
@@ -1886,11 +1856,12 @@ const Cart = () => {
               </div>
 
               {/* Where the details go: a lead the restaurant can message later,
-                  and the chatbot's own note of this order. Nothing is sent. */}
+                  the chatbot's own note of this order, and a WhatsApp
+                  confirmation sent to the number given. */}
               <div className="rounded-2xl border border-white/10 bg-white/[0.03] px-3.5 py-3">
                 <p className="text-[9px] font-black uppercase tracking-widest text-text-muted">Saved with this order</p>
                 <p className="text-[11px] leading-relaxed text-white/60 mt-1">
-                  Your name, phone and email join the restaurant&rsquo;s leads list, and this order — {itemCount} item{itemCount === 1 ? '' : 's'} · {rupees(grandTotal)}, with names and prices — is saved to the restaurant&rsquo;s chat assistant. Nothing is messaged to you.
+                  Your name, phone and email join the restaurant&rsquo;s leads list, and this order — {itemCount} item{itemCount === 1 ? '' : 's'} · {rupees(grandTotal)}, with names and prices — is saved to the restaurant&rsquo;s chat assistant. Once the order is placed, the order details, bill total and table number are sent to your WhatsApp number.
                 </p>
               </div>
 

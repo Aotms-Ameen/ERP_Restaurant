@@ -518,7 +518,7 @@ const ORDER_TYPE_STYLES = {
   delivery: { label: '🚗 Delivery',  bg: 'bg-blue-500/20',   border: 'border-blue-500/40',   text: 'text-blue-300'   },
 };
 
-const OrderSuccessBanner = ({ orderNum, orderType = 'dinein', knockBell = true, order, onTrack, onNewOrder, payment, paying, onPay, onOrderChanged }) => {
+const OrderSuccessBanner = ({ orderNum, orderType = 'dinein', knockBell = true, order, onTrack, onAddItems, payment, paying, onPay, onOrderChanged }) => {
   const typeStyle = ORDER_TYPE_STYLES[orderType] || ORDER_TYPE_STYLES.dinein;
   return (
   <motion.div initial={{ opacity: 0, y: -20 }} animate={{ opacity: 1, y: 0 }}
@@ -543,14 +543,8 @@ const OrderSuccessBanner = ({ orderNum, orderType = 'dinein', knockBell = true, 
       </div>
     )}
 
-    {/* The clock starts the moment the order is confirmed */}
-    {order && (
-      <div className="pt-1 text-left">
-        <OrderCountdown order={order} />
-      </div>
-    )}
-
-    {/* 2-minute cancel / change window */}
+    {/* No ETA clock on the just-placed banner — the live countdown lives on the
+        tracker. Here only the 2-minute change / cancel window is shown. */}
     {order && <CancelWindow order={order} onDone={onOrderChanged} className="text-left" />}
 
     {/* Online payment — the order is already with the kitchen, so this panel
@@ -578,12 +572,13 @@ const OrderSuccessBanner = ({ orderNum, orderType = 'dinein', knockBell = true, 
       </div>
     ))}
 
-    <div className="flex gap-3 justify-center mt-4">
+    {/* Only the two next steps: add more items to this table's bill, or track it */}
+    <div className="flex gap-3 justify-center mt-4 flex-wrap">
+      <button onClick={onAddItems} className="px-8 py-3 whitespace-nowrap bg-white/5 border border-white/10 text-white font-black text-xs uppercase tracking-widest rounded-full hover:bg-white/10 transition-all flex items-center gap-1.5">
+        <Plus size={14} /> Add Items
+      </button>
       <button onClick={onTrack} className="px-8 py-3 whitespace-nowrap bg-primary text-white font-black text-xs uppercase tracking-widest rounded-full hover:bg-primary-hover transition-all">
         Track Order
-      </button>
-      <button onClick={onNewOrder} className="px-8 py-3 whitespace-nowrap bg-white/5 border border-white/10 text-white font-black text-xs uppercase tracking-widest rounded-full hover:bg-white/10 transition-all">
-        New Order
       </button>
     </div>
   </motion.div>
@@ -1154,6 +1149,28 @@ const Cart = () => {
     setChangeNotice('');
   };
 
+  // "Add Items" on the success banner: reopen this table's menu with the just
+  // placed order as the add-on target, so the next checkout merges into the
+  // same table and bill (contact details are reused automatically).
+  const handleAddItems = () => {
+    const tableKey = String(tableNumber || tableSession || '').trim();
+    const adding = !!(placedOrderId && orderMode === 'dinein');
+    if (adding) {
+      const marker = { orderId: String(placedOrderId), table: tableKey, savedAt: Date.now() };
+      try { localStorage.setItem(KEY_ADD_TO_ORDER, JSON.stringify(marker)); } catch { /* ignore */ }
+      setAddToOrder(marker);
+    }
+    setShowSuccess(false);
+    // Carry table / qr / add in the URL so the menu itself shows it is in
+    // add-on mode and re-stamps the marker even after a refresh.
+    const params = new URLSearchParams();
+    if (tableKey) params.set('table', tableKey);
+    if (tableToken) params.set('qr', String(tableToken));
+    if (adding) params.set('add', String(placedOrderId));
+    const qs = params.toString();
+    navigate(qs ? `/?${qs}` : menuHref);
+  };
+
   // "Change order" cancels inside the window and refills this table's cart, so
   // the guest edits the same lines instead of retyping them. "Cancel order"
   // falls through to the tracker, which renders the cancelled state.
@@ -1223,7 +1240,7 @@ const Cart = () => {
               payment_status: placedPayment?.status === 'paid' ? 'paid' : 'cod',
             }}
             onTrack={() => { setShowSuccess(false); setShowTracker(true); }}
-            onNewOrder={handleNewOrder}
+            onAddItems={handleAddItems}
             onOrderChanged={handleOrderChanged}
             payment={placedPayment}
             paying={paying}

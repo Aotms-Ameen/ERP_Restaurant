@@ -698,12 +698,12 @@ const mergeItemsIntoOrder = async ({
     if (!staff.length) return;
     await notifyMany(staff.map((u) => (u.role === 'chef'
       ? {
-          user_id: u.id, type: 'new_order', title: '👨‍🍳 Items Added — Kitchen',
-          message: `Order #${updated.order_number} — ${whereLabel}. Added: ${addedSummary}. Total: ₹${total}`,
+          user_id: u.id, type: 'new_order', title: '👨‍🍳 Customer Added Items — Kitchen',
+          message: `Order #${updated.order_number} — ${whereLabel}. Added later by customer: ${addedSummary}. Same bill, new total ₹${total}. Earlier items stay as they are.`,
         }
       : {
           user_id: u.id, type: 'new_order', title: '➕ Items Added to Order',
-          message: `Order #${updated.order_number} — ${whereLabel}. Added: ${addedSummary}. Total: ₹${total}`,
+          message: `Order #${updated.order_number} — ${whereLabel}. Added later by customer: ${addedSummary}. Same bill, new total ₹${total}.`,
         })));
   })();
   const occupyTable = resolvedTableNum ? setTableStatus(resolvedTableNum, 'occupied') : Promise.resolve();
@@ -1293,15 +1293,30 @@ router.post('/:id/cancel', optionalProtect, async (req, res, next) => {
           .catch(() => {})
       : Promise.resolve();
 
+    const reason = String(req.body?.reason || '').trim();
+    const requesterIsStaff = ['owner', 'manager', 'waiter'].includes(req.user?.role);
+    // "Change order" (customer sends the lines back to their cart) vs a plain cancel.
+    const isChangeRequest = reason === 'change_order' && !requesterIsStaff;
+    
     const alertStaff = (async () => {
-      const summary = `Order #${order.order_number} was cancelled by the customer inside the 2-minute window.`;
+      const itemSummary = order.items.map(i => `${i.name} \u00d7${i.quantity || 1}`).join(', ') || 'no items';
+      const tableNum = order.table_number ? tableNumberToInt(order.table_number) : null;
+      const where = [
+        tableNum ? `Table ${tableNum}` : (order.table_number || ''),
+        order.order_type && order.order_type !== 'dine-in' ? order.order_type : '',
+      ].filter(Boolean).join(' \u00b7 ');
+      const whereLabel = where ? ` (${where})` : '';
+      const summary = isChangeRequest
+        ? `Order #${order.order_number}${whereLabel} was CHANGED by the customer inside the 2-minute window \u2014 do not cook this order. Items returned to their cart: ${itemSummary}. A fresh order will arrive if they re-place it.`
+        : `Order #${order.order_number}${whereLabel} was CANCELLED ${requesterIsStaff ? 'by staff' : 'by the customer'} inside the 2-minute window \u2014 do not cook it. Items: ${itemSummary}.`;
+      const title = isChangeRequest ? '\u{1F504} Customer Changed Order' : '\u274c Order Cancelled';
       // One lookup for everyone who needs to hear about it, one insert for them all.
       const staff = await prisma.user.findMany({
         where: { role: { in: ['chef', 'owner', 'manager'] }, is_active: true },
         select: { id: true },
       });
       await notifyMany(staff.map(u => ({
-        user_id: u.id, type: 'order_cancelled', title: '❌ Order Cancelled', message: summary,
+        user_id: u.id, type: 'order_cancelled', title, message: summary,
       })));
     })();
 

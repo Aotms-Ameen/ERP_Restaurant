@@ -82,8 +82,8 @@ const CancelWindow = ({ order, onDone, className = '' }) => {
           {/* 390px cannot fit the full phrase beside the mm:ss — the short form
               is the same promise in fewer glyphs. */}
           <span className="truncate">
-            <span className="sm:hidden">Cancel window</span>
-            <span className="hidden sm:inline">Change or cancel — time left</span>
+            <span className="sm:hidden">2-min window</span>
+            <span className="hidden sm:inline">Change or cancel — 2 min window</span>
           </span>
         </span>
         <span className="shrink-0 tabular-nums text-base font-black leading-none text-white" role="timer" aria-live="off">
@@ -101,7 +101,7 @@ const CancelWindow = ({ order, onDone, className = '' }) => {
       {/* /50 rather than /45: the light cart theme remaps the standard opacity
           steps, and an unlisted one would leave white ink on a cream card. */}
       <p className="mt-2 text-[11px] font-semibold leading-snug text-white/50">
-        Nothing is cooking yet — cancel now and nothing is charged.
+        Nothing is cooking yet — change or cancel now and nothing is charged.
       </p>
 
       {error && (

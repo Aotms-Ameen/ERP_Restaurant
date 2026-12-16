@@ -1721,6 +1721,9 @@ const ChefKitchenModule = ({ orders, updateOrderStatus, ingredients, onEstimate,
                   const isClaimedByOther = ordChefId && ordChefId.toString() !== chefId?.toString();
                   const pendingItems = ord.items || [];
                   const removedMap = isPending ? (removedByOrder[id] || {}) : {};
+                  // Units that arrived through a later add-on (customer "Add Items") —
+                  // called out in one place so the chef instantly sees what changed.
+                  const addedLaterItems = pendingItems.filter((item) => Number(item.added_quantity) > 0);
                   const totalUnits = pendingItems.reduce((sum, item) => sum + Math.max(1, Number(item.quantity) || 1), 0);
                   const removedUnits = pendingItems.reduce((sum, item) => {
                     const key = item._id || item.id;
@@ -1741,6 +1744,19 @@ const ChefKitchenModule = ({ orders, updateOrderStatus, ingredients, onEstimate,
                     borderRadius: 'var(--gl-r-md)', padding: 16,
                   }}
                 >
+                  {addedLaterItems.length > 0 && (
+                    <div style={{
+                      background: 'var(--gl-info-soft)', border: '1px solid rgba(37,99,235,.26)',
+                      borderRadius: 'var(--gl-r-sm)', padding: '8px 10px',
+                    }}>
+                      <span style={{ display: 'block', fontSize: 8, fontWeight: 800, letterSpacing: '.08em', textTransform: 'uppercase', color: '#1d4ed8' }}>
+                        ➕ Customer added more items later — same bill
+                      </span>
+                      <span style={{ display: 'block', fontSize: 12, fontWeight: 700, color: 'var(--gl-ink)', marginTop: 2 }}>
+                        {addedLaterItems.map((i) => `${i.name} ×${Math.min(Math.max(1, Number(i.quantity) || 1), Math.max(0, Number(i.added_quantity) || 0))}`).join(', ')}
+                      </span>
+                    </div>
+                  )}
                   {pendingItems.map((item, i) => {
                     const itemId = item._id || item.id;
                     const qty = Math.max(1, Number(item.quantity) || 1);

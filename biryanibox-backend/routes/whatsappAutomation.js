@@ -38,6 +38,11 @@ const admin = [protect, authorize('owner', 'manager')];
 const isNotFound = (err) => err && err.code === 'P2025';
 const isDuplicate = (err) => err && err.code === 'P2002';
 
+// Customer-facing replies always speak as the restaurant. `account.business_name`
+// is whatever Meta verified on the connected WABA (it can be another venture's
+// legal name), so it must never leak into an assistant reply or fallback line.
+const RESTAURANT_NAME = 'Biryani Box';
+
 /** The kinds Meta sends that carry a file this inbox must keep a handle on. */
 const ATTACHMENT_KINDS = new Set(['image', 'video', 'audio', 'document', 'sticker']);
 
@@ -456,7 +461,7 @@ const autoReply = async ({ contact, conversation, row, body, payload, isNewConta
       reply = await aiAgent.reply({
         question: body,
         history: history.reverse(),
-        businessName: account.business_name,
+        businessName: RESTAURANT_NAME,
         conversationId: conversation.id,
         contactPhone: contact.phone,
       });
@@ -1194,8 +1199,8 @@ router.post('/ai/test', ...admin, async (req, res, next) => {
     const question = String(req.body?.question || '').trim();
     if (!question) return res.status(400).json({ success: false, message: 'Ask a question first' });
 
-    const [settings, account] = await Promise.all([ensureSettings(), wa.getAccount()]);
-    const answer = await wa.aiReply({ question, settings, businessName: account.business_name });
+    const settings = await ensureSettings();
+    const answer = await wa.aiReply({ question, settings, businessName: RESTAURANT_NAME });
     res.json({
       success: true,
       data: {
@@ -2896,7 +2901,7 @@ router.post('/inbox/:id/ai-reply', ...admin, async (req, res, next) => {
       question: req.body?.question || lastInbound?.body || '',
       settings,
       history: history.reverse(),
-      businessName: account.business_name,
+      businessName: RESTAURANT_NAME,
     });
 
     const result = await sendReply({ conversationId: conversation.id, text: answer.text, type: 'ai' });

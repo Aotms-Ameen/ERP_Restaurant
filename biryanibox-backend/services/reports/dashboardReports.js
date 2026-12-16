@@ -170,7 +170,8 @@ async function ordersWithCustomer(whereSql, limit) {
   return prisma.$queryRaw`
     SELECT
       o.id, o.order_number, o.status, o.total, o.order_type, o.table_number,
-      o.created_at, u.name AS customer_name, u.email AS customer_email
+      o.created_at, o.cancelled_at, o.cancelled_by, o.cancel_reason,
+      u.name AS customer_name, u.email AS customer_email
     FROM orders o
     LEFT JOIN users u ON u.id = o.customer_id
     ${whereSql}

@@ -465,6 +465,10 @@ export const normalizeOrder = (order) => ({
   items:                     (order.items || []).map(normalizeOrderItem),
   // Lines the kitchen took off as not available (kept on the order as history)
   removed_items:             Array.isArray(order.removed_items) ? order.removed_items : [],
+  // Cancellation audit — who called the order off, why and when
+  cancelled_at:              order.cancelled_at || null,
+  cancelled_by:              order.cancelled_by || '',
+  cancel_reason:             order.cancel_reason || '',
   total:                     order.total,
   table:                     order.table_number,
   table_number:              order.table_number,
@@ -484,6 +488,7 @@ export const normalizeOrder = (order) => ({
   spiceness:                 order.spiceness || 'medium',
   timestamp:                 order.created_at,
   created_at:                order.created_at,
+  updated_at:                order.updated_at || order.created_at,
   cooking_started_at:        order.cooking_started_at,
   cooking_completed_at:      order.cooking_completed_at,
   cooking_duration_minutes:  order.cooking_duration_minutes,

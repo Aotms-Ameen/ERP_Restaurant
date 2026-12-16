@@ -773,6 +773,16 @@ const ProfileHub = () => {
                         <p className="font-black text-primary">#{o.order_number}</p>
                         <p className="text-sm text-white/50 mt-0.5">{new Date(o.created_at).toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' })} · {new Date(o.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</p>
                         <p className="text-xs text-white/30 mt-1 capitalize">{o.order_type} · {(o.items || []).length} item{(o.items || []).length !== 1 ? 's' : ''}</p>
+                        {o.status === 'cancelled' && (
+                          <p className="text-[10px] font-bold text-red-300 mt-1">
+                            {o.cancel_reason === 'change_order' ? '🔁 Changed by you — items returned to cart'
+                              : o.cancel_reason === 'confirmation_expired' ? '⏰ Auto-cancelled — confirmation expired'
+                              : o.cancel_reason === 'rejected' ? `✗ Rejected by ${o.cancelled_by || 'staff'}`
+                              : o.cancel_reason === 'cancelled_by_staff' ? `🚫 Cancelled by ${o.cancelled_by || 'staff'}`
+                              : '🚫 Cancelled'}
+                            {o.cancelled_at ? ` · ${new Date(o.cancelled_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : ''}
+                          </p>
+                        )}
                         {(o.coupon_discount > 0 || o.gift_card_discount > 0) && (
                           <p className="text-[10px] text-green-400 mt-1">
                             {o.coupon_discount > 0 && `🎟 -₹${o.coupon_discount.toFixed(2)} coupon `}

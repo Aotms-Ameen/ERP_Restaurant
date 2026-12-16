@@ -69,6 +69,44 @@ const formatTableLabel = (raw) => {
   return m ? `Table ${m[0]}` : String(raw);
 };
 
+// ─── Cancellation helpers ─────────────────────────────────────────────────────
+// Every dashboard shows cancelled orders the same way: who called it off, why
+// and when. cancelled_at is missing on older rows, so updated_at is the fallback.
+const isSameLocalDay = (ts, ref = new Date()) => {
+  if (!ts) return false;
+  const d = new Date(ts);
+  if (Number.isNaN(d.getTime())) return false;
+  return d.getFullYear() === ref.getFullYear() && d.getMonth() === ref.getMonth() && d.getDate() === ref.getDate();
+};
+
+const orderCancelledTime = (o) => o?.cancelled_at || o?.updated_at || null;
+
+// Short label for badges/table cells
+const cancelReasonShort = (o) => {
+  const by = o?.cancelled_by;
+  switch (o?.cancel_reason) {
+    case 'change_order':         return 'Changed by customer';
+    case 'changed_mind':         return 'Cancelled by customer';
+    case 'cancelled_by_staff':   return `Cancelled by ${by || 'staff'}`;
+    case 'rejected':             return `Rejected by ${by || 'staff'}`;
+    case 'confirmation_expired': return 'Auto-cancelled (expired)';
+    default:                     return `Cancelled${by ? ` by ${by}` : ''}`;
+  }
+};
+
+// Full sentence for cards / detail views
+const cancelReasonText = (o) => {
+  const by = o?.cancelled_by;
+  switch (o?.cancel_reason) {
+    case 'change_order':         return 'Customer changed this order inside the 2-min window — do not cook. The items were returned to their cart so they can re-order.';
+    case 'changed_mind':         return 'Customer cancelled this order inside the 2-min window — do not cook. Nothing was charged.';
+    case 'cancelled_by_staff':   return `Cancelled by ${by || 'staff'} — do not cook and do not serve this order.`;
+    case 'rejected':             return `Order rejected by ${by || 'staff'} — do not cook.`;
+    case 'confirmation_expired': return 'Confirmation window expired — auto-cancelled. Do not cook.';
+    default:                     return `Cancelled${by ? ` by ${by}` : ''} — do not cook this order.`;
+  }
+};
+
 // ─── Sidebar ─────────────────────────────────────────────────────────────────
 // The ten WhatsApp Automation screens come from the module itself
 // (AUTOMATION_SUBS), so the sidebar and the pane router can never disagree
@@ -354,7 +392,7 @@ const NotificationBell = ({ userId, role, onOpenKitchen, onOpenOrders }) => {
 
   const handleNotifClick = (n) => {
     markOne(n._id);
-    if (role === 'chef' && n.type === 'new_order') {
+    if (role === 'chef' && (n.type === 'new_order' || n.type === 'order_cancelled')) {
       setOpen(false);
       onOpenKitchen?.(orderNoFromNotif(n));
     } else if (role === 'waiter' && n.type === 'order_ready') {
@@ -375,7 +413,8 @@ const NotificationBell = ({ userId, role, onOpenKitchen, onOpenOrders }) => {
     // stack the remaining alerts after this one.
     setPopupQueue([]);
     setOpen(false);
-    if (isCancelledPopup) return; // the order is gone from the queue — nothing to open
+    // A cancelled order now stays on the kitchen screen ("Cancelled today"),
+    // so the alert can jump straight to its card.
     if (isReadyPopup) onOpenOrders?.(orderNumber);
     else onOpenKitchen?.(orderNumber);
   };
@@ -463,7 +502,7 @@ const NotificationBell = ({ userId, role, onOpenKitchen, onOpenOrders }) => {
             <div className="flex items-center gap-2 mt-4">
               <button onClick={openAlertFromPopup}
                 className={`flex-1 h-10 rounded-xl bg-gradient-to-r text-white text-xs font-black uppercase tracking-wider flex items-center justify-center gap-1.5 shadow-md transition-all ${isReadyPopup ? 'from-emerald-500 to-green-600 shadow-emerald-500/25 hover:from-emerald-600 hover:to-green-700' : isCancelledPopup ? 'from-rose-500 to-red-600 shadow-red-500/25 hover:from-rose-600 hover:to-red-700' : 'from-amber-500 to-orange-500 shadow-amber-500/25 hover:from-amber-600 hover:to-orange-600'}`}>
-                {isCancelledPopup ? <><CheckCircle2 size={15} /> Got it</> : isReadyPopup ? <><Bell size={15} /> Open Orders</> : <><ChefHat size={15} /> Open My Kitchen</>}
+                {isCancelledPopup ? <><AlertTriangle size={15} /> Show Cancelled Order</> : isReadyPopup ? <><Bell size={15} /> Open Orders</> : <><ChefHat size={15} /> Open My Kitchen</>}
               </button>
               <button onClick={dismissPopup}
                 className="h-10 px-4 rounded-xl bg-slate-100 text-slate-600 text-xs font-bold hover:bg-slate-200 transition-all">
@@ -597,8 +636,10 @@ const KitchenFlowBar = ({ orders }) => {
   const pending   = orders.filter(o => o.status === 'pending').length;
   const cooking   = orders.filter(o => o.status === 'start_cooking').length;
   const ready     = orders.filter(o => o.status === 'completed_cooking').length;
+  // Cancellations from today stay in the flow bar so a called-off ticket stays visible
+  const cancelled = orders.filter(o => o.status === 'cancelled' && isSameLocalDay(orderCancelledTime(o) || o.created_at || o.timestamp)).length;
 
-  if (pending + cooking + ready === 0) return null;
+  if (pending + cooking + ready + cancelled === 0) return null;
 
   return (
     <div className="gl-card mb-5 flex flex-wrap sm:flex-nowrap items-center gap-3" style={{ padding: 14 }}>
@@ -615,6 +656,7 @@ const KitchenFlowBar = ({ orders }) => {
           { label: 'Pending',  count: pending, color: 'bg-amber-50 text-amber-800 border-amber-200' },
           { label: 'Cooking',  count: cooking, color: 'bg-orange-50 text-orange-700 border-orange-200' },
           { label: 'Ready',    count: ready,   color: 'bg-blue-50 text-blue-700 border-blue-200' },
+          ...(cancelled > 0 ? [{ label: 'Cancelled today', count: cancelled, color: 'bg-rose-50 text-rose-700 border-rose-200' }] : []),
         ].map(({ label, count, color }) => (
           <div key={label} className={`flex items-center gap-2 px-3 py-1.5 rounded-xl border ${color} shrink-0`}>
             <span className="text-[10px] font-extrabold uppercase tracking-wider">{label}</span>
@@ -887,6 +929,22 @@ const OrderDetailModal = ({ order, onClose }) => {
         </div>
 
         <div className="px-5 py-4 space-y-4">
+          {/* Cancelled banner — who called it off, why and when */}
+          {order.status === 'cancelled' && (
+            <div style={{ background: 'var(--gl-error-soft)', border: '1px solid rgba(220,38,38,.3)', borderRadius: 'var(--gl-r-md)', padding: '10px 12px' }}>
+              <p style={{ fontSize: 10, fontWeight: 800, letterSpacing: '.08em', textTransform: 'uppercase', color: '#b91c1c' }}>
+                🚫 Cancelled — {cancelReasonShort(order)}
+              </p>
+              <p style={{ fontSize: 12, fontWeight: 600, color: 'var(--gl-ink)', marginTop: 4 }}>
+                {cancelReasonText(order)}
+              </p>
+              <p style={{ fontSize: 10, color: 'var(--gl-ink-muted)', marginTop: 4 }}>
+                {order.cancelled_by ? `By ${order.cancelled_by} · ` : ''}
+                {fmt(orderCancelledTime(order) || order.updated_at)}
+              </p>
+            </div>
+          )}
+
           {/* Items */}
           <div>
             <p className="gl-eyebrow" style={{ marginBottom: 8 }}>
@@ -958,6 +1016,9 @@ const OrderDetailModal = ({ order, onClose }) => {
             <InfoTile icon={CheckCircle2} label="Cooking done" value={fmt(order.cooking_completed_at)} />
             <InfoTile icon={Timer} label="Cook time"
               value={cookMins != null ? `👨‍🍳 ${cookMins} min` : order.status === 'start_cooking' ? `ETA ${estimate} min` : '—'} />
+            {order.status === 'cancelled' && (
+              <InfoTile icon={X} label="Cancelled" value={fmt(orderCancelledTime(order))} />
+            )}
           </div>
 
           {/* Notes */}
@@ -1236,7 +1297,9 @@ const OrderTable = ({ orders, user, onStatusUpdate, onConfirmOrder, onDelete, st
             return (
               <tr key={id} id={`order-row-${id}`}
                 className={`${user.role === 'waiter' && !inZone ? 'opacity-60' : ''} ${isHighlightedRow ? 'order-row-highlight' : ''}`}
-                style={isHighlightedRow ? { background: '#fffbeb', boxShadow: 'inset 0 0 0 2px #f59e0b' } : undefined}>
+                style={isHighlightedRow
+                  ? { background: '#fffbeb', boxShadow: 'inset 0 0 0 2px #f59e0b' }
+                  : (ord.status === 'cancelled' ? { background: '#fff5f5' } : undefined)}>
                 <td className="px-4 py-3">
                   {/* Long order numbers wrap after the dash rather than forcing the
                       whole table into horizontal scroll. */}
@@ -1307,6 +1370,12 @@ const OrderTable = ({ orders, user, onStatusUpdate, onConfirmOrder, onDelete, st
                   <span className={`px-2 py-1 rounded-full uppercase border font-bold text-[9px] whitespace-nowrap ${statusColors[ord.status] || ''}`}>
                     {STATUS_LABELS[ord.status] || ord.status}
                   </span>
+                  {ord.status === 'cancelled' && (
+                    <p className="mt-1 text-[9px] font-bold text-rose-700 leading-tight" style={{ maxWidth: 140 }} title={cancelReasonText(ord)}>
+                      🚫 {cancelReasonShort(ord)}
+                      {orderCancelledTime(ord) ? ` · ${new Date(orderCancelledTime(ord)).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : ''}
+                    </p>
+                  )}
                 </td>
                 <td className="px-4 py-3">
                   {(() => {
@@ -1555,6 +1624,11 @@ const ChefKitchenModule = ({ orders, updateOrderStatus, ingredients, onEstimate,
     }
     return false;
   });
+  // Cancelled today — the chef must see what was called off (and why) so nothing
+  // gets cooked by mistake. Shown under the active queue and via its own chip.
+  const cancelledToday = orders
+    .filter(o => o.status === 'cancelled' && isSameLocalDay(orderCancelledTime(o) || o.created_at || o.timestamp))
+    .sort((a, b) => new Date(orderCancelledTime(b) || b.created_at) - new Date(orderCancelledTime(a) || a.created_at));
   const filtered = statusFilter === 'active' ? activeOrders
     : statusFilter === 'pending' ? orders.filter(o => o.status === 'pending')
     : statusFilter === 'cooking' ? orders.filter(o => {
@@ -1562,6 +1636,7 @@ const ChefKitchenModule = ({ orders, updateOrderStatus, ingredients, onEstimate,
         const ordChefId = o.chef_id?._id || o.chef_id;
         return ordChefId && ordChefId.toString() === chefId?.toString();
       })
+    : statusFilter === 'cancelled' ? cancelledToday
     : activeOrders;
 
   const lowStockIngredients = localIngredients.filter(i => i.stock < i.min_stock);
@@ -1579,6 +1654,7 @@ const ChefKitchenModule = ({ orders, updateOrderStatus, ingredients, onEstimate,
     const ordChefId = match.chef_id?._id || match.chef_id;
     const isVisible =
       match.status === 'pending' ||
+      match.status === 'cancelled' ||
       (match.status === 'start_cooking' && ordChefId && ordChefId.toString() === chefId?.toString());
     if (!isVisible) return;
     setStatusFilter('active');
@@ -1667,6 +1743,70 @@ const ChefKitchenModule = ({ orders, updateOrderStatus, ingredients, onEstimate,
     }
   };
 
+  // Read-only red card for a cancelled ticket — never offers cook actions.
+  const renderCancelledKitchenCard = (ord) => {
+    const id = ord._id || ord.id;
+    const items = ord.items || [];
+    const cancelledAt = orderCancelledTime(ord);
+    const placeLabel = ord.table_number
+      ? formatTableLabel(ord.table_number)
+      : ord.order_type === 'delivery' ? '🚴 Home Delivery'
+      : ['pickup', 'takeaway'].includes(ord.order_type) ? '📦 Takeaway' : 'Takeaway';
+    return (
+      <MotionDiv key={id} id={`kitchen-order-${id}`} initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }}
+        className="gl-card space-y-3"
+        style={{ background: 'var(--gl-error-soft)', borderColor: 'rgba(220,38,38,.32)' }}>
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <p className="gl-eyebrow" style={{ marginBottom: 2 }}>{placeLabel}</p>
+            <h3 className="gl-h3" style={{ fontSize: 18, textDecoration: 'line-through', opacity: 0.7 }}>
+              {ord.order_number || `#${id?.slice(-5).toUpperCase()}`}
+            </h3>
+          </div>
+          <span className="gl-badge" style={{ background: '#fee2e2', color: '#b91c1c', border: '1px solid rgba(220,38,38,.3)' }}>
+            ✕ Cancelled
+          </span>
+        </div>
+        <div style={{ background: '#ffffff', border: '1px solid rgba(220,38,38,.3)', borderRadius: 'var(--gl-r-md)', padding: '10px 12px' }}>
+          <p style={{ fontSize: 10, fontWeight: 800, letterSpacing: '.06em', textTransform: 'uppercase', color: '#b91c1c' }}>
+            🚫 Do not cook — order cancelled
+          </p>
+          <p style={{ fontSize: 12, fontWeight: 700, color: 'var(--gl-ink)', marginTop: 4 }}>{cancelReasonText(ord)}</p>
+          <p style={{ fontSize: 10, color: 'var(--gl-ink-muted)', marginTop: 4 }}>
+            {cancelReasonShort(ord)}
+            {ord.cancelled_by ? ` · by ${ord.cancelled_by}` : ''}
+            {cancelledAt ? ` · ${new Date(cancelledAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : ''}
+          </p>
+        </div>
+        <div
+          onClick={() => setDetailOrder(ord)}
+          role="button"
+          tabIndex={0}
+          onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setDetailOrder(ord); } }}
+          title="Tap to view order details"
+          className="cursor-pointer"
+          style={{ background: 'var(--gl-surface)', border: '1px solid var(--gl-line)', borderRadius: 'var(--gl-r-md)', padding: '10px 12px' }}
+        >
+          {items.length === 0 && <p className="gl-muted" style={{ fontSize: 11 }}>No items recorded</p>}
+          {items.map((item, i) => (
+            <div key={item._id || item.id || i} className="flex justify-between items-center gap-2"
+              style={{ fontSize: 12, color: 'var(--gl-ink-muted)', textDecoration: 'line-through' }}>
+              <span className="truncate">{item.name}</span>
+              <span className="shrink-0">×{Math.max(1, Number(item.quantity) || 1)}</span>
+            </div>
+          ))}
+          <p className="flex items-center gap-1" style={{ paddingTop: 6, fontSize: 9, fontWeight: 800, letterSpacing: '.08em', textTransform: 'uppercase', color: 'var(--gl-ink-faint)' }}>
+            <Eye size={10} /> Tap for details
+          </p>
+        </div>
+        <div className="flex items-center justify-between" style={{ fontSize: 10, color: 'var(--gl-ink-faint)' }}>
+          <span><Clock size={10} className="inline mr-1" />Placed {new Date(ord.created_at || ord.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
+          {cancelledAt && <span>Cancelled {new Date(cancelledAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>}
+        </div>
+      </MotionDiv>
+    );
+  };
+
   return (
     <div className="space-y-8">
       <div className="gl-section-head" style={{ marginBottom: 0 }}>
@@ -1694,11 +1834,12 @@ const ChefKitchenModule = ({ orders, updateOrderStatus, ingredients, onEstimate,
       </div>
 
       {/* Stats */}
-      <div className="grid grid-cols-3 gap-2 md:gap-4">
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-2 md:gap-4">
         {[
           { label: 'Pending', value: orders.filter(o => o.status === 'pending').length, color: '#b45309', bg: 'var(--gl-warning-soft)', icon: Clock },
           { label: 'Cooking', value: orders.filter(o => o.status === 'start_cooking').length, color: 'var(--gl-accent-hover)', bg: 'var(--gl-accent-soft)', icon: Flame },
           { label: 'Completed orders', value: orders.filter(o => o.status === 'completed_cooking' || o.status === 'served' || o.status === 'paid').length, color: '#15803d', bg: 'var(--gl-success-soft)', icon: CheckCircle2 },
+          { label: 'Cancelled today', value: cancelledToday.length, color: '#b91c1c', bg: 'var(--gl-error-soft)', icon: AlertTriangle },
         ].map(({ label, value, color, bg, icon: Icon }) => (
           <div key={label} className="gl-card" style={{ background: bg, textAlign: 'center' }}>
             <Icon size={14} style={{ color, margin: '0 auto 6px' }} />
@@ -1710,7 +1851,12 @@ const ChefKitchenModule = ({ orders, updateOrderStatus, ingredients, onEstimate,
 
       {/* Status filter */}
       <div className="flex gap-1.5 flex-wrap">
-        {[['active', 'All Active'], ['pending', 'Pending'], ['cooking', 'Cooking']].map(([val, label]) => (
+        {[
+          ['active', 'All Active'],
+          ['pending', 'Pending'],
+          ['cooking', 'Cooking'],
+          ['cancelled', `Cancelled${cancelledToday.length ? ` (${cancelledToday.length})` : ''}`],
+        ].map(([val, label]) => (
           <button key={val} onClick={() => setStatusFilter(val)}
             className={`gl-chip gl-chip--interactive ${statusFilter === val ? 'is-active' : ''}`}>{label}</button>
         ))}
@@ -1720,13 +1866,18 @@ const ChefKitchenModule = ({ orders, updateOrderStatus, ingredients, onEstimate,
       {filtered.length === 0 ? (
         <div className="gl-empty">
           <ChefHat size={44} style={{ opacity: 0.25, marginBottom: 6 }} />
-          <p className="gl-empty__title">Kitchen is clear!</p>
-          <p className="gl-muted" style={{ fontSize: 12 }}>New orders will appear here the moment they're placed.</p>
+          <p className="gl-empty__title">{statusFilter === 'cancelled' ? 'No cancellations today' : 'Kitchen is clear!'}</p>
+          <p className="gl-muted" style={{ fontSize: 12 }}>
+            {statusFilter === 'cancelled'
+              ? 'Orders cancelled by customers or staff today will show up here.'
+              : "New orders will appear here the moment they're placed."}
+          </p>
         </div>
       ) : (
         <div className="grid md:grid-cols-2 xl:grid-cols-3 gap-6">
           {filtered.map(ord => {
             const id = ord._id || ord.id;
+            if (ord.status === 'cancelled') return renderCancelledKitchenCard(ord);
             const isPending = ord.status === 'pending';
             const isCooking = ord.status === 'start_cooking';
             const isHighlighted = highlightOrderId === id;
@@ -2055,6 +2206,24 @@ const ChefKitchenModule = ({ orders, updateOrderStatus, ingredients, onEstimate,
         </div>
       )}
 
+      {/* Cancelled today — always listed under the active queue so a called-off
+          ticket stays visible on the kitchen screen instead of vanishing */}
+      {statusFilter !== 'cancelled' && cancelledToday.length > 0 && (
+        <div className="space-y-3">
+          <div className="flex items-center gap-2 flex-wrap">
+            <h3 className="gl-h3" style={{ display: 'flex', alignItems: 'center', gap: 8, color: '#b91c1c' }}>
+              <AlertTriangle size={16} /> Cancelled today
+            </h3>
+            <span className="gl-badge" style={{ background: '#fee2e2', color: '#b91c1c', border: '1px solid rgba(220,38,38,.3)' }}>
+              Do not cook · {cancelledToday.length}
+            </span>
+          </div>
+          <div className="grid md:grid-cols-2 xl:grid-cols-3 gap-6">
+            {cancelledToday.map(renderCancelledKitchenCard)}
+          </div>
+        </div>
+      )}
+
       {/* Ingredients section in chef page */}
       {localIngredients.length > 0 && (
         <div className="gl-panel">
@@ -2160,8 +2329,8 @@ const ChefOrderHistory = ({ user, allOrders }) => {
     const monthAgo = new Date(now); monthAgo.setMonth(now.getMonth() - 1);
 
     return (allOrders || []).filter(o => {
-      if (!['completed_cooking', 'served', 'paid'].includes(o.status)) return false;
-      const ts = new Date(o.created_at || o.timestamp);
+      if (!['completed_cooking', 'served', 'paid', 'cancelled'].includes(o.status)) return false;
+      const ts = new Date((o.status === 'cancelled' && orderCancelledTime(o)) || o.created_at || o.timestamp);
       if (period === 'today')   return ts >= todayStart;
       if (period === 'weekly')  return ts >= weekAgo;
       if (period === 'monthly') return ts >= monthAgo;
@@ -2170,7 +2339,8 @@ const ChefOrderHistory = ({ user, allOrders }) => {
   }, [allOrders, period]);
 
   const stats = useMemo(() => ({
-    total: orders.length,
+    total: orders.filter(o => o.status !== 'cancelled').length,
+    cancelled: orders.filter(o => o.status === 'cancelled').length,
     items: orders.reduce((s, o) => s + (o.items || []).reduce((a, i) => a + (i.quantity || 1), 0), 0),
     paid: orders.filter(o => o.status === 'paid').length,
   }), [orders]);
@@ -2183,7 +2353,7 @@ const ChefOrderHistory = ({ user, allOrders }) => {
           <h2 className="gl-h2" style={{ marginTop: 2, display: 'flex', alignItems: 'center', gap: 10 }}>
             <ClipboardList size={26} style={{ color: 'var(--gl-accent)' }} />My Order History
           </h2>
-          <p className="gl-muted">Everything you have cooked in this period</p>
+          <p className="gl-muted">Everything you have cooked in this period — cancellations included</p>
         </div>
         <div className="flex gap-1.5 flex-wrap">
           {['today', 'weekly', 'monthly'].map(p => (
@@ -2194,11 +2364,12 @@ const ChefOrderHistory = ({ user, allOrders }) => {
       </div>
 
       {/* Stats */}
-      <div className="grid grid-cols-3 gap-2 md:gap-4">
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-2 md:gap-4">
         {[
-          { label: 'Orders cooked', value: stats.total, icon: ClipboardList, ink: 'var(--gl-accent-hover)', soft: 'var(--gl-accent-soft)' },
-          { label: 'Total items',   value: stats.items, icon: Utensils,      ink: '#b45309',                soft: 'var(--gl-warning-soft)' },
-          { label: 'Fully paid',    value: stats.paid,  icon: CheckCircle2,  ink: '#15803d',                soft: 'var(--gl-success-soft)' },
+          { label: 'Orders cooked', value: stats.total,     icon: ClipboardList, ink: 'var(--gl-accent-hover)', soft: 'var(--gl-accent-soft)' },
+          { label: 'Cancelled',     value: stats.cancelled, icon: AlertTriangle, ink: '#b91c1c',                soft: 'var(--gl-error-soft)' },
+          { label: 'Total items',   value: stats.items,     icon: Utensils,      ink: '#b45309',                soft: 'var(--gl-warning-soft)' },
+          { label: 'Fully paid',    value: stats.paid,      icon: CheckCircle2,  ink: '#15803d',                soft: 'var(--gl-success-soft)' },
         ].map(({ label, value, icon: Icon, ink, soft }) => (
           <div key={label} className="gl-kpi" style={{ minWidth: 0 }}>
             <div className="gl-row" style={{ justifyContent: 'space-between', gap: 8, flexWrap: 'nowrap' }}>
@@ -2214,11 +2385,17 @@ const ChefOrderHistory = ({ user, allOrders }) => {
       </div>
 
       <div className="space-y-3">
-          {orders.map(ord => (
-            <div key={ord._id || ord.id} className="gl-card" style={{ padding: 18 }}>
+          {orders.map(ord => {
+            const isCancelled = ord.status === 'cancelled';
+            const cancelledAt = orderCancelledTime(ord);
+            return (
+            <div key={ord._id || ord.id} className="gl-card" style={{
+              padding: 18,
+              ...(isCancelled ? { background: 'var(--gl-error-soft)', borderColor: 'rgba(220,38,38,.32)' } : {}),
+            }}>
               <div className="flex items-start justify-between mb-3 flex-wrap gap-2">
                 <div style={{ minWidth: 0 }}>
-                  <p style={{ fontSize: 15, fontWeight: 800, color: 'var(--gl-ink-strong)' }}>{ord.order_number || `#${(ord._id || '').slice(-6).toUpperCase()}`}</p>
+                  <p style={{ fontSize: 15, fontWeight: 800, color: 'var(--gl-ink-strong)', ...(isCancelled ? { textDecoration: 'line-through', opacity: 0.7 } : {}) }}>{ord.order_number || `#${(ord._id || '').slice(-6).toUpperCase()}`}</p>
                   <p className="gl-muted" style={{ fontSize: 11, marginTop: 2 }}>
                     Table {ord.table_number || '—'} · {new Date(ord.created_at || ord.timestamp).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
                   </p>
@@ -2227,6 +2404,18 @@ const ChefOrderHistory = ({ user, allOrders }) => {
                   {STATUS_LABELS[ord.status] || ord.status}
                 </span>
               </div>
+              {isCancelled && (
+                <div style={{ background: '#ffffff', border: '1px solid rgba(220,38,38,.3)', borderRadius: 'var(--gl-r-md)', padding: '10px 12px', marginBottom: 12 }}>
+                  <p style={{ fontSize: 10, fontWeight: 800, letterSpacing: '.06em', textTransform: 'uppercase', color: '#b91c1c' }}>
+                    🚫 Cancelled — {cancelReasonShort(ord)}
+                  </p>
+                  <p style={{ fontSize: 12, fontWeight: 600, color: 'var(--gl-ink)', marginTop: 4 }}>{cancelReasonText(ord)}</p>
+                  <p style={{ fontSize: 10, color: 'var(--gl-ink-muted)', marginTop: 4 }}>
+                    {ord.cancelled_by ? `By ${ord.cancelled_by} · ` : ''}
+                    {cancelledAt ? new Date(cancelledAt).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—'}
+                  </p>
+                </div>
+              )}
               {/* All items prepared — tap to open the full detail card */}
               <div
                 onClick={() => setDetailOrder(ord)}
@@ -2238,12 +2427,14 @@ const ChefOrderHistory = ({ user, allOrders }) => {
                 title="Tap to view order details"
                 className="cursor-pointer group/items hover:border-[color:var(--gl-accent-line)]"
                 style={{ background: 'var(--gl-surface-sunken)', border: '1px solid var(--gl-line)', borderRadius: 'var(--gl-r-md)', padding: '10px 12px' }}>
-                <p style={{ fontSize: 9, fontWeight: 800, letterSpacing: '.07em', textTransform: 'uppercase', color: 'var(--gl-ink-faint)', marginBottom: 7 }}>Items prepared</p>
+                <p style={{ fontSize: 9, fontWeight: 800, letterSpacing: '.07em', textTransform: 'uppercase', color: 'var(--gl-ink-faint)', marginBottom: 7 }}>
+                  {isCancelled ? 'Items (order cancelled — not prepared)' : 'Items prepared'}
+                </p>
                 <div className="space-y-1.5">
                   {(ord.items || []).map((item, i) => {
                     const added = Math.min(item.quantity || 1, Math.max(0, Number(item.added_quantity) || 0));
                     return (
-                      <div key={i} className="flex justify-between items-center" style={{ fontSize: 13, gap: 12 }}>
+                      <div key={i} className="flex justify-between items-center" style={{ fontSize: 13, gap: 12, ...(isCancelled ? { textDecoration: 'line-through', opacity: 0.65 } : {}) }}>
                         <span className="flex items-center gap-1.5 min-w-0" style={{ color: 'var(--gl-ink)' }}>
                           <span className="truncate">{item.name}</span>
                           {added > 0 && <AddedTag count={added} />}
@@ -2277,11 +2468,12 @@ const ChefOrderHistory = ({ user, allOrders }) => {
                 );
               })()}
             </div>
-          ))}
+            );
+          })}
           {orders.length === 0 && (
             <div className="gl-empty">
               <ChefHat size={40} style={{ opacity: 0.25 }} />
-              <p className="gl-empty__title">No cooked orders for this period</p>
+              <p className="gl-empty__title">No orders for this period</p>
               <p className="gl-muted" style={{ fontSize: 12 }}>Switch the period above, or wait for the next ticket to clear the line.</p>
             </div>
           )}
@@ -2634,6 +2826,7 @@ const WaiterMyOrders = ({ user, allOrders, waiterTableNumbers }) => {
     if (statusFilter === 'all') return orders;
     if (statusFilter === 'active') return orders.filter(o => !['paid', 'cancelled'].includes(o.status));
     if (statusFilter === 'completed') return orders.filter(o => ['served', 'paid'].includes(o.status));
+    if (statusFilter === 'cancelled') return orders.filter(o => o.status === 'cancelled');
     return orders;
   }, [orders, statusFilter]);
 
@@ -2645,6 +2838,7 @@ const WaiterMyOrders = ({ user, allOrders, waiterTableNumbers }) => {
     return {
       total: orders.length,
       active: orders.filter(o => !['paid', 'cancelled'].includes(o.status)).length,
+      cancelled: orders.filter(o => o.status === 'cancelled').length,
       served: orders.filter(o => ['served', 'paid'].includes(o.status)).length,
       paid: paidOrders.length,
       revenue,
@@ -2683,17 +2877,18 @@ const WaiterMyOrders = ({ user, allOrders, waiterTableNumbers }) => {
 
       {/* Status sub-filter */}
       <div className="flex gap-1.5 flex-wrap">
-        {[['all','All'],['active','Active'],['completed','Completed']].map(([val,lbl]) => (
+        {[['all','All'],['active','Active'],['completed','Completed'],['cancelled', `Cancelled${stats.cancelled ? ` (${stats.cancelled})` : ''}`]].map(([val,lbl]) => (
           <button key={val} onClick={() => setStatusFilter(val)}
             className={`gl-chip gl-chip--interactive ${statusFilter === val ? 'is-active' : ''}`}>{lbl}</button>
         ))}
       </div>
 
       {/* KPIs */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-2 md:gap-4">
+      <div className="grid grid-cols-2 md:grid-cols-5 gap-2 md:gap-4">
         {[
           { label: 'Total Orders', value: stats.total,                     icon: ClipboardList, ink: 'var(--gl-ink-strong)',   soft: 'var(--gl-surface-sunken)' },
           { label: 'Active',       value: stats.active,                    icon: Clock,         ink: '#b45309',                 soft: 'var(--gl-warning-soft)' },
+          { label: 'Cancelled',    value: stats.cancelled,                 icon: AlertTriangle, ink: '#b91c1c',                 soft: 'var(--gl-error-soft)' },
           { label: 'Items Served', value: stats.items,                     icon: Utensils,      ink: 'var(--gl-accent-hover)',  soft: 'var(--gl-accent-soft)' },
           { label: 'Revenue',      value: `₹${stats.revenue.toFixed(0)}`,  icon: TrendingUp,    ink: '#15803d',                 soft: 'var(--gl-success-soft)' },
         ].map(({ label, value, icon: Icon, ink, soft }) => (
@@ -2766,7 +2961,7 @@ const WaiterMyOrders = ({ user, allOrders, waiterTableNumbers }) => {
           const isExpanded = expandedOrder === (ord._id || ord.id);
           const itemCount = (ord.items || []).reduce((a, i) => a + (i.quantity || 1), 0);
           return (
-            <div key={ord._id || ord.id} className="gl-card" style={{ padding: 0, overflow: 'hidden' }}>
+            <div key={ord._id || ord.id} className="gl-card" style={{ padding: 0, overflow: 'hidden', ...(ord.status === 'cancelled' ? { background: 'var(--gl-error-soft)', borderColor: 'rgba(220,38,38,.3)' } : {}) }}>
               {/* Order row */}
               <button
                 className="w-full flex items-center px-4 sm:px-5 py-4 gap-3 text-left"
@@ -2780,6 +2975,12 @@ const WaiterMyOrders = ({ user, allOrders, waiterTableNumbers }) => {
                       {STATUS_LABELS[ord.status] || ord.status}
                     </span>
                   </div>
+                  {ord.status === 'cancelled' && (
+                    <p style={{ fontSize: 10, fontWeight: 700, color: '#b91c1c', marginTop: 3 }} title={cancelReasonText(ord)}>
+                      🚫 {cancelReasonShort(ord)}
+                      {orderCancelledTime(ord) ? ` · ${new Date(orderCancelledTime(ord)).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : ''}
+                    </p>
+                  )}
                   <p className="gl-muted" style={{ fontSize: 11, marginTop: 3 }}>
                     {formatTableLabel(ord.table_number)} · {ord.customerName || 'Walk-in'} · {itemCount} item{itemCount === 1 ? '' : 's'}
                   </p>
@@ -2798,6 +2999,14 @@ const WaiterMyOrders = ({ user, allOrders, waiterTableNumbers }) => {
                     <MotionDiv initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }}
                       style={{ overflow: 'hidden', borderTop: '1px solid var(--gl-line)' }}>
                       <div style={{ padding: '14px 20px', background: 'var(--gl-surface-sunken)' }}>
+                        {ord.status === 'cancelled' && (
+                          <div style={{ background: 'var(--gl-error-soft)', border: '1px solid rgba(220,38,38,.3)', borderRadius: 'var(--gl-r-md)', padding: '10px 12px', marginBottom: 12 }}>
+                            <p style={{ fontSize: 10, fontWeight: 800, letterSpacing: '.06em', textTransform: 'uppercase', color: '#b91c1c' }}>
+                              🚫 Cancelled — {cancelReasonShort(ord)}
+                            </p>
+                            <p style={{ fontSize: 12, fontWeight: 600, color: 'var(--gl-ink)', marginTop: 4 }}>{cancelReasonText(ord)}</p>
+                          </div>
+                        )}
                         <p className="gl-eyebrow" style={{ color: 'var(--gl-ink-faint)', marginBottom: 10 }}>Order items</p>
                         {(ord.items || []).map((item, i) => {
                           const added = Math.min(item.quantity || 1, Math.max(0, Number(item.added_quantity) || 0));
@@ -7802,7 +8011,7 @@ const OrderBookingPanel = ({ orders, user, updateOrderStatus, confirmOrder, dele
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
-          {['all', 'pending_confirmation', 'pending', 'start_cooking', 'completed_cooking', 'served', 'paid'].map(s => (
+          {['all', 'pending_confirmation', 'pending', 'start_cooking', 'completed_cooking', 'served', 'paid', 'cancelled'].map(s => (
             <button key={s} onClick={() => setFilterStatus(s)}
               className={`gl-chip gl-chip--interactive ${filterStatus === s ? 'is-active' : ''}`}>
               {s === 'pending_confirmation' ? `Confirm${pendingConfirmCount > 0 ? ` (${pendingConfirmCount})` : ''}` : (STATUS_LABELS[s] || s)}
@@ -8221,8 +8430,12 @@ const Overview = ({ orders }) => {
                           {o.customer?.name || 'Walk-in'} · {o.order_type}
                           {o.table_number ? ` · Table ${o.table_number}` : ''}
                         </p>
+                        <p style={{ fontSize: 10, fontWeight: 700, color: '#b91c1c' }}>
+                          🚫 {cancelReasonShort(o)}
+                          {o.cancelled_at ? ` · ${new Date(o.cancelled_at).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}` : ''}
+                        </p>
                         <p className="gl-muted" style={{ fontSize: 10, opacity: 0.75 }}>
-                          {new Date(o.created_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}
+                          Placed {new Date(o.created_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}
                         </p>
                       </div>
                       <span style={{ fontSize: 14, fontWeight: 800, color: '#be123c', flexShrink: 0, fontVariantNumeric: 'tabular-nums' }}>₹{(o.total || 0).toFixed(0)}</span>

@@ -229,6 +229,12 @@ model Order {
   // every order view can still say what was removed (and how many) after the
   // OrderItem rows are deleted or reduced.
   removed_items            Json?
+  // Cancellation audit — kept so every order card (chef, waiter, manager,
+  // customer) can say when, by whom and why the order was cancelled.
+  // cancel_reason: changed_mind | change_order | cancelled_by_staff | rejected | confirmation_expired
+  cancelled_at             DateTime?
+  cancelled_by             String?
+  cancel_reason            String?
   rating                   Int?
   feedback                 String?
 

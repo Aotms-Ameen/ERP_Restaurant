@@ -435,7 +435,9 @@ router.get('/', protect, async (req, res, next) => {
       else if (period === 'monthly') { const m = new Date(); m.setMonth(m.getMonth()-1); filter.created_at = { gte: m }; }
     }
     if (req.user.role === 'chef') {
-      filter.OR = [{ status: 'pending' }, { chef_id: req.user.id }];
+      // Pending orders are the live queue; cancelled orders stay visible so the
+      // chef sees what the customer called off (and why) instead of it vanishing.
+      filter.OR = [{ status: 'pending' }, { status: 'cancelled' }, { chef_id: req.user.id }];
       delete filter.chef_id;
     }
 
@@ -543,6 +545,10 @@ router.get('/track/:id', optionalProtect, async (req, res, next) => {
         items,
         // Lines the kitchen took off as unavailable (kept after the item rows go)
         removed_items: Array.isArray(order.removed_items) ? order.removed_items : [],
+        // Cancellation audit for the customer tracker / history card
+        cancelled_at:  order.cancelled_at,
+        cancelled_by:  order.cancelled_by,
+        cancel_reason: order.cancel_reason,
         // Drives the 2-minute cancel / change countdown on the customer side.
         ...cancelMetaFor(order),
       },
@@ -662,6 +668,9 @@ const mergeItemsIntoOrder = async ({
       cooking_duration_minutes: null,
       served_at: null,
       served_by: null,
+      cancelled_at: null,
+      cancelled_by: null,
+      cancel_reason: null,
       estimated_cooking_minutes: backToKitchen ? 20 : (target.estimated_cooking_minutes || 20),
       // A first order placed by staff may lack contact; fill in what the guest typed.
       customer_name: target.customer_name || contactName || null,
@@ -1210,8 +1219,9 @@ router.post('/:id/cancel', optionalProtect, async (req, res, next) => {
     const actor = req.user || null;
     const isOwnOrder = !!actor && order.customer_id && String(order.customer_id) === String(actor.id);
     const isStaff    = !!actor && ['owner', 'manager', 'waiter'].includes(actor.role);
-    // A guest order has no customer_id: whoever holds the order id placed it.
-    const isGuestOrder = !order.customer_id && !actor;
+    // A guest order has no customer_id: whoever holds the order id placed it —
+    // even if the browser still carries a login token from earlier.
+    const isGuestOrder = !order.customer_id;
     if (!isOwnOrder && !isStaff && !isGuestOrder) {
       return res.status(403).json({ success: false, message: 'You can only cancel your own order' });
     }
@@ -1237,10 +1247,26 @@ router.post('/:id/cancel', optionalProtect, async (req, res, next) => {
       });
     }
 
+    // Why it was cancelled — "Change order" sends the lines back to the cart
+    // while a plain cancel closes the order. Staff cancels are labelled too.
+    const reason = String(req.body?.reason || '').trim();
+    const requesterIsStaff = !!actor && ['owner', 'manager', 'waiter'].includes(actor.role);
+    const isChangeRequest = reason === 'change_order' && !requesterIsStaff;
+    const cancelReasonCode = requesterIsStaff ? 'cancelled_by_staff' : (isChangeRequest ? 'change_order' : 'changed_mind');
+    const cancelledByLabel = requesterIsStaff
+      ? (actor?.name || actor?.role || 'Staff')
+      : (order.customer_name || actor?.name || 'Customer');
+    const cancelledAt = new Date();
+
     // Guard the write on the status we just read so two taps cannot both win.
     const { count } = await prisma.order.updateMany({
       where: { id: order.id, status: { in: CANCELLABLE_STATUSES } },
-      data: { status: 'cancelled' },
+      data: {
+        status: 'cancelled',
+        cancelled_at: cancelledAt,
+        cancelled_by: cancelledByLabel,
+        cancel_reason: cancelReasonCode,
+      },
     });
     if (!count) {
       return res.status(409).json({
@@ -1295,11 +1321,6 @@ router.post('/:id/cancel', optionalProtect, async (req, res, next) => {
           .catch(() => {})
       : Promise.resolve();
 
-    const reason = String(req.body?.reason || '').trim();
-    const requesterIsStaff = ['owner', 'manager', 'waiter'].includes(req.user?.role);
-    // "Change order" (customer sends the lines back to their cart) vs a plain cancel.
-    const isChangeRequest = reason === 'change_order' && !requesterIsStaff;
-    
     const alertStaff = (async () => {
       const itemSummary = order.items.map(i => `${i.name} \u00d7${i.quantity || 1}`).join(', ') || 'no items';
       const tableNum = order.table_number ? tableNumberToInt(order.table_number) : null;
@@ -1320,6 +1341,15 @@ router.post('/:id/cancel', optionalProtect, async (req, res, next) => {
       await notifyMany(staff.map(u => ({
         user_id: u.id, type: 'order_cancelled', title, message: summary,
       })));
+      // The waiter serving that table also needs to know not to serve it.
+      if (order.waiter_id) {
+        await notify({
+          user_id: order.waiter_id, type: 'order_cancelled', title,
+          message: isChangeRequest
+            ? `Order #${order.order_number}${whereLabel} was CHANGED by the customer \u2014 do not serve it. Items: ${itemSummary}.`
+            : `Order #${order.order_number}${whereLabel} was CANCELLED ${requesterIsStaff ? 'by staff' : 'by the customer'} \u2014 do not serve it. Items: ${itemSummary}.`,
+        });
+      }
     })();
 
     // allSettled never rejects, and attaching it now means a failure can never
@@ -1349,10 +1379,15 @@ router.post('/:id/cancel', optionalProtect, async (req, res, next) => {
 
     res.json({
       success: true,
-      message: 'Order cancelled — your items were not cooked, nothing was charged.',
+      message: isChangeRequest
+        ? 'Order cancelled — your items are back in the cart. Adjust them and place again.'
+        : 'Order cancelled — your items were not cooked, nothing was charged.',
       data: {
         ...withId(order),
         status: 'cancelled',
+        cancelled_at: cancelledAt,
+        cancelled_by: cancelledByLabel,
+        cancel_reason: cancelReasonCode,
         items: withIds(order.items),
         restore_items,
         ...cancelMetaFor({ ...order, status: 'cancelled' }),
@@ -1379,14 +1414,25 @@ router.patch('/:id/confirm', protect, requireCheckIn, authorize('owner', 'manage
 
     // Check if expired
     if (order.confirmation_expires_at && order.confirmation_expires_at < new Date()) {
-      await prisma.order.update({ where: { id: order.id }, data: { status: 'cancelled' } });
+      await prisma.order.update({ where: { id: order.id }, data: {
+        status: 'cancelled',
+        cancelled_at: new Date(),
+        cancelled_by: 'System',
+        cancel_reason: 'confirmation_expired',
+      } });
       return res.status(400).json({ success: false, message: 'Confirmation window expired — order auto-cancelled' });
     }
 
     if (action === 'reject') {
       const rejected = await prisma.order.update({
         where: { id: order.id },
-        data: { status: 'cancelled', confirmation_expires_at: null },
+        data: {
+          status: 'cancelled',
+          confirmation_expires_at: null,
+          cancelled_at: new Date(),
+          cancelled_by: req.user?.name || req.user?.role || 'Staff',
+          cancel_reason: 'rejected',
+        },
       });
 
       // Notify customer
@@ -1520,6 +1566,11 @@ router.patch('/:id/status', protect, requireCheckIn, async (req, res, next) => {
     }
 
     const updateData = { status, ...timeUpdate };
+    if (status === 'cancelled') {
+      updateData.cancelled_at = new Date();
+      updateData.cancelled_by = req.user?.name || req.user?.role || 'Staff';
+      updateData.cancel_reason = 'cancelled_by_staff';
+    }
     if ((status === 'start_cooking' || status === 'completed_cooking' || isDirectComplete) && userRole === 'chef') {
       updateData.chef_id = req.user.id;
     }

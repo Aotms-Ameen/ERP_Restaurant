@@ -1159,6 +1159,16 @@ const OrderHistory = () => {
                       {new Date(order.created_at).toLocaleDateString('en-US', { day: 'numeric', month: 'short', year: 'numeric' })}
                       {order.order_number && ` · ${order.order_number}`}
                     </p>
+                    {order.status === 'cancelled' && (
+                      <p className="text-[10px] font-bold text-red-300 mt-1">
+                        {order.cancel_reason === 'change_order' ? '🔁 Changed by you — items returned to cart'
+                          : order.cancel_reason === 'confirmation_expired' ? '⏰ Auto-cancelled — confirmation expired'
+                          : order.cancel_reason === 'rejected' ? `✗ Rejected by ${order.cancelled_by || 'staff'}`
+                          : order.cancel_reason === 'cancelled_by_staff' ? `🚫 Cancelled by ${order.cancelled_by || 'staff'}`
+                          : '🚫 Cancelled'}
+                        {order.cancelled_at ? ` · ${new Date(order.cancelled_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : ''}
+                      </p>
+                    )}
                   </div>
                   <div className="text-right shrink-0">
                     <p className="text-lg font-bold text-primary mb-1">₹{(order.total || 0).toFixed(2)}</p>

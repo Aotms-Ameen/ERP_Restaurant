@@ -177,6 +177,24 @@ const sendLine = async ({ account, contact, conversation, text, type = 'text', p
   return outcome;
 };
 
+/**
+ * An interactive message (buttons, a URL button) written down like any other
+ * outgoing message. `body` is the text the inbox thread shows.
+ */
+const sendInteractiveMessage = async ({ account, contact, conversation, interactive, body = '', payload = null }) => {
+  const outcome = await attempt(() => wa.sendInteractive(account, contact.phone, interactive));
+  await record(conversation.id, {
+    body,
+    message_type: 'text',
+    kind: 'interactive',
+    status: outcome.status,
+    error: outcome.error,
+    meta_id: outcome.metaId,
+    ...(payload ? { payload } : {}),
+  });
+  return outcome;
+};
+
 const sendLinkedFile = async ({ account, contact, conversation, type, link, name }) => {
   const outcome = await attempt(() => wa.sendLinkMedia(account, contact.phone, {
     type,
@@ -291,5 +309,6 @@ module.exports = {
   removeMedia,
   perform,
   sendLine,
+  sendInteractiveMessage,
   sendCard,
 };

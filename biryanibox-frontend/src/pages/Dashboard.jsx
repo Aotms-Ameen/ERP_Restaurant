@@ -1372,6 +1372,9 @@ const OrderTable = ({ orders, user, onStatusUpdate, onConfirmOrder, onDelete, st
 };
 
 // ─── CHEF KITCHEN MODULE ─────────────────────────────────────────────────────
+// Cook-time presets offered on the kitchen confirm step (minutes).
+const KITCHEN_PREP_PRESETS = [10, 15, 20, 30, 45];
+
 const ChefKitchenModule = ({ orders, updateOrderStatus, ingredients, onEstimate, focusOrder }) => {
   const { user } = useAuth();
   const [statusFilter, setStatusFilter] = useState('active');
@@ -1381,6 +1384,12 @@ const ChefKitchenModule = ({ orders, updateOrderStatus, ingredients, onEstimate,
   const [reduceQty, setReduceQty] = useState('');
   // Tap an order's items to inspect the full order card
   const [detailOrder, setDetailOrder] = useState(null);
+  // Confirm step for pending orders: the promised cook time (string draft per
+  // order) and the item ids the kitchen marked as not available.
+  const [prepDraft, setPrepDraft] = useState({});
+  const [removedByOrder, setRemovedByOrder] = useState({});
+  const [confirmingId, setConfirmingId] = useState(null);
+  const [confirmError, setConfirmError] = useState({});
   // Card called out after opening a kitchen alert from the notification bell
   const [highlightOrderId, setHighlightOrderId] = useState(null);
   const handledFocusRef = useRef(null);
@@ -1452,6 +1461,64 @@ const ChefKitchenModule = ({ orders, updateOrderStatus, ingredients, onEstimate,
   }, [focusOrder, orders, chefId]);
 
   useEffect(() => () => clearTimeout(highlightTimerRef.current), []);
+
+  const prepMinutesFor = (orderId) => {
+    const raw = prepDraft[orderId];
+    const n = Number(raw);
+    if (raw === undefined || raw === '' || !Number.isFinite(n)) return 20;
+    return Math.min(240, Math.max(5, Math.round(n)));
+  };
+
+  const setPrepPreset = (orderId, minutes) => {
+    setPrepDraft(prev => ({ ...prev, [orderId]: String(minutes) }));
+  };
+
+  const setPrepTyped = (orderId, raw) => {
+    setPrepDraft(prev => ({ ...prev, [orderId]: raw }));
+  };
+
+  const normalizePrepInput = (orderId) => {
+    setPrepDraft(prev => ({ ...prev, [orderId]: String(prepMinutesFor(orderId)) }));
+  };
+
+  const toggleUnavailable = (orderId, itemId, totalItems) => {
+    setConfirmError(prev => ({ ...prev, [orderId]: '' }));
+    setRemovedByOrder(prev => {
+      const current = prev[orderId] || [];
+      const has = current.includes(itemId);
+      // At least one line must stay on the order — cancel it instead.
+      if (!has && current.length >= totalItems - 1) return prev;
+      return {
+        ...prev,
+        [orderId]: has ? current.filter(key => key !== itemId) : [...current, itemId],
+      };
+    });
+  };
+
+  // Chef accepts: starts cooking with the promised cook time and drops the lines
+  // marked unavailable. The backend then messages the customer on WhatsApp.
+  const confirmKitchenOrder = async (orderId) => {
+    if (confirmingId) return;
+    const minutes = prepMinutesFor(orderId);
+    const removed = removedByOrder[orderId] || [];
+    setConfirmingId(orderId);
+    setConfirmError(prev => ({ ...prev, [orderId]: '' }));
+    try {
+      const result = await updateOrderStatus(orderId, 'start_cooking', {
+        estimated_minutes: minutes,
+        ...(removed.length ? { unavailable_item_ids: removed } : {}),
+      });
+      if (result === null || result === false) {
+        setConfirmError(prev => ({ ...prev, [orderId]: 'Could not confirm this order. Please try again.' }));
+        return;
+      }
+      setRemovedByOrder(prev => { const next = { ...prev }; delete next[orderId]; return next; });
+      setPrepDraft(prev => { const next = { ...prev }; delete next[orderId]; return next; });
+      setConfirmError(prev => { const next = { ...prev }; delete next[orderId]; return next; });
+    } finally {
+      setConfirmingId(null);
+    }
+  };
 
   return (
     <div className="space-y-8">
@@ -1548,6 +1615,13 @@ const ChefKitchenModule = ({ orders, updateOrderStatus, ingredients, onEstimate,
                     <SpiceMeter level={ord.spiceness} size={11} />
                   </div>
                 </div>
+                {(() => {
+                  const ordChefId = ord.chef_id?._id || ord.chef_id;
+                  const isClaimedByOther = ordChefId && ordChefId.toString() !== chefId?.toString();
+                  const pendingItems = ord.items || [];
+                  const removedIds = isPending ? (removedByOrder[id] || []) : [];
+                  const keptCount = pendingItems.length - removedIds.length;
+                  return (
                 <div
                   onClick={() => setDetailOrder(ord)}
                   role="button"
@@ -1562,17 +1636,50 @@ const ChefKitchenModule = ({ orders, updateOrderStatus, ingredients, onEstimate,
                     borderRadius: 'var(--gl-r-md)', padding: 16,
                   }}
                 >
-                  {(ord.items || []).map((item, i) => (
-                    <div key={i} className="flex justify-between items-center">
-                      <span style={{ fontSize: 13, color: 'var(--gl-ink)' }}>{item.name}</span>
-                      <span style={{ fontSize: 13, fontWeight: 800, color: 'var(--gl-accent-hover)' }}>×{item.quantity}</span>
-                    </div>
-                  ))}
+                  {pendingItems.map((item, i) => {
+                    const itemId = item._id || item.id;
+                    const removed = isPending && !!itemId && removedIds.includes(itemId);
+                    const isLastKept = !removed && keptCount <= 1;
+                    return (
+                      <div key={itemId || i} className="flex justify-between items-center gap-2">
+                        <span style={{
+                          fontSize: 13, color: 'var(--gl-ink)',
+                          opacity: removed ? 0.55 : 1,
+                          textDecoration: removed ? 'line-through' : 'none',
+                        }}>{item.name}</span>
+                        <span className="flex items-center gap-2 shrink-0">
+                          {isPending && itemId && !isClaimedByOther && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                if (removed || !isLastKept) toggleUnavailable(id, itemId, pendingItems.length);
+                              }}
+                              disabled={!removed && isLastKept}
+                              title={removed ? 'Put this item back on the order' : (isLastKept ? 'At least one item must stay on the order' : 'Mark as not available — the customer is told on WhatsApp')}
+                              className="gl-btn gl-btn-sm"
+                              style={{
+                                height: 24, padding: '0 8px', fontSize: 9, fontWeight: 800, letterSpacing: '.06em', textTransform: 'uppercase',
+                                ...(removed
+                                  ? { background: '#16a34a', color: '#ffffff', borderColor: 'transparent' }
+                                  : { background: 'var(--gl-error-soft)', color: '#b91c1c', borderColor: 'rgba(220,38,38,.3)' }),
+                              }}
+                            >
+                              {removed ? 'Undo' : 'Not available'}
+                            </button>
+                          )}
+                          <span style={{ fontSize: 13, fontWeight: 800, color: 'var(--gl-accent-hover)', opacity: removed ? 0.55 : 1 }}>×{item.quantity}</span>
+                        </span>
+                      </div>
+                    );
+                  })}
                   <p className="flex items-center gap-1 group-hover/items:text-primary transition-colors"
                     style={{ paddingTop: 4, fontSize: 9, fontWeight: 800, letterSpacing: '.08em', textTransform: 'uppercase', color: 'var(--gl-ink-faint)' }}>
                     <Eye size={10} /> Tap for item details
                   </p>
                 </div>
+                  );
+                })()}
                 <div className="flex items-center justify-between" style={{ fontSize: 10, color: 'var(--gl-ink-faint)' }}>
                   <span><Clock size={10} className="inline mr-1" />{new Date(ord.created_at || ord.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
                   {ord.cooking_started_at && <span>Started: {new Date(ord.cooking_started_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>}
@@ -1622,11 +1729,72 @@ const ChefKitchenModule = ({ orders, updateOrderStatus, ingredients, onEstimate,
                         🔒 Claimed by Another Chef
                       </div>
                     );
+                    const minutes = prepMinutesFor(id);
+                    const removedIds = removedByOrder[id] || [];
+                    const itemCount = (ord.items || []).length;
                     return (
-                      <button onClick={() => updateOrderStatus(id, 'start_cooking')}
-                        className="gl-btn gl-btn-primary gl-btn-block">
-                        <Play size={14} /> Start Cooking
-                      </button>
+                      <div className="space-y-3">
+                        {removedIds.length > 0 && (
+                          <div style={{
+                            fontSize: 10, fontWeight: 700, lineHeight: 1.5,
+                            background: 'var(--gl-error-soft)', border: '1px solid rgba(220,38,38,.26)',
+                            color: '#b91c1c', borderRadius: 'var(--gl-r-sm)', padding: '8px 10px',
+                          }}>
+                            {removedIds.length} of {itemCount} item{removedIds.length === 1 ? '' : 's'} will be removed as not available — the customer gets a WhatsApp message about it.
+                          </div>
+                        )}
+                        <div style={{
+                          borderRadius: 'var(--gl-r-md)', padding: '10px 12px',
+                          background: 'var(--gl-surface)', border: '1px solid var(--gl-line)',
+                        }}>
+                          <div className="flex items-center justify-between" style={{ marginBottom: 8 }}>
+                            <span className="flex items-center gap-1" style={{ fontSize: 9, fontWeight: 800, letterSpacing: '.08em', textTransform: 'uppercase', color: 'var(--gl-ink-muted)' }}>
+                              <Timer size={11} /> Time required to cook
+                            </span>
+                            <span style={{ fontSize: 11, fontWeight: 800, color: 'var(--gl-accent-hover)' }}>{minutes} min</span>
+                          </div>
+                          <div className="flex gap-1.5 flex-wrap" style={{ marginBottom: 8 }}>
+                            {KITCHEN_PREP_PRESETS.map((preset) => (
+                              <button
+                                key={preset}
+                                type="button"
+                                onClick={() => setPrepPreset(id, preset)}
+                                className={`gl-chip gl-chip--interactive ${minutes === preset ? 'is-active' : ''}`}
+                              >
+                                {preset} min
+                              </button>
+                            ))}
+                          </div>
+                          <label className="flex items-center gap-2" style={{ fontSize: 10, fontWeight: 700, color: 'var(--gl-ink-muted)' }}>
+                            Custom
+                            <input
+                              type="number"
+                              min={5}
+                              max={240}
+                              step={1}
+                              inputMode="numeric"
+                              value={prepDraft[id] ?? '20'}
+                              onChange={(e) => setPrepTyped(id, e.target.value)}
+                              onBlur={() => normalizePrepInput(id)}
+                              className="gl-input"
+                              style={{ width: 84, height: 32, padding: '0 8px', fontSize: 12 }}
+                              aria-label="Cooking time in minutes"
+                            />
+                            min
+                          </label>
+                        </div>
+                        {confirmError[id] && (
+                          <p role="alert" style={{ fontSize: 11, fontWeight: 700, color: '#b91c1c' }}>{confirmError[id]}</p>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => confirmKitchenOrder(id)}
+                          disabled={confirmingId === id}
+                          className="gl-btn gl-btn-primary gl-btn-block"
+                        >
+                          <Play size={14} /> {confirmingId === id ? 'Confirming…' : `Accept & Start · ${minutes} min`}
+                        </button>
+                      </div>
                     );
                   })()}
                   {isCooking && (
@@ -10711,7 +10879,7 @@ const navigate = useNavigate();
 
   // Role-aware status update: chef can only do start_cooking / completed_cooking
   // waiter/manager/owner can do served / paid / dispatched
-  const updateOrderStatus = useCallback(async (id, status) => {
+  const updateOrderStatus = useCallback(async (id, status, extra = null) => {
     const CHEF_OK    = ['start_cooking', 'completed_cooking'];
     const WAITER_OK = ['start_cooking', 'completed_cooking', 'dispatched', 'served', 'paid', 'cancelled'];
     if (user.role === 'chef'    && !CHEF_OK.includes(status))    return;
@@ -10732,8 +10900,8 @@ const navigate = useNavigate();
             await deliveryAPI.dispatch(linked._id);
             // deliveryAPI.dispatch already updates order status to dispatched in backend
             // so just refresh and skip ctxUpdateStatus to avoid double-update
-            await ctxUpdateStatus(id, status);
-            return;
+            await ctxUpdateStatus(id, status, extra);
+            return true;
           }
         }
       } catch (err) {
@@ -10741,7 +10909,7 @@ const navigate = useNavigate();
       }
     }
 
-    await ctxUpdateStatus(id, status);
+    return await ctxUpdateStatus(id, status, extra);
   }, [user.role, ctxUpdateStatus, orders]);
 
   // Chef prep-time adjuster — nudge the ETA up/down in 10-minute steps

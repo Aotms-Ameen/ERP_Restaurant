@@ -182,9 +182,9 @@ export const OrderProvider = ({ children }) => {
     }
   };
 
-  const updateOrderStatus = async (orderId, status) => {
+  const updateOrderStatus = async (orderId, status, extra = null) => {
     try {
-      const res = await ordersAPI.updateStatus(orderId, status);
+      const res = await ordersAPI.updateStatus(orderId, status, extra);
       // Use the full API response to update state — this carries served_by, delivery, etc.
       const updated = res?.data ? normalizeOrder(res.data) : null;
       setOrders(prev => prev.map(o => {
@@ -201,7 +201,12 @@ export const OrderProvider = ({ children }) => {
         }
         return { ...o, status, isNew: false };
       }));
-    } catch (err) { console.error('updateOrderStatus error:', err.message); }
+      // Callers with a confirm step need to know whether it stuck.
+      return updated || true;
+    } catch (err) {
+      console.error('updateOrderStatus error:', err.message);
+      return null;
+    }
   };
 
   const acknowledgeOrder = (orderId) => {

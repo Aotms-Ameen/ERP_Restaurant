@@ -175,7 +175,11 @@ export const ordersAPI = {
   // Customer self-service: cancels inside the 2-minute window. The response
   // carries restore_items so the UI can put the lines back in the cart.
   cancel:        (id, body = {})     => request(`/orders/${id}/cancel`,  { method: 'POST',  body: JSON.stringify(body) }),
-  updateStatus:  (id, status)        => request(`/orders/${id}/status`,  { method: 'PATCH', body: JSON.stringify({ status }) }),
+  // `extra` carries the kitchen confirm step: { estimated_minutes, unavailable_item_ids }
+  updateStatus:  (id, status, extra = null) => request(`/orders/${id}/status`, {
+    method: 'PATCH',
+    body: JSON.stringify({ status, ...(extra && typeof extra === 'object' ? extra : {}) }),
+  }),
   // Chef prep-time nudge while cooking — body: { delta: -10|10 } or { minutes }
   setEstimate:   (id, body)          => request(`/orders/${id}/estimate`, { method: 'PATCH', body: JSON.stringify(body) }),
   confirmOrder:  (id, action)        => request(`/orders/${id}/confirm`, { method: 'PATCH', body: JSON.stringify({ action }) }),

@@ -50,6 +50,26 @@ const saveActiveOrder = (data) => localStorage.setItem(KEY_ACTIVE_ORDER, JSON.st
 const loadActiveOrder = () => { try { const d = localStorage.getItem(KEY_ACTIVE_ORDER); return d ? JSON.parse(d) : null; } catch { return null; } };
 const clearActiveOrder = () => localStorage.removeItem(KEY_ACTIVE_ORDER);
 
+// Opened from WhatsApp's "Add Items" button: the lines picked now merge into
+// this table's existing order. A short expiry keeps an old link from hijacking
+// a later visit.
+const KEY_ADD_TO_ORDER = 'bb_add_to_order';
+const ADD_TO_ORDER_TTL = 3 * 60 * 60 * 1000;
+const loadAddToOrder = () => {
+  try {
+    const raw = localStorage.getItem(KEY_ADD_TO_ORDER);
+    if (!raw) return null;
+    const data = JSON.parse(raw);
+    if (!data?.orderId) return null;
+    if (data.savedAt && Date.now() - Number(data.savedAt) > ADD_TO_ORDER_TTL) {
+      localStorage.removeItem(KEY_ADD_TO_ORDER);
+      return null;
+    }
+    return data;
+  } catch { return null; }
+};
+const clearAddToOrder = () => { try { localStorage.removeItem(KEY_ADD_TO_ORDER); } catch { /* ignore */ } };
+
 const REWARD_MILESTONE = 1000;
 const REWARD_AMOUNT    = 200;
 
@@ -552,6 +572,8 @@ const Cart = () => {
     String(tableNumber || '').trim() ? 'dinein' : (getSavedOrderMode() || 'pickup')
   )); // 'dinein' | 'pickup' | 'delivery'
   const [selectedTable, setSelectedTable] = useState(() => getSavedLandingTable() || '');
+  // Add-on from WhatsApp: { orderId, table, savedAt } while a table bill is being topped up
+  const [addToOrder, setAddToOrder] = useState(() => loadAddToOrder());
   const [deliveryAddr,  setDeliveryAddr]  = useState('');
   const [deliveryNotes, setDeliveryNotes] = useState('');
 
@@ -571,6 +593,15 @@ const Cart = () => {
   const isGuest       = !user;
   // Dine-in is settled at the table, so only take away and delivery ask for a method.
   const needsPayment  = orderMode !== 'dinein';
+
+  // The add-on link only applies to the table it was sent for, in dine-in mode.
+  const activeAddToOrder = (() => {
+    if (!addToOrder?.orderId || orderMode !== 'dinein') return null;
+    const wantTable = String(addToOrder.table || '').match(/\d+/)?.[0] || '';
+    const haveTable = String(tableSession || '').match(/\d+/)?.[0] || '';
+    if (wantTable && haveTable && wantTable !== haveTable) return null;
+    return addToOrder;
+  })();
 
   // The contact form can be dismissed with Escape as well as Cancel / ✕
   useEffect(() => {
@@ -957,6 +988,8 @@ const Cart = () => {
         table_number:    tableForOrder,
         // Checked server-side against qr_token; a stale card is refused there.
         table_token:     orderMode === 'dinein' ? (tableToken || undefined) : undefined,
+        // Add-on from WhatsApp: the server merges these lines into the table's open bill.
+        ...(orderMode === 'dinein' && activeAddToOrder ? { add_to_order: activeAddToOrder.orderId } : {}),
         customer_id:     isGuest ? undefined : (user?._id || user?.id),
         // Contact details captured in the form before placing the order
         customer_name:   contact.name  || undefined,
@@ -1018,6 +1051,8 @@ const Cart = () => {
         : null);
       saveActiveOrder({ orderId, orderNum, items: snapshot, total: grandTotal, placedAt: Date.now() });
       clearCart();
+      // The add-on is done — stop merging future carts into that same bill.
+      if (activeAddToOrder) { clearAddToOrder(); setAddToOrder(null); }
       // The table session survives the order — the guest stays seated at the same
       // table, and only that table's cart was cleared.
 
@@ -1159,6 +1194,15 @@ const Cart = () => {
             {changeNotice && (
               <div className="flex items-start gap-2.5 rounded-2xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-xs font-bold text-emerald-300" role="status">
                 <CheckCircle size={15} className="mt-px shrink-0" /> {changeNotice}
+              </div>
+            )}
+
+            {activeAddToOrder && cart.length > 0 && (
+              <div className="flex items-start gap-2.5 rounded-2xl border border-amber-400/40 bg-amber-400/10 px-4 py-3 text-xs font-bold text-amber-200" role="status">
+                <Plus size={15} className="mt-px shrink-0" />
+                <span>
+                  Adding to your existing order{selectedTable ? ` at ${selectedTable}` : (tableSession ? ` at Table ${tableSession}` : '')} — these items go to the same table and same bill.
+                </span>
               </div>
             )}
 

@@ -76,7 +76,7 @@ function PreviousOrderPopup({ lastOrder, secondsLeft, onAccept, onDismiss }) {
   );
 }
 
-function TableMenuView({ tableParam, qrToken }) {
+function TableMenuView({ tableParam, qrToken, addOrderId }) {
   const { cart, tableNumber, setTableNumber, setTableToken, total } = useCart();
   const navigate = useNavigate();
   // 'none' = plain ?table=N card, 'checking' | 'verified' | 'invalid' for a token
@@ -88,6 +88,19 @@ function TableMenuView({ tableParam, qrToken }) {
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tableParam]);
+
+  // Opened from WhatsApp's "Add Items" button: remember which table bill the
+  // next order belongs to. The cart reads this and the server merges the lines.
+  useEffect(() => {
+    if (!addOrderId) return;
+    try {
+      localStorage.setItem('bb_add_to_order', JSON.stringify({
+        orderId: String(addOrderId),
+        table: String(tableParam || '').trim(),
+        savedAt: Date.now(),
+      }));
+    } catch { /* private mode — the add-on link still opens the menu */ }
+  }, [addOrderId, tableParam]);
 
   // A scanned token is checked once on arrival. On failure the token is kept so
   // the order request is refused by the server with the same message, rather
@@ -146,7 +159,9 @@ function TableMenuView({ tableParam, qrToken }) {
           <div className="bb-table-status">
             <span className={`bb-table-dot${qrState.status === 'invalid' ? ' is-bad' : ''}`} />
             <span>{tableLabel}</span>
-            <span className="bb-table-sub">Dine-in · Scan &amp; Order</span>
+            <span className="bb-table-sub">
+              {addOrderId ? 'Adding items to your current order · same bill' : 'Dine-in · Scan & Order'}
+            </span>
           </div>
           <div className="flex flex-wrap items-center justify-end gap-3">
             {qrState.status === 'checking' && (
@@ -198,6 +213,7 @@ export default function Home() {
   const [searchParams] = useSearchParams();
   const scannedTable = searchParams.get('table');
   const scannedQr    = searchParams.get('qr');
+  const scannedAdd   = searchParams.get('add');
 
   const [showPrevOrderPopup, setShowPrevOrderPopup] = useState(false);
   const [prevOrder, setPrevOrder] = useState(null);
@@ -414,7 +430,7 @@ export default function Home() {
   })();
 
   if (scannedTable || scannedQr) {
-    return <TableMenuView tableParam={scannedTable} qrToken={scannedQr} />;
+    return <TableMenuView tableParam={scannedTable} qrToken={scannedQr} addOrderId={scannedAdd} />;
   }
 
   return (

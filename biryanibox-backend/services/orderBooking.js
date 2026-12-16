@@ -110,6 +110,46 @@ const tableLabelOf = (raw) => {
   return value;
 };
 
+/** The storefront base for links that open the menu page from WhatsApp. */
+const menuBaseUrl = () => {
+  const pickHttps = (value) => String(value || '')
+    .split(',')
+    .map((part) => part.trim())
+    .find((part) => /^https:\/\//i.test(part));
+
+  return (pickHttps(process.env.PUBLIC_MENU_URL) || pickHttps(process.env.CLIENT_URL) || 'https://www.biryani-box.com')
+    .replace(/\/+$/, '');
+};
+
+const isDineInType = (orderType) => /^dine-?in$/i.test(String(orderType || '').trim());
+
+const tableDigitsOf = (raw) => {
+  const match = String(raw ?? '').match(/\d+/);
+  return match ? match[0] : '';
+};
+
+/**
+ * The "Add Items" destination: the menu page for this table, carrying the
+ * order so the cart merges what is picked into the same table and same bill.
+ * Pickup and delivery have no table to add to — no link, no button.
+ */
+const addItemsMenuUrl = ({ orderId, orderType, tableNumber }) => {
+  if (!orderId || !isDineInType(orderType)) return '';
+
+  const table = tableDigitsOf(tableNumber);
+  if (!table) return '';
+
+  return `${menuBaseUrl()}/?table=${encodeURIComponent(table)}&add=${encodeURIComponent(String(orderId))}`;
+};
+
+/** WhatsApp's interactive body cap. */
+const WHATSAPP_BODY_MAX = 1024;
+
+const clipBody = (text) => {
+  const value = String(text || '');
+  return value.length <= WHATSAPP_BODY_MAX ? value : `${value.slice(0, WHATSAPP_BODY_MAX - 1)}…`;
+};
+
 /**
  * The greeting. Both the team's note and the customer's copy read this, so a
  * note always says who ordered, what they ordered, what it came to and where.
@@ -136,7 +176,80 @@ const composeNote = ({ name, items, total, orderType, tableNumber, orderNumber }
 };
 
 /**
- * The customer's own copy of the order.
+ * The add-on greeting: what was just added on top of the bill the table
+ * already has, the whole order as it now stands, and the new total.
+ */
+const composeAddonNote = ({ name, items, addedItems = [], total, orderType, tableNumber, orderNumber }) => {
+  const parts = [name ? `Thank You For Ordering, ${name}!` : 'Thank You For Ordering!'];
+
+  if (orderNumber) parts.push(`Items added to Order #${orderNumber}`);
+
+  const addedLines = addedItems.map((item) => `${item.name} × ${item.quantity} — ${RUPEES.format(item.line_total)}`);
+  if (addedLines.length > 0) parts.push('', 'Just added:', ...addedLines);
+
+  const lines = items.map((item) => `${item.name} × ${item.quantity} — ${RUPEES.format(item.line_total)}`);
+  if (lines.length > 0) parts.push('', 'Your order now:', ...lines);
+
+  parts.push('', `Total: ${RUPEES.format(total)}`);
+
+  const where = [ORDER_LABEL[orderType] ?? orderType, tableLabelOf(tableNumber)]
+    .filter(Boolean)
+    .join(' · ');
+
+  if (where) parts.push(where);
+
+  return parts.join('\n');
+};
+
+/**
+ * The chef's answer, on its way to the customer.
+ *
+ * Accepted → thank-you, the order lines, the bill and the promised cook time.
+ * Anything taken off for unavailability is named first, in its own block, so
+ * the customer reads what is missing before the updated order and total.
+ */
+const composeConfirmNote = ({
+  name,
+  orderNumber,
+  items,
+  removedItems = [],
+  total,
+  orderType,
+  tableNumber,
+  etaMinutes,
+}) => {
+  const parts = [name ? `Thank You For Ordering, ${name}!` : 'Thank You For Ordering!'];
+
+  if (removedItems.length > 0) {
+    parts.push('', 'Sorry, these items are not available right now and have been removed from your order:');
+    parts.push(...removedItems.map((item) => `• ${item.name} × ${item.quantity} — ${RUPEES.format(item.line_total)}`));
+    parts.push('', orderNumber
+      ? `Your updated order #${orderNumber} is confirmed — cooking has started:`
+      : 'Your updated order is confirmed — cooking has started:');
+  } else {
+    parts.push(orderNumber
+      ? `Order #${orderNumber} is confirmed — cooking has started.`
+      : 'Your order is confirmed — cooking has started.');
+  }
+
+  const lines = items.map((item) => `${item.name} × ${item.quantity} — ${RUPEES.format(item.line_total)}`);
+  if (lines.length > 0) parts.push('', ...lines);
+
+  parts.push('', `Total: ${RUPEES.format(total)}`);
+
+  if (etaMinutes) parts.push(`Estimated time: about ${etaMinutes} min`);
+
+  const where = [ORDER_LABEL[orderType] ?? orderType, tableLabelOf(tableNumber)]
+    .filter(Boolean)
+    .join(' · ');
+
+  if (where) parts.push(where);
+
+  return parts.join('\n');
+};
+
+/**
+ * The customer's own copy of a message.
  *
  * Two gates, both facts about WhatsApp rather than choices: the number must
  * still be able to send at all, and the customer must have written within the
@@ -144,22 +257,38 @@ const composeNote = ({ name, items, total, orderType, tableNumber, orderNumber }
  * would only produce a failed row and an error the customer never sees.
  *
  * The order route fires this without waiting for an answer, so a retry is
- * cheap to produce and expensive to get wrong: a confirmation already sent in
- * the last two minutes for this thread means this booking is that retry.
+ * cheap to produce and expensive to get wrong: a message already sent in the
+ * last two minutes for this thread and source means this is that retry.
+ *
+ * `url` turns the message into an interactive one with an "Add Items" button
+ * that reopens the table menu for this same bill. `skipDuplicateGuard` is for
+ * deliberate follow-ups (an add-on to an existing order) that legitimately
+ * arrive right after the previous one.
  */
-const confirmToCustomer = async ({ contact, conversation, text, noteId }) => {
-  const recent = await prisma.whatsAppMessage.findFirst({
-    where: {
-      conversation_id: conversation.id,
-      direction: 'out',
-      message_type: 'text',
-      payload: { path: ['source'], equals: 'order-booking' },
-      created_at: { gte: new Date(Date.now() - DUPLICATE_MS) },
-    },
-    select: { id: true },
-  });
+const confirmToCustomer = async ({
+  contact,
+  conversation,
+  text,
+  noteId,
+  source = 'order-booking',
+  url = '',
+  orderId = null,
+  skipDuplicateGuard = false,
+}) => {
+  if (!skipDuplicateGuard) {
+    const recent = await prisma.whatsAppMessage.findFirst({
+      where: {
+        conversation_id: conversation.id,
+        direction: 'out',
+        message_type: 'text',
+        payload: { path: ['source'], equals: source },
+        created_at: { gte: new Date(Date.now() - DUPLICATE_MS) },
+      },
+      select: { id: true },
+    });
 
-  if (recent) return { sent: false, reason: 'duplicate' };
+    if (recent) return { sent: false, reason: 'duplicate' };
+  }
 
   const lastInbound = await prisma.whatsAppMessage.findFirst({
     where: { direction: 'in', conversation: { is: { contact_id: contact.id } } },
@@ -175,18 +304,39 @@ const confirmToCustomer = async ({ contact, conversation, text, noteId }) => {
 
   if (!wa.canSend(account)) return { sent: false, reason: 'cannot-send' };
 
-  // `sendLine` records the row with its own Meta id and turns a refusal into a
-  // failed row rather than an exception, so the booking stands either way.
-  const outcome = await botFlowService.sendLine({
-    account,
-    contact,
-    conversation,
-    text,
-    // Stamped so the frontend can tell this from a reply, and so the retry
-    // guard above can find it. It carries no flow snapshot, which is what keeps
-    // tap routing from reading it as a card.
-    payload: { source: 'order-booking', note_id: noteId },
-  });
+  // Stamped so the frontend can tell this from a reply, and so the retry
+  // guard above can find it. It carries no flow snapshot, which is what keeps
+  // tap routing from reading it as a card.
+  const payload = { source, note_id: noteId, ...(orderId ? { order_id: String(orderId) } : {}) };
+
+  let outcome;
+
+  if (url) {
+    // An interactive body is capped at 1024 characters.
+    const body = clipBody(text);
+    outcome = await botFlowService.sendInteractiveMessage({
+      account,
+      contact,
+      conversation,
+      body,
+      interactive: {
+        type: 'button',
+        body: { text: body },
+        action: { buttons: [{ type: 'url', text: 'Add Items', url }] },
+      },
+      payload,
+    });
+  } else {
+    // `sendLine` records the row with its own Meta id and turns a refusal into a
+    // failed row rather than an exception, so the booking stands either way.
+    outcome = await botFlowService.sendLine({
+      account,
+      contact,
+      conversation,
+      text,
+      payload,
+    });
+  }
 
   return outcome.status === 'sent'
     ? { sent: true, meta_id: outcome.metaId }
@@ -256,6 +406,144 @@ const existingBooking = async ({ conversation, orderId, total, orderType, tableN
   return !payload.order_id && sameLines ? recent : null;
 };
 
+/** Who to tell about the kitchen's answer: the order's own contact, else the account. */
+const resolveOrderContact = async (order) => {
+  let { customer_phone: phone, customer_name: name, customer_email: email } = order || {};
+
+  if ((!phone || !name) && order?.customer_id) {
+    const user = await prisma.user.findUnique({
+      where: { id: order.customer_id },
+      select: { name: true, phone: true, email: true },
+    });
+    if (user) {
+      phone = phone || user.phone;
+      name = name || user.name;
+      email = email || user.email;
+    }
+  }
+
+  phone = phone || order?.delivery_customer_phone || '';
+  name = name || order?.delivery_customer_name || '';
+  email = email || order?.delivery_customer_email || '';
+
+  return {
+    phone: String(phone || '').trim(),
+    name: String(name || '').trim().slice(0, 120),
+    email: String(email || '').trim().slice(0, 160) || null,
+  };
+};
+
+/**
+ * Sent the moment the chef accepts an order (start_cooking): thanks the
+ * customer, carries the confirmed lines, the bill and the promised cook time,
+ * and names anything the kitchen took off as unavailable. Dine-in orders get
+ * the "Add Items" button that reopens the table menu for the same bill.
+ *
+ * Returns the same delivery verdict shape as the booking copy.
+ */
+const sendKitchenConfirmation = async ({ order, items = [], removedItems = [], etaMinutes } = {}) => {
+  if (!order) return { sent: false, reason: 'no-order' };
+
+  const contactInfo = await resolveOrderContact(order);
+  const phone = withCountry(normaliseWaId(contactInfo.phone));
+
+  if (!phone) return { sent: false, reason: 'no-phone' };
+
+  const pricedItems = pricedLines(items);
+  const pricedRemoved = pricedLines(removedItems);
+  const eta = Number(etaMinutes) > 0 ? Math.round(Number(etaMinutes)) : (order.estimated_cooking_minutes || 20);
+  const orderType = String(order.order_type || '').trim();
+  const tableNumber = String(order.table_number || '').trim();
+
+  const body = composeConfirmNote({
+    name: contactInfo.name,
+    orderNumber: order.order_number,
+    items: pricedItems,
+    removedItems: pricedRemoved,
+    total: money(order.total),
+    orderType,
+    tableNumber,
+    etaMinutes: eta,
+  });
+
+  const contact = await upsertContact({ phone, name: contactInfo.name, email: contactInfo.email });
+  if (!contact) return { sent: false, reason: 'error', error: 'The lead could not be stored' };
+
+  let conversation = await prisma.whatsAppConversation.findFirst({
+    where: { contact_id: contact.id, status: 'open' },
+    orderBy: { last_message_at: 'desc' },
+  });
+
+  if (!conversation) {
+    conversation = await prisma.whatsAppConversation.create({ data: { contact_id: contact.id } });
+  }
+
+  const payload = {
+    source: 'order-confirmed',
+    items: pricedItems,
+    removed_items: pricedRemoved,
+    total: money(order.total),
+    eta_minutes: eta,
+    order_type: orderType || null,
+    table_number: tableNumber || null,
+    customer_name: contactInfo.name || null,
+    order_id: order.id,
+    order_number: order.order_number || null,
+  };
+
+  const note = await prisma.whatsAppMessage.create({
+    data: {
+      conversation_id: conversation.id,
+      direction: 'out',
+      message_type: 'note',
+      kind: 'note',
+      // Deliberately null: nothing was handed to Meta, so no receipt can arrive.
+      status: 'sent',
+      meta_id: null,
+      body,
+      payload,
+    },
+  });
+
+  await prisma.whatsAppConversation.update({
+    where: { id: conversation.id },
+    data: { last_message_at: note.created_at, status: 'open' },
+  });
+
+  let delivery;
+  try {
+    delivery = await confirmToCustomer({
+      contact,
+      conversation,
+      text: body,
+      noteId: note.id,
+      source: 'order-confirmed',
+      orderId: order.id,
+      url: addItemsMenuUrl({ orderId: order.id, orderType, tableNumber }),
+    });
+  } catch (err) {
+    delivery = { sent: false, reason: 'error', error: String(err?.message || 'Could not send') };
+  }
+
+  try {
+    await prisma.whatsAppMessage.update({
+      where: { id: note.id },
+      data: { payload: { ...payload, delivery } },
+    });
+  } catch (err) {
+    console.error('[Leads] the confirmation stamp was not written:', err.message);
+  }
+
+  try { inboxBus.publish(conversation.id); } catch { /* nobody listening */ }
+
+  return {
+    lead_id: contact.id,
+    conversation_id: conversation.id,
+    note_id: note.id,
+    delivery,
+  };
+};
+
 /**
  * Records an order on the Leads side and sends the customer their copy.
  *
@@ -278,13 +566,19 @@ const recordOrderBooking = async (input = {}) => {
   const paymentMethod = String(input.payment_method || '').trim().slice(0, 30);
   const orderId = input.order_id ? String(input.order_id) : null;
   const orderNumber = input.order_number ? String(input.order_number).slice(0, 40) : null;
+  // An add-on merges into an order the table already has: it is always a new
+  // note and a fresh message, never deduplicated against the first booking.
+  const addon = Boolean(input.addon);
+  const addedItems = pricedLines(input.added_items);
   // The total the customer is actually paying, after coupons and gift cards.
   // Only when the caller omitted it does the sum of the lines stand in.
   const total = money(input.total)
     || Number(items.reduce((sum, line) => sum + line.line_total, 0).toFixed(2));
 
   const body = String(input.note || '').trim().slice(0, 4000)
-    || composeNote({ name, items, total, orderType, tableNumber, orderNumber });
+    || (addon
+      ? composeAddonNote({ name, items, addedItems, total, orderType, tableNumber, orderNumber })
+      : composeNote({ name, items, total, orderType, tableNumber, orderNumber }));
 
   const contact = await upsertContact({ phone, name, email });
 
@@ -314,9 +608,10 @@ const recordOrderBooking = async (input = {}) => {
     customer_name: name || null,
     order_id: orderId,
     order_number: orderNumber,
+    ...(addon ? { addon: true, added_items: addedItems } : {}),
   };
 
-  const previous = await existingBooking({
+  const previous = addon ? null : await existingBooking({
     conversation,
     orderId,
     total,
@@ -368,7 +663,18 @@ const recordOrderBooking = async (input = {}) => {
     delivery = alreadySent;
   } else {
     try {
-      delivery = await confirmToCustomer({ contact, conversation, text: note.body, noteId: note.id });
+      delivery = await confirmToCustomer({
+        contact,
+        conversation,
+        text: note.body,
+        noteId: note.id,
+        source: 'order-booking',
+        orderId,
+        url: addItemsMenuUrl({ orderId, orderType, tableNumber }),
+        // An add-on is a deliberate follow-up and must not be swallowed by the
+        // retry guard that protects the first booking.
+        skipDuplicateGuard: addon,
+      });
     } catch (err) {
       // A send that could not even be attempted is still a fact worth showing.
       delivery = { sent: false, reason: 'error', error: String(err?.message || 'Could not send') };
@@ -401,7 +707,11 @@ const recordOrderBooking = async (input = {}) => {
 module.exports = {
   BookingError,
   recordOrderBooking,
+  sendKitchenConfirmation,
   composeNote,
+  composeAddonNote,
+  composeConfirmNote,
+  addItemsMenuUrl,
   pricedLines,
   withCountry,
   WINDOW_MS,

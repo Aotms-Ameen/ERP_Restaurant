@@ -68,6 +68,33 @@ const tableNumberToInt = (value) => {
   return Number.isNaN(n) ? null : n;
 };
 
+const round2 = (value) => Number((Number(value) || 0).toFixed(2));
+
+// Put ingredient stock back when a kitchen removes an unavailable line from an
+// order — the mirror of the deduction createOrder makes.
+const restoreIngredientStock = async (items) => {
+  const menuIds = [...new Set((items || []).map((item) => item.menu_item_id).filter(Boolean))];
+  if (!menuIds.length) return;
+
+  const recipes = await prisma.menuRecipe.findMany({ where: { menu_item_id: { in: menuIds } } });
+  if (!recipes.length) return;
+
+  const qtyByItem = new Map();
+  for (const item of items) {
+    if (!item.menu_item_id) continue;
+    qtyByItem.set(item.menu_item_id, (qtyByItem.get(item.menu_item_id) || 0) + (item.quantity || 1));
+  }
+
+  await Promise.all(recipes.map((recipe) =>
+    prisma.ingredient
+      .update({
+        where: { id: recipe.ingredient_id },
+        data: { stock: { increment: recipe.qty_per_serving * (qtyByItem.get(recipe.menu_item_id) || 1) } },
+      })
+      .catch(() => {}) // a deleted ingredient must not block the kitchen
+  ));
+};
+
 // ── Helper: get waiter for a table number ────────────────────────────────
 // Tables 1-3 → waiter 1, 4-6 → waiter 2, 7-9 → waiter 3 (dynamic, based on DB assignments)
 // Takeaway/Delivery → waiter with role 'waiter' who handles delivery (4th waiter)
@@ -554,6 +581,165 @@ router.get('/:id', protect, async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+/**
+ * Add-on items for a table that already has an open bill.
+ *
+ * The WhatsApp "Add Items" button reopens the menu with `?table=N&add=<id>`;
+ * whatever the guest picks is merged into that same order — same table, same
+ * order number, same bill — instead of opening a second order. The chef sees
+ * it again in the kitchen queue so the new lines get their own confirm/time
+ * (and can be taken off if unavailable), and the customer gets an updated
+ * WhatsApp copy.
+ */
+const mergeItemsIntoOrder = async ({
+  res,
+  target,
+  incomingItems,
+  contactName,
+  contactPhone,
+  contactEmail,
+  assignedWaiterId,
+  resolvedTableNum,
+  tableLabel,
+}) => {
+  // 1. Merge lines: bump quantity when the same dish at the same price is
+  //    already on the bill, otherwise append a new line.
+  let existing = target.items || [];
+  for (const line of incomingItems) {
+    const match = existing.find(
+      (row) => row.menu_item_id === line.menu_item_id && Number(row.unit_price) === Number(line.unit_price)
+    );
+    if (match) {
+      const bumped = await prisma.orderItem.update({
+        where: { id: match.id },
+        data: { quantity: { increment: line.quantity } },
+      });
+      existing = existing.map((row) => (row.id === match.id ? bumped : row));
+    } else {
+      const created = await prisma.orderItem.create({ data: { ...line, order_id: target.id } });
+      existing = [...existing, created];
+    }
+  }
+
+  const items = await prisma.orderItem.findMany({ where: { order_id: target.id } });
+  const subtotal = round2(items.reduce(
+    (sum, item) => sum + (Number(item.unit_price) || 0) * (Number(item.quantity) || 0),
+    0
+  ));
+  const coupon = round2(Math.min(target.coupon_discount || 0, subtotal));
+  const gift = round2(Math.min(target.gift_card_discount || 0, Math.max(0, subtotal - coupon)));
+  const tier = round2(Math.min(target.tier_discount || 0, Math.max(0, subtotal - coupon - gift)));
+  const deliveryFee = Number(target.delivery_fee) || 0;
+  const total = round2(Math.max(0, subtotal - coupon - gift - tier + deliveryFee));
+
+  // 2. The added lines go back through the kitchen queue: any chef can pick
+  //    the order up, confirm a fresh cook time and take off anything missing.
+  const backToKitchen = target.status !== 'pending';
+  const updated = await prisma.order.update({
+    where: { id: target.id },
+    data: {
+      subtotal,
+      coupon_discount: coupon,
+      gift_card_discount: gift,
+      tier_discount: tier,
+      total,
+      status: 'pending',
+      chef_id: null,
+      cooking_started_at: null,
+      cooking_completed_at: null,
+      cooking_duration_minutes: null,
+      served_at: null,
+      served_by: null,
+      estimated_cooking_minutes: backToKitchen ? 20 : (target.estimated_cooking_minutes || 20),
+      // A first order placed by staff may lack contact; fill in what the guest typed.
+      customer_name: target.customer_name || contactName || null,
+      customer_phone: target.customer_phone || contactPhone || null,
+      customer_email: target.customer_email || contactEmail || null,
+      waiter_id: target.waiter_id || assignedWaiterId || null,
+    },
+    include: { waiter: STAFF_NAME, chef: STAFF_NAME, servedBy: STAFF_NAME },
+  });
+
+  // 3. Deduct ingredients for the added lines (same best-effort rule as createOrder).
+  const menuIds = [...new Set(incomingItems.map((item) => item.menu_item_id).filter(Boolean))];
+  if (menuIds.length) {
+    const recipeRows = await prisma.menuRecipe.findMany({ where: { menu_item_id: { in: menuIds } } });
+    if (recipeRows.length) {
+      const qtyByItem = new Map(incomingItems.map((item) => [item.menu_item_id, item.quantity || 1]));
+      await Promise.all(recipeRows.map((r) =>
+        prisma.ingredient
+          .update({
+            where: { id: r.ingredient_id },
+            data: { stock: { decrement: r.qty_per_serving * (qtyByItem.get(r.menu_item_id) || 1) } },
+          })
+          .catch(() => {})
+      ));
+    }
+  }
+
+  // 4. Back to the kitchen: the same ERP alert the chef already knows.
+  const addedSummary = incomingItems.map((item) => `${item.name} ×${item.quantity}`).join(', ');
+  const whereLabel = tableLabel || `Table ${resolvedTableNum}`;
+  const notifyStaff = (async () => {
+    const staff = await prisma.user.findMany({
+      where: { role: { in: ['chef', 'owner', 'manager'] }, is_active: true },
+      select: { id: true, role: true },
+    });
+    if (!staff.length) return;
+    await notifyMany(staff.map((u) => (u.role === 'chef'
+      ? {
+          user_id: u.id, type: 'new_order', title: '👨‍🍳 Items Added — Kitchen',
+          message: `Order #${updated.order_number} — ${whereLabel}. Added: ${addedSummary}. Total: ₹${total}`,
+        }
+      : {
+          user_id: u.id, type: 'new_order', title: '➕ Items Added to Order',
+          message: `Order #${updated.order_number} — ${whereLabel}. Added: ${addedSummary}. Total: ₹${total}`,
+        })));
+  })();
+  const occupyTable = resolvedTableNum ? setTableStatus(resolvedTableNum, 'occupied') : Promise.resolve();
+  await Promise.all([notifyStaff, occupyTable]);
+
+  // 5. The customer's updated copy on WhatsApp (same bill, new total).
+  const bookingPhone = contactPhone || updated.customer_phone || '';
+  if (bookingPhone) {
+    orderBooking.recordOrderBooking({
+      addon: true,
+      name: contactName || updated.customer_name || '',
+      email: contactEmail || updated.customer_email || null,
+      phone: bookingPhone,
+      order_type: updated.order_type || 'dine-in',
+      table_number: updated.table_number || tableLabel || '',
+      payment_method: updated.payment_method,
+      items: items.map((item) => ({
+        name: item.name,
+        quantity: item.quantity,
+        unit_price: item.unit_price,
+      })),
+      added_items: incomingItems.map((item) => ({
+        name: item.name,
+        quantity: item.quantity,
+        unit_price: item.unit_price,
+      })),
+      total,
+      order_id: updated.id,
+      order_number: updated.order_number,
+    }).catch((err) => {
+      console.error('[Leads] The add-on booking was not recorded:', err?.message || err);
+    });
+  }
+
+  return res.status(200).json({
+    success: true,
+    message: 'Items added to your order',
+    data: {
+      ...withId(updated),
+      items: withIds(items),
+      ...cancelMetaFor(updated),
+      add_to_existing: true,
+    },
+  });
+};
+
 // ── POST /api/orders ───────────────────────────────────────────────────────
 // Shared by the signed-in route (customers + staff POS) and the public
 // /guest route used by table-QR ordering.
@@ -569,6 +755,8 @@ const createOrder = async (req, res, next) => {
             coupon_discount: rawCouponDiscount,
             gift_card_discount: rawGiftDiscount,
             coupon_code,
+            // Add-on items to an existing dine-in order (from the WhatsApp "Add Items" button)
+            add_to_order: rawAddToOrder,
           } = req.body;
 
     // A QR token is authoritative and may stand in for the ?table=N parameter,
@@ -779,6 +967,39 @@ const createOrder = async (req, res, next) => {
     // notified the moment the customer places it.
     const isDineIn = finalOrderType === 'dine-in';
     const initialStatus = 'pending';
+
+    // ── Add-on items on an open bill: same table, same order ───────────────
+    // The WhatsApp confirmation's "Add Items" button reopens the menu with
+    // `?table=N&add=<orderId>`; what is picked there belongs on that order.
+    const addToOrderId = String(rawAddToOrder || '').trim();
+    if (addToOrderId && isDineIn && resolvedTableNum) {
+      const target = await prisma.order.findUnique({
+        where: { id: addToOrderId },
+        include: { items: true },
+      });
+      const mergeable = target
+        && target.order_type === 'dine-in'
+        && !['paid', 'cancelled', 'pending_confirmation'].includes(target.status)
+        && tableNumberToInt(target.table_number) === resolvedTableNum;
+      if (mergeable) {
+        const mergeTableLabel = (() => {
+          const raw = String(table_number || '');
+          const n = parseInt(raw, 10);
+          return !isNaN(n) && String(n) === raw ? `Table ${n}` : raw;
+        })();
+        return await mergeItemsIntoOrder({
+          res,
+          target,
+          incomingItems: orderItems,
+          contactName,
+          contactPhone,
+          contactEmail,
+          assignedWaiterId,
+          resolvedTableNum,
+          tableLabel: mergeTableLabel,
+        });
+      }
+    }
 
     const order = await prisma.order.create({
       data: {
@@ -1174,7 +1395,7 @@ router.patch('/:id/confirm', protect, requireCheckIn, authorize('owner', 'manage
 // ── PATCH /api/orders/:id/status ──────────────────────────────────────────
 router.patch('/:id/status', protect, requireCheckIn, async (req, res, next) => {
   try {
-    const { status } = req.body;
+    const { status, estimated_minutes: rawEstimate, unavailable_item_ids: rawUnavailable } = req.body;
     const userRole = req.user.role;
 
     const allowedRoles = STATUS_PERMISSIONS[status];
@@ -1250,8 +1471,61 @@ router.patch('/:id/status', protect, requireCheckIn, async (req, res, next) => {
       updateData.chef_id = req.user.id;
     }
 
+    // ── Chef confirmation on start_cooking: cook time + lines the kitchen can't serve ──
+    // The kitchen alert opens with a confirm step: the chef promises a cook
+    // time and, when something is not available, takes that line off the
+    // order before the customer is told.
+    let removedItems = [];
+    if (status === 'start_cooking') {
+      if (rawEstimate !== undefined && rawEstimate !== null && rawEstimate !== '') {
+        const parsedEstimate = Number(rawEstimate);
+        if (!Number.isFinite(parsedEstimate)) {
+          return res.status(400).json({ success: false, message: 'estimated_minutes must be a number' });
+        }
+        // Same 5–240 minute window the estimate nudge uses.
+        updateData.estimated_cooking_minutes = Math.min(240, Math.max(5, Math.round(parsedEstimate)));
+      }
+
+      const wantedIds = (Array.isArray(rawUnavailable) ? rawUnavailable : [rawUnavailable])
+        .map((itemId) => String(itemId || '').trim())
+        .filter(Boolean);
+      const uniqueIds = [...new Set(wantedIds)];
+
+      if (uniqueIds.length > 0) {
+        const orderItems = await prisma.orderItem.findMany({ where: { order_id: order.id } });
+        const byId = new Map(orderItems.map((item) => [item.id, item]));
+        const toRemove = uniqueIds.map((itemId) => byId.get(itemId)).filter(Boolean);
+        const remaining = orderItems.filter((item) => !toRemove.some((removed) => removed.id === item.id));
+
+        if (remaining.length === 0) {
+          return res.status(400).json({
+            success: false,
+            code: 'ORDER_EMPTY',
+            message: 'At least one item must stay on the order — cancel the order instead.',
+          });
+        }
+
+        if (toRemove.length > 0) {
+          removedItems = toRemove;
+          const subtotal = round2(remaining.reduce(
+            (sum, item) => sum + (Number(item.unit_price) || 0) * (Number(item.quantity) || 0),
+            0
+          ));
+          const coupon = round2(Math.min(order.coupon_discount || 0, subtotal));
+          const gift = round2(Math.min(order.gift_card_discount || 0, Math.max(0, subtotal - coupon)));
+          const tier = round2(Math.min(order.tier_discount || 0, Math.max(0, subtotal - coupon - gift)));
+          const fee = Number(order.delivery_fee) || 0;
+          updateData.subtotal = subtotal;
+          updateData.coupon_discount = coupon;
+          updateData.gift_card_discount = gift;
+          updateData.tier_discount = tier;
+          updateData.total = round2(Math.max(0, subtotal - coupon - gift - tier + fee));
+        }
+      }
+    }
+
     // ── Chef cook-time: advertise an ETA on start, stamp the real time on done ──
-    if (status === 'start_cooking' && !order.estimated_cooking_minutes) {
+    if (status === 'start_cooking' && updateData.estimated_cooking_minutes == null && !order.estimated_cooking_minutes) {
       updateData.estimated_cooking_minutes = 20; // default ETA, chef can nudge it later
     }
     let cookTimeMins = null;
@@ -1305,11 +1579,24 @@ router.patch('/:id/status', protect, requireCheckIn, async (req, res, next) => {
       updateData.served_by = req.user.id;
     }
 
-    const updated = await prisma.order.update({
-      where: { id: req.params.id },
-      data: updateData,
-      include: { waiter: STAFF_NAME, chef: STAFF_NAME, servedBy: STAFF_NAME },
-    });
+    const orderInclude = { waiter: STAFF_NAME, chef: STAFF_NAME, servedBy: STAFF_NAME, items: true };
+    const updated = removedItems.length > 0
+      ? (await prisma.$transaction([
+          prisma.orderItem.deleteMany({ where: { id: { in: removedItems.map((item) => item.id) } } }),
+          prisma.order.update({ where: { id: req.params.id }, data: updateData, include: orderInclude }),
+        ]))[1]
+      : await prisma.order.update({
+          where: { id: req.params.id },
+          data: updateData,
+          include: orderInclude,
+        });
+
+    // Put the ingredient stock back for lines the kitchen could not serve.
+    if (removedItems.length > 0) {
+      restoreIngredientStock(removedItems).catch((err) => {
+        console.error('[Orders] Ingredient restore failed:', err?.message || err);
+      });
+    }
 
     // ── Loyalty points on paid ─────────────────────────────────────────────
     if (status === 'paid' && updated.customer_id) {
@@ -1392,6 +1679,30 @@ router.patch('/:id/status', protect, requireCheckIn, async (req, res, next) => {
       }
     }
 
+    // ── Customer WhatsApp: accepted + ETA (and anything unavailable) ────────
+    // Fired without waiting: the order is already moving and Meta must not
+    // hold the kitchen response. `updated.items` is the order after removals.
+    if (status === 'start_cooking') {
+      if (removedItems.length > 0 && updated.waiter_id) {
+        const removedSummary = removedItems.map((item) => `${item.name} ×${item.quantity}`).join(', ');
+        await notify({
+          user_id: updated.waiter_id,
+          type: 'cooking',
+          title: '⚠️ Items Removed — Not Available',
+          message: `Order #${updated.order_number}${tableLabel ? ` (${tableLabel})` : ''} — removed: ${removedSummary}. New total: ₹${updated.total}.`,
+        });
+      }
+
+      orderBooking.sendKitchenConfirmation({
+        order: updated,
+        items: updated.items || [],
+        removedItems,
+        etaMinutes: updated.estimated_cooking_minutes || 20,
+      }).catch((err) => {
+        console.error('[Orders] The customer confirmation was not sent:', err?.message || err);
+      });
+    }
+
     // ── Notify when cooking done — ONLY relevant waiter ────────────────────
     if (status === 'completed_cooking') {
       // Always notify owner + manager
@@ -1454,7 +1765,13 @@ router.patch('/:id/status', protect, requireCheckIn, async (req, res, next) => {
       }
     }
 
-    res.json({ success: true, data: foldRelations(updated, ORDER_STAFF_RELATIONS) });
+    res.json({
+      success: true,
+      data: {
+        ...foldRelations(updated, ORDER_STAFF_RELATIONS),
+        items: withIds(updated.items || []),
+      },
+    });
   } catch (err) { next(err); }
 });
 

@@ -202,12 +202,39 @@ const OrderTracker = ({ order }) => {
       <div className="bg-white/5 rounded-2xl px-4 py-3">
         <p className="text-[10px] font-black uppercase tracking-widest text-white/30 mb-2">Items</p>
         <div className="space-y-1.5">
-          {(order.items || []).map((item, i) => (
-            <div key={i} className="flex justify-between items-center text-sm">
-              <span className="text-white/70">{item.name || item.menu_item_id?.name}</span>
-              <span className="text-primary font-black">x{item.quantity}</span>
+          {(order.items || []).map((item, i) => {
+            const qty = Math.max(1, Number(item.quantity) || 1);
+            const added = Math.min(qty, Math.max(0, Number(item.added_quantity) || 0));
+            return (
+              <div key={i} className="flex justify-between items-center text-sm gap-2"
+                style={added > 0 ? { background: 'rgba(59,130,246,.10)', borderRadius: 8, padding: '4px 8px', boxShadow: 'inset 3px 0 0 #3b82f6' } : undefined}>
+                <span className="text-white/70 flex items-center gap-1.5 min-w-0">
+                  <span className="truncate">{item.name || item.menu_item_id?.name}</span>
+                  {added > 0 && (
+                    <span className="shrink-0 text-[8px] font-black uppercase tracking-wider px-1.5 py-0.5 rounded-full bg-blue-500/20 text-blue-300 border border-blue-500/30">
+                      +{added} added later
+                    </span>
+                  )}
+                </span>
+                <span className="text-primary font-black shrink-0">
+                  x{qty}{added > 0 && added < qty ? <span className="text-[9px] text-blue-300 font-bold ml-1">({qty - added} + {added} added)</span> : null}
+                </span>
+              </div>
+            );
+          })}
+          {(order.removed_items || []).length > 0 && (
+            <div className="mt-2 rounded-xl border border-red-500/25 bg-red-500/10 px-3 py-2">
+              <p className="text-[9px] font-black uppercase tracking-widest text-red-300 mb-1">
+                Removed — not available ({order.removed_items.reduce((s, r) => s + (Number(r.quantity) || 0), 0)})
+              </p>
+              {order.removed_items.map((r, i) => (
+                <div key={r.id || i} className="flex justify-between items-center text-xs gap-2">
+                  <span className="text-red-300/80 line-through truncate">{r.name || 'Item'}</span>
+                  <span className="text-red-300 shrink-0 font-bold">x{Number(r.quantity) || 1}</span>
+                </div>
+              ))}
             </div>
-          ))}
+          )}
         </div>
       </div>
 
@@ -750,6 +777,21 @@ const ProfileHub = () => {
                           <p className="text-[10px] text-green-400 mt-1">
                             {o.coupon_discount > 0 && `🎟 -₹${o.coupon_discount.toFixed(2)} coupon `}
                             {o.gift_card_discount > 0 && `🎁 -₹${o.gift_card_discount.toFixed(2)} gift card`}
+                          </p>
+                        )}
+                        {((o.items || []).some(i => Number(i.added_quantity) > 0) || (o.removed_items || []).length > 0) && (
+                          <p className="text-[10px] mt-1">
+                            {(o.items || []).some(i => Number(i.added_quantity) > 0) && (
+                              <span className="text-blue-300">
+                                +{(o.items || []).reduce((s, i) => s + Math.max(0, Number(i.added_quantity) || 0), 0)} added later
+                              </span>
+                            )}
+                            {(o.items || []).some(i => Number(i.added_quantity) > 0) && (o.removed_items || []).length > 0 && ' · '}
+                            {(o.removed_items || []).length > 0 && (
+                              <span className="text-red-300">
+                                −{(o.removed_items || []).reduce((s, r) => s + (Number(r.quantity) || 0), 0)} removed
+                              </span>
+                            )}
                           </p>
                         )}
                       </div>

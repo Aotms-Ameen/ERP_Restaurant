@@ -268,6 +268,7 @@ router.get('/history/:customerId', protect, async (req, res, next) => {
           quantity: item.quantity,
           unit_price: item.unit_price,
           price: item.unit_price,
+          added_quantity: item.added_quantity || 0,
         })),
       });
     }
@@ -350,7 +351,7 @@ router.get('/my-waiter-orders/:waiterId', protect, async (req, res, next) => {
       });
       result.push({
         ...foldRelations(o, { customer_id: 'customer' }),
-        items: items.map(i => ({ _id: i.id, name: i.name || i.menuItem?.name || 'Unknown', quantity: i.quantity, unit_price: i.unit_price })),
+        items: items.map(i => ({ _id: i.id, name: i.name || i.menuItem?.name || 'Unknown', quantity: i.quantity, unit_price: i.unit_price, added_quantity: i.added_quantity || 0 })),
       });
     }
     res.json({ success: true, data: result });
@@ -382,7 +383,7 @@ router.get('/my-chef-orders/:chefId', protect, async (req, res, next) => {
       });
       result.push({
         ...foldRelations(o, { customer_id: 'customer' }),
-        items: items.map(i => ({ _id: i.id, name: i.name || i.menuItem?.name || 'Unknown', category: i.menuItem?.category || '', quantity: i.quantity, unit_price: i.unit_price })),
+        items: items.map(i => ({ _id: i.id, name: i.name || i.menuItem?.name || 'Unknown', category: i.menuItem?.category || '', quantity: i.quantity, unit_price: i.unit_price, added_quantity: i.added_quantity || 0 })),
       });
     }
     res.json({ success: true, data: result });
@@ -413,7 +414,7 @@ router.get('/', protect, async (req, res, next) => {
       allItems.forEach(item => {
         const key = item.order_id;
         if (!itemsByOrder[key]) itemsByOrder[key] = [];
-        itemsByOrder[key].push({ _id: item.id, name: item.name || item.menuItem?.name || 'Item', category: item.menuItem?.category || '', quantity: item.quantity, unit_price: item.unit_price, price: item.unit_price });
+        itemsByOrder[key].push({ _id: item.id, name: item.name || item.menuItem?.name || 'Item', category: item.menuItem?.category || '', quantity: item.quantity, added_quantity: item.added_quantity || 0, unit_price: item.unit_price, price: item.unit_price });
       });
       const data = orders.map(o => ({ ...withId(o), items: itemsByOrder[o.id] || [] }));
       return res.json({ success: true, count: data.length, data });
@@ -473,7 +474,7 @@ router.get('/', protect, async (req, res, next) => {
     allItems.forEach(item => {
       const key = item.order_id;
       if (!itemsByOrder[key]) itemsByOrder[key] = [];
-      itemsByOrder[key].push({ _id: item.id, menu_item_id: item.menuItem?.id || item.menu_item_id, name: item.name || item.menuItem?.name || 'Unknown Item', category: item.menuItem?.category || '', image_url: item.menuItem?.image_url || '', quantity: item.quantity, unit_price: item.unit_price, price: item.unit_price });
+      itemsByOrder[key].push({ _id: item.id, menu_item_id: item.menuItem?.id || item.menu_item_id, name: item.name || item.menuItem?.name || 'Unknown Item', category: item.menuItem?.category || '', image_url: item.menuItem?.image_url || '', quantity: item.quantity, added_quantity: item.added_quantity || 0, unit_price: item.unit_price, price: item.unit_price });
     });
     // Include delivery record for delivery AND pickup orders (for waiter name + dispatch gating)
     const deliveryOrderIds = orders
@@ -515,7 +516,7 @@ router.get('/track/:id', optionalProtect, async (req, res, next) => {
     if (!order) return res.status(404).json({ success: false, message: 'Order not found' });
     const items = await prisma.orderItem.findMany({
       where: { order_id: order.id },
-      select: { name: true, quantity: true, unit_price: true },
+      select: { name: true, quantity: true, unit_price: true, added_quantity: true },
     });
     res.json({
       success: true,
@@ -538,6 +539,8 @@ router.get('/track/:id', optionalProtect, async (req, res, next) => {
         served_at:    order.served_at,
         distance_km:  order.distance_km,
         items,
+        // Lines the kitchen took off as unavailable (kept after the item rows go)
+        removed_items: Array.isArray(order.removed_items) ? order.removed_items : [],
         // Drives the 2-minute cancel / change countdown on the customer side.
         ...cancelMetaFor(order),
       },
@@ -612,11 +615,18 @@ const mergeItemsIntoOrder = async ({
     if (match) {
       const bumped = await prisma.orderItem.update({
         where: { id: match.id },
-        data: { quantity: { increment: line.quantity } },
+        data: {
+          quantity: { increment: line.quantity },
+          // Mark these units as added after the first order so every view can
+          // tell the line grew ("added twice").
+          added_quantity: { increment: line.quantity },
+        },
       });
       existing = existing.map((row) => (row.id === match.id ? bumped : row));
     } else {
-      const created = await prisma.orderItem.create({ data: { ...line, order_id: target.id } });
+      const created = await prisma.orderItem.create({
+        data: { ...line, order_id: target.id, added_quantity: line.quantity },
+      });
       existing = [...existing, created];
     }
   }
@@ -714,6 +724,7 @@ const mergeItemsIntoOrder = async ({
         name: item.name,
         quantity: item.quantity,
         unit_price: item.unit_price,
+        added_quantity: item.added_quantity || 0,
       })),
       added_items: incomingItems.map((item) => ({
         name: item.name,
@@ -780,9 +791,24 @@ const createOrder = async (req, res, next) => {
     const waiter_id = (isCustomerRole || isGuest) ? null : (req.body.waiter_id || null);
 
     // ── Customer contact details (name + phone required, email optional) ──────
-    const contactName  = String(customer_name  || '').trim();
-    const contactPhone = String(customer_phone || '').trim();
-    const contactEmail = String(customer_email || '').trim();
+    // An add-on from the WhatsApp "Add Items" button comes from a guest who
+    // already gave their details on the first order: borrow the missing ones
+    // from that order instead of asking again.
+    const addToOrderId = String(rawAddToOrder || '').trim();
+    let addOnContact = null;
+    if (addToOrderId && (isCustomerRole || isGuest)) {
+      try {
+        addOnContact = await prisma.order.findUnique({
+          where: { id: addToOrderId },
+          select: { customer_name: true, customer_phone: true, customer_email: true },
+        });
+      } catch {
+        addOnContact = null;
+      }
+    }
+    const contactName  = String(customer_name  || addOnContact?.customer_name  || '').trim();
+    const contactPhone = String(customer_phone || addOnContact?.customer_phone || '').trim();
+    const contactEmail = String(customer_email || addOnContact?.customer_email || '').trim();
     if (isCustomerRole || isGuest) {
       if (!contactName)
         return res.status(400).json({ success: false, message: 'Full name is required to place the order' });
@@ -971,7 +997,6 @@ const createOrder = async (req, res, next) => {
     // ── Add-on items on an open bill: same table, same order ───────────────
     // The WhatsApp confirmation's "Add Items" button reopens the menu with
     // `?table=N&add=<orderId>`; what is picked there belongs on that order.
-    const addToOrderId = String(rawAddToOrder || '').trim();
     if (addToOrderId && isDineIn && resolvedTableNum) {
       const target = await prisma.order.findUnique({
         where: { id: addToOrderId },
@@ -1395,7 +1420,7 @@ router.patch('/:id/confirm', protect, requireCheckIn, authorize('owner', 'manage
 // ── PATCH /api/orders/:id/status ──────────────────────────────────────────
 router.patch('/:id/status', protect, requireCheckIn, async (req, res, next) => {
   try {
-    const { status, estimated_minutes: rawEstimate, unavailable_item_ids: rawUnavailable } = req.body;
+    const { status, estimated_minutes: rawEstimate, unavailable_item_ids: rawUnavailable, unavailable_items: rawUnavailableItems } = req.body;
     const userRole = req.user.role;
 
     const allowedRoles = STATUS_PERMISSIONS[status];
@@ -1473,9 +1498,13 @@ router.patch('/:id/status', protect, requireCheckIn, async (req, res, next) => {
 
     // ── Chef confirmation on start_cooking: cook time + lines the kitchen can't serve ──
     // The kitchen alert opens with a confirm step: the chef promises a cook
-    // time and, when something is not available, takes that line off the
-    // order before the customer is told.
+    // time and, when something is not available, takes that line (or just some
+    // of its quantity) off the order before the customer is told.
+    // Accepts `unavailable_items: [{ item_id, quantity }]` (partial allowed;
+    // quantity omitted = whole line) and the older `unavailable_item_ids`.
     let removedItems = [];
+    let removedItemDeletes = [];
+    let removedItemUpdates = [];
     if (status === 'start_cooking') {
       if (rawEstimate !== undefined && rawEstimate !== null && rawEstimate !== '') {
         const parsedEstimate = Number(rawEstimate);
@@ -1486,27 +1515,84 @@ router.patch('/:id/status', protect, requireCheckIn, async (req, res, next) => {
         updateData.estimated_cooking_minutes = Math.min(240, Math.max(5, Math.round(parsedEstimate)));
       }
 
-      const wantedIds = (Array.isArray(rawUnavailable) ? rawUnavailable : [rawUnavailable])
+      // One request per item: combine repeated entries (null = whole line).
+      const removalByItem = new Map();
+      const addRemoval = (itemId, quantity) => {
+        const key = String(itemId || '').trim();
+        if (!key) return;
+        const prev = removalByItem.get(key);
+        if (!prev) {
+          removalByItem.set(key, { item_id: key, quantity });
+        } else if (prev.quantity === null || quantity === null) {
+          prev.quantity = null;
+        } else {
+          prev.quantity += quantity;
+        }
+      };
+      if (Array.isArray(rawUnavailableItems)) {
+        for (const entry of rawUnavailableItems) {
+          if (!entry) continue;
+          const itemId = typeof entry === 'string' ? entry : (entry.item_id || entry.id || entry._id);
+          const qty = Number(entry?.quantity);
+          addRemoval(itemId, Number.isFinite(qty) && qty > 0 ? Math.trunc(qty) : null);
+        }
+      }
+      const legacyIds = (Array.isArray(rawUnavailable) ? rawUnavailable : [rawUnavailable])
         .map((itemId) => String(itemId || '').trim())
         .filter(Boolean);
-      const uniqueIds = [...new Set(wantedIds)];
+      for (const itemId of legacyIds) addRemoval(itemId, null);
 
-      if (uniqueIds.length > 0) {
+      if (removalByItem.size > 0) {
         const orderItems = await prisma.orderItem.findMany({ where: { order_id: order.id } });
-        const byId = new Map(orderItems.map((item) => [item.id, item]));
-        const toRemove = uniqueIds.map((itemId) => byId.get(itemId)).filter(Boolean);
-        const remaining = orderItems.filter((item) => !toRemove.some((removed) => removed.id === item.id));
+        const removedAt = new Date().toISOString();
+        const history = [];
+        const remaining = [];
 
-        if (remaining.length === 0) {
-          return res.status(400).json({
-            success: false,
-            code: 'ORDER_EMPTY',
-            message: 'At least one item must stay on the order — cancel the order instead.',
-          });
+        for (const item of orderItems) {
+          const have = Math.max(1, Number(item.quantity) || 1);
+          const request = removalByItem.get(item.id);
+          if (!request) {
+            remaining.push({ ...item, quantity: have });
+            continue;
+          }
+          const removeQty = request.quantity === null ? have : Math.min(have, Math.max(1, request.quantity));
+          const left = have - removeQty;
+          const unitPrice = Number(item.unit_price) || 0;
+          // What was actually taken off (and how many), recorded on the order
+          // so every order detail view can still show it later.
+          const removedLine = {
+            id: `removed-${item.id}-${history.length + 1}`,
+            menu_item_id: item.menu_item_id || null,
+            name: item.name || 'Item',
+            quantity: removeQty,
+            unit_price: unitPrice,
+            line_total: round2(unitPrice * removeQty),
+            menu_product_id: item.id,
+            removed_at: removedAt,
+          };
+          removedItems.push(removedLine);
+          history.push(removedLine);
+
+          if (left <= 0) {
+            removedItemDeletes.push(item.id);
+          } else {
+            // Partial removal: keep the line with the remaining units and make
+            // sure the added-later badge never exceeds what is left.
+            const addedLeft = Math.min(Math.max(0, Number(item.added_quantity) || 0), left);
+            removedItemUpdates.push({ id: item.id, quantity: left, added_quantity: addedLeft });
+            remaining.push({ ...item, quantity: left, added_quantity: addedLeft });
+          }
         }
 
-        if (toRemove.length > 0) {
-          removedItems = toRemove;
+        if (removedItems.length > 0) {
+          if (remaining.length === 0) {
+            return res.status(400).json({
+              success: false,
+              code: 'ORDER_EMPTY',
+              message: 'At least one item must stay on the order — cancel the order instead.',
+            });
+          }
+
           const subtotal = round2(remaining.reduce(
             (sum, item) => sum + (Number(item.unit_price) || 0) * (Number(item.quantity) || 0),
             0
@@ -1520,6 +1606,9 @@ router.patch('/:id/status', protect, requireCheckIn, async (req, res, next) => {
           updateData.gift_card_discount = gift;
           updateData.tier_discount = tier;
           updateData.total = round2(Math.max(0, subtotal - coupon - gift - tier + fee));
+
+          const priorRemoved = Array.isArray(order.removed_items) ? order.removed_items : [];
+          updateData.removed_items = [...priorRemoved, ...history];
         }
       }
     }
@@ -1580,11 +1669,21 @@ router.patch('/:id/status', protect, requireCheckIn, async (req, res, next) => {
     }
 
     const orderInclude = { waiter: STAFF_NAME, chef: STAFF_NAME, servedBy: STAFF_NAME, items: true };
-    const updated = removedItems.length > 0
+    const removalOps = [
+      ...(removedItemDeletes.length > 0
+        ? [prisma.orderItem.deleteMany({ where: { id: { in: removedItemDeletes } } })]
+        : []),
+      ...removedItemUpdates.map((item) =>
+        prisma.orderItem.update({
+          where: { id: item.id },
+          data: { quantity: item.quantity, added_quantity: item.added_quantity },
+        })),
+    ];
+    const updated = removalOps.length > 0
       ? (await prisma.$transaction([
-          prisma.orderItem.deleteMany({ where: { id: { in: removedItems.map((item) => item.id) } } }),
+          ...removalOps,
           prisma.order.update({ where: { id: req.params.id }, data: updateData, include: orderInclude }),
-        ]))[1]
+        ]))[removalOps.length]
       : await prisma.order.update({
           where: { id: req.params.id },
           data: updateData,
@@ -1770,6 +1869,7 @@ router.patch('/:id/status', protect, requireCheckIn, async (req, res, next) => {
       data: {
         ...foldRelations(updated, ORDER_STAFF_RELATIONS),
         items: withIds(updated.items || []),
+        removed_items: Array.isArray(updated.removed_items) ? updated.removed_items : [],
       },
     });
   } catch (err) { next(err); }

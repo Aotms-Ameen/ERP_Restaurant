@@ -94,12 +94,18 @@ const pricedLines = (raw) => (Array.isArray(raw) ? raw : [])
   .map((line) => {
     const quantity = Math.max(1, Math.trunc(Number(line?.quantity) || 1));
     const unit = money(line?.unit_price);
+    // Units that arrived through a later add-on (0 on an untouched first order).
+    const addedQuantity = Math.min(
+      quantity,
+      Math.max(0, Math.trunc(Number(line?.added_quantity) || 0)),
+    );
 
     return {
       name: String(line?.name ?? 'Item').trim().slice(0, 120) || 'Item',
       quantity,
       unit_price: unit,
       line_total: money(line?.line_total) || Number((unit * quantity).toFixed(2)),
+      ...(addedQuantity > 0 ? { added_quantity: addedQuantity } : {}),
     };
   });
 
@@ -281,7 +287,10 @@ const composeConfirmNote = ({
       : 'Your order is confirmed — cooking has started.');
   }
 
-  const lines = items.map((item) => `${item.name} × ${item.quantity} — ${RUPEES.format(item.line_total)}`);
+  const lines = items.map((item) => {
+    const added = Number(item.added_quantity) > 0 ? ` (${item.added_quantity} added later)` : '';
+    return `${item.name} × ${item.quantity}${added} — ${RUPEES.format(item.line_total)}`;
+  });
   if (lines.length > 0) parts.push('', ...lines);
 
   parts.push('', `Total: ${RUPEES.format(total)}`);

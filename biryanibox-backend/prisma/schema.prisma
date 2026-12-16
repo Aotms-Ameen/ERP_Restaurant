@@ -224,6 +224,11 @@ model Order {
   // Free-text request typed by the customer at checkout ("no onions, extra raita,
   // pack separately") and shown verbatim to the kitchen and to the waiter.
   special_instructions     String?
+  // Lines the kitchen took off as unavailable, kept as a JSON list of
+  // { id, menu_item_id, name, quantity, unit_price, line_total, removed_at } so
+  // every order view can still say what was removed (and how many) after the
+  // OrderItem rows are deleted or reduced.
+  removed_items            Json?
   rating                   Int?
   feedback                 String?
 
@@ -287,6 +292,10 @@ model OrderItem {
   name         String?
   quantity     Int
   unit_price   Float
+  // How many of `quantity` came from a later add-on (WhatsApp "Add Items") —
+  // the line stays on the same bill, but the team and the guest can see which
+  // units were added after the first order.
+  added_quantity Int @default(0)
 
   order    Order     @relation(fields: [order_id], references: [id], onDelete: Cascade)
   menuItem MenuItem? @relation(fields: [menu_item_id], references: [id], onDelete: SetNull)

@@ -781,6 +781,57 @@ const InfoTile = ({ icon: Icon, label, value, className = '' }) => (
   </div>
 );
 
+// ── Add-on / removal clarity tags shared by every order view ────────────────
+// `added_quantity` on an order line counts the units that arrived through a
+// later WhatsApp "Add Items" add-on; the tag makes those lines obvious.
+const AddedTag = ({ count }) => {
+  const n = Math.min(999, Math.max(0, Math.trunc(Number(count) || 0)));
+  if (n <= 0) return null;
+  return (
+    <span
+      title={`${n} added later — same table and bill`}
+      style={{
+        display: 'inline-flex', alignItems: 'center', padding: '1px 6px', borderRadius: 999,
+        fontSize: 8, fontWeight: 900, letterSpacing: '.06em', textTransform: 'uppercase',
+        background: 'rgba(37,99,235,.12)', color: '#1d4ed8', border: '1px solid rgba(37,99,235,.32)',
+        whiteSpace: 'nowrap', flexShrink: 0,
+      }}
+    >
+      +{n} added later
+    </span>
+  );
+};
+
+// Lines the kitchen took off (fully or partly) as not available.
+const RemovedItemsList = ({ removed, dense = false }) => {
+  if (!Array.isArray(removed) || removed.length === 0) return null;
+  const totalUnits = removed.reduce((sum, item) => sum + (Number(item.quantity) || 0), 0);
+  return (
+    <div>
+      <p className="gl-eyebrow" style={{ marginBottom: 8, color: '#b91c1c' }}>
+        Removed — not available ({totalUnits})
+      </p>
+      <div style={{ background: 'var(--gl-error-soft)', border: '1px solid rgba(220,38,38,.26)', borderRadius: 'var(--gl-r-md)', overflow: 'hidden' }}>
+        {removed.map((item, i) => {
+          const qty = Number(item.quantity) || 1;
+          const lineTotal = item.line_total != null ? Number(item.line_total) : (Number(item.unit_price) || 0) * qty;
+          return (
+            <div key={item.id || i} className="flex items-center justify-between gap-3"
+              style={{ padding: dense ? '6px 12px' : '8px 16px', borderTop: i === 0 ? 'none' : '1px solid rgba(220,38,38,.15)' }}>
+              <span className="truncate" style={{ fontSize: dense ? 12 : 13, fontWeight: 600, color: '#991b1b', textDecoration: 'line-through' }}>
+                {item.name || 'Item'}
+              </span>
+              <span className="shrink-0" style={{ fontSize: dense ? 11 : 12, fontWeight: 800, color: '#991b1b' }}>
+                ×{qty} · ₹{(Number(lineTotal) || 0).toFixed(2)}
+              </span>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+};
+
 const OrderDetailModal = ({ order, onClose }) => {
   if (!order) return null;
   const items = order.items || [];
@@ -840,12 +891,25 @@ const OrderDetailModal = ({ order, onClose }) => {
               {items.map((item, i) => {
                 const price = item.price ?? item.unit_price ?? 0;
                 const qty = item.quantity || 1;
+                const added = Math.min(qty, Math.max(0, Number(item.added_quantity) || 0));
                 return (
                   <div key={i} className="flex items-center justify-between gap-3 px-4 py-2.5"
-                    style={{ borderTop: i === 0 ? 'none' : '1px solid var(--gl-line)' }}>
+                    style={{
+                      borderTop: i === 0 ? 'none' : '1px solid var(--gl-line)',
+                      background: added > 0 ? 'rgba(37,99,235,.06)' : 'transparent',
+                      boxShadow: added > 0 ? 'inset 3px 0 0 #2563eb' : 'none',
+                    }}>
                     <div className="min-w-0">
-                      <p className="truncate" style={{ fontSize: 13, fontWeight: 600, color: 'var(--gl-ink-strong)' }}>{item.name}</p>
-                      <p className="gl-muted" style={{ fontSize: 10 }}>{qty} × {money(price)}</p>
+                      <p className="truncate flex items-center gap-1.5" style={{ fontSize: 13, fontWeight: 600, color: 'var(--gl-ink-strong)' }}>
+                        <span className="truncate">{item.name}</span>
+                        {added > 0 && <AddedTag count={added} />}
+                      </p>
+                      <p className="gl-muted" style={{ fontSize: 10 }}>
+                        {qty} × {money(price)}
+                        {added > 0
+                          ? (added < qty ? ` · ${qty - added} original + ${added} added later` : ' · added later')
+                          : ''}
+                      </p>
                     </div>
                     <span style={{ fontSize: 13, fontWeight: 800, color: 'var(--gl-accent-hover)' }} className="shrink-0">{money(price * qty)}</span>
                   </div>
@@ -853,6 +917,11 @@ const OrderDetailModal = ({ order, onClose }) => {
               })}
             </div>
           </div>
+
+          {/* Lines the kitchen removed as not available — kept on the order as history */}
+          {(order.removed_items || []).length > 0 && (
+            <RemovedItemsList removed={order.removed_items} />
+          )}
 
           {/* Money */}
           <div style={{ background: 'var(--gl-surface-subtle)', border: '1px solid var(--gl-line)', borderRadius: 'var(--gl-r-md)', padding: '12px 16px' }}>
@@ -1188,10 +1257,25 @@ const OrderTable = ({ orders, user, onStatusUpdate, onConfirmOrder, onDelete, st
                 <td className="px-4 py-3" style={{ maxWidth: 155 }}>
                   <button onClick={() => setDetailOrder(ord)} title="View order details"
                     className="w-full text-left rounded-lg px-1 -mx-1 py-0.5 hover:bg-slate-100 transition-all group/items">
-                    {items.slice(0, 2).map((item, i) => (
-                      <p key={i} className="text-slate-600 truncate">{item.quantity}× {item.name}</p>
-                    ))}
+                    {items.slice(0, 2).map((item, i) => {
+                      const added = Math.min(item.quantity || 1, Math.max(0, Number(item.added_quantity) || 0));
+                      return (
+                        <p key={i} className="text-slate-600 truncate">
+                          {item.quantity}× {item.name}
+                          {added > 0 && (
+                            <span className="ml-1 px-1 py-px rounded-full text-[8px] font-black uppercase tracking-wider" style={{ background: 'rgba(37,99,235,.12)', color: '#1d4ed8', border: '1px solid rgba(37,99,235,.3)' }}>
+                              +{added} added
+                            </span>
+                          )}
+                        </p>
+                      );
+                    })}
                     {items.length > 2 && <p className="text-primary">+{items.length - 2} more</p>}
+                    {(ord.removed_items || []).length > 0 && (
+                      <p className="text-red-600 truncate" title="Removed by kitchen — not available">
+                        − {(ord.removed_items || []).map((r) => `${r.name} ×${r.quantity}`).join(', ')} removed
+                      </p>
+                    )}
                     <span className="inline-flex items-center gap-1 text-[9px] font-black uppercase tracking-widest text-primary/60 group-hover/items:text-primary transition-colors">
                       <Eye size={10} /> Details
                     </span>
@@ -1385,7 +1469,8 @@ const ChefKitchenModule = ({ orders, updateOrderStatus, ingredients, onEstimate,
   // Tap an order's items to inspect the full order card
   const [detailOrder, setDetailOrder] = useState(null);
   // Confirm step for pending orders: the promised cook time (string draft per
-  // order) and the item ids the kitchen marked as not available.
+  // order) and, per line, how many units the kitchen marked as not available
+  // ({ [orderId]: { [itemId]: unitsToRemove } }).
   const [prepDraft, setPrepDraft] = useState({});
   const [removedByOrder, setRemovedByOrder] = useState({});
   const [confirmingId, setConfirmingId] = useState(null);
@@ -1481,32 +1566,48 @@ const ChefKitchenModule = ({ orders, updateOrderStatus, ingredients, onEstimate,
     setPrepDraft(prev => ({ ...prev, [orderId]: String(prepMinutesFor(orderId)) }));
   };
 
-  const toggleUnavailable = (orderId, itemId, totalItems) => {
+  // Mark a line as not available (defaults to the whole line, or as much as
+  // can go while leaving at least one unit on the order). Tapping again undoes it.
+  const toggleUnavailable = (orderId, itemId, defaultQty) => {
     setConfirmError(prev => ({ ...prev, [orderId]: '' }));
     setRemovedByOrder(prev => {
-      const current = prev[orderId] || [];
-      const has = current.includes(itemId);
-      // At least one line must stay on the order — cancel it instead.
-      if (!has && current.length >= totalItems - 1) return prev;
-      return {
-        ...prev,
-        [orderId]: has ? current.filter(key => key !== itemId) : [...current, itemId],
-      };
+      const current = { ...(prev[orderId] || {}) };
+      if (current[itemId]) {
+        delete current[itemId];
+      } else {
+        const qty = Math.max(1, Math.trunc(Number(defaultQty) || 1));
+        current[itemId] = qty;
+      }
+      return { ...prev, [orderId]: current };
     });
   };
 
-  // Chef accepts: starts cooking with the promised cook time and drops the lines
-  // marked unavailable. The backend then messages the customer on WhatsApp.
+  // Change how many units of a marked line are removed (1..maxQty).
+  const setRemovalQty = (orderId, itemId, qty, maxQty) => {
+    setConfirmError(prev => ({ ...prev, [orderId]: '' }));
+    setRemovedByOrder(prev => {
+      const current = { ...(prev[orderId] || {}) };
+      const cap = Math.max(1, Math.trunc(Number(maxQty) || 1));
+      current[itemId] = Math.min(cap, Math.max(1, Math.trunc(Number(qty) || 1)));
+      return { ...prev, [orderId]: current };
+    });
+  };
+
+  // Chef accepts: starts cooking with the promised cook time and drops the
+  // units marked unavailable. The backend then messages the customer on WhatsApp.
   const confirmKitchenOrder = async (orderId) => {
     if (confirmingId) return;
     const minutes = prepMinutesFor(orderId);
-    const removed = removedByOrder[orderId] || [];
+    const removedMap = removedByOrder[orderId] || {};
+    const removedItems = Object.entries(removedMap)
+      .map(([item_id, quantity]) => ({ item_id, quantity: Math.trunc(Number(quantity) || 0) }))
+      .filter((entry) => entry.quantity > 0);
     setConfirmingId(orderId);
     setConfirmError(prev => ({ ...prev, [orderId]: '' }));
     try {
       const result = await updateOrderStatus(orderId, 'start_cooking', {
         estimated_minutes: minutes,
-        ...(removed.length ? { unavailable_item_ids: removed } : {}),
+        ...(removedItems.length ? { unavailable_items: removedItems } : {}),
       });
       if (result === null || result === false) {
         setConfirmError(prev => ({ ...prev, [orderId]: 'Could not confirm this order. Please try again.' }));
@@ -1619,8 +1720,12 @@ const ChefKitchenModule = ({ orders, updateOrderStatus, ingredients, onEstimate,
                   const ordChefId = ord.chef_id?._id || ord.chef_id;
                   const isClaimedByOther = ordChefId && ordChefId.toString() !== chefId?.toString();
                   const pendingItems = ord.items || [];
-                  const removedIds = isPending ? (removedByOrder[id] || []) : [];
-                  const keptCount = pendingItems.length - removedIds.length;
+                  const removedMap = isPending ? (removedByOrder[id] || {}) : {};
+                  const totalUnits = pendingItems.reduce((sum, item) => sum + Math.max(1, Number(item.quantity) || 1), 0);
+                  const removedUnits = pendingItems.reduce((sum, item) => {
+                    const key = item._id || item.id;
+                    return sum + (key ? Math.max(0, Number(removedMap[key]) || 0) : 0);
+                  }, 0);
                   return (
                 <div
                   onClick={() => setDetailOrder(ord)}
@@ -1638,41 +1743,88 @@ const ChefKitchenModule = ({ orders, updateOrderStatus, ingredients, onEstimate,
                 >
                   {pendingItems.map((item, i) => {
                     const itemId = item._id || item.id;
-                    const removed = isPending && !!itemId && removedIds.includes(itemId);
-                    const isLastKept = !removed && keptCount <= 1;
+                    const qty = Math.max(1, Number(item.quantity) || 1);
+                    const added = Math.min(qty, Math.max(0, Number(item.added_quantity) || 0));
+                    const marked = itemId ? Math.max(0, Number(removedMap[itemId]) || 0) : 0;
+                    const isRemoved = marked > 0;
+                    const fullLine = isRemoved && marked >= qty;
+                    const canEdit = isPending && !!itemId && !isClaimedByOther;
+                    const otherRemovedUnits = Math.max(0, removedUnits - marked);
+                    // At least one unit must stay on the order — cancel it instead.
+                    const removableMax = Math.max(0, Math.min(qty, totalUnits - otherRemovedUnits - 1));
                     return (
-                      <div key={itemId || i} className="flex justify-between items-center gap-2">
-                        <span style={{
-                          fontSize: 13, color: 'var(--gl-ink)',
-                          opacity: removed ? 0.55 : 1,
-                          textDecoration: removed ? 'line-through' : 'none',
-                        }}>{item.name}</span>
-                        <span className="flex items-center gap-2 shrink-0">
-                          {isPending && itemId && !isClaimedByOther && (
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                if (removed || !isLastKept) toggleUnavailable(id, itemId, pendingItems.length);
-                              }}
-                              disabled={!removed && isLastKept}
-                              title={removed ? 'Put this item back on the order' : (isLastKept ? 'At least one item must stay on the order' : 'Mark as not available — the customer is told on WhatsApp')}
-                              className="gl-btn gl-btn-sm"
-                              style={{
-                                height: 24, padding: '0 8px', fontSize: 9, fontWeight: 800, letterSpacing: '.06em', textTransform: 'uppercase',
-                                ...(removed
-                                  ? { background: '#16a34a', color: '#ffffff', borderColor: 'transparent' }
-                                  : { background: 'var(--gl-error-soft)', color: '#b91c1c', borderColor: 'rgba(220,38,38,.3)' }),
-                              }}
-                            >
-                              {removed ? 'Undo' : 'Not available'}
-                            </button>
-                          )}
-                          <span style={{ fontSize: 13, fontWeight: 800, color: 'var(--gl-accent-hover)', opacity: removed ? 0.55 : 1 }}>×{item.quantity}</span>
-                        </span>
+                      <div key={itemId || i}>
+                        <div className="flex justify-between items-center gap-2">
+                          <span className="flex items-center gap-1.5 min-w-0" style={{
+                            fontSize: 13, color: 'var(--gl-ink)',
+                            opacity: fullLine ? 0.55 : 1,
+                            textDecoration: fullLine ? 'line-through' : 'none',
+                          }}>
+                            <span className="truncate">{item.name}</span>
+                            {added > 0 && <AddedTag count={added} />}
+                          </span>
+                          <span className="flex items-center gap-2 shrink-0">
+                            {canEdit && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  if (isRemoved || removableMax > 0) toggleUnavailable(id, itemId, isRemoved ? qty : removableMax);
+                                }}
+                                disabled={!isRemoved && removableMax <= 0}
+                                title={isRemoved
+                                  ? 'Put these units back on the order'
+                                  : (removableMax <= 0 ? 'At least one unit must stay on the order' : 'Mark as not available — the customer is told on WhatsApp')}
+                                className="gl-btn gl-btn-sm"
+                                style={{
+                                  height: 24, padding: '0 8px', fontSize: 9, fontWeight: 800, letterSpacing: '.06em', textTransform: 'uppercase',
+                                  ...(isRemoved
+                                    ? { background: '#16a34a', color: '#ffffff', borderColor: 'transparent' }
+                                    : { background: 'var(--gl-error-soft)', color: '#b91c1c', borderColor: 'rgba(220,38,38,.3)' }),
+                                }}
+                              >
+                                {isRemoved ? 'Undo' : 'Not available'}
+                              </button>
+                            )}
+                            <span style={{ fontSize: 13, fontWeight: 800, color: 'var(--gl-accent-hover)', opacity: fullLine ? 0.55 : 1 }}>×{qty}</span>
+                          </span>
+                        </div>
+                        {isRemoved && canEdit && (
+                          <div className="flex items-center justify-between gap-2"
+                            onClick={(e) => e.stopPropagation()}
+                            style={{
+                              marginTop: 4, padding: '4px 8px', borderRadius: 'var(--gl-r-sm)',
+                              background: 'var(--gl-error-soft)', border: '1px solid rgba(220,38,38,.2)',
+                            }}>
+                            <span style={{ fontSize: 9, fontWeight: 800, letterSpacing: '.06em', textTransform: 'uppercase', color: '#b91c1c' }}>
+                              Remove quantity
+                            </span>
+                            <span className="flex items-center gap-1.5">
+                              <button type="button"
+                                aria-label={`Remove one less ${item.name}`}
+                                disabled={marked <= 1 || removableMax <= 0}
+                                onClick={() => setRemovalQty(id, itemId, marked - 1, removableMax)}
+                                className="gl-btn gl-btn-sm"
+                                style={{ width: 22, height: 22, padding: 0, justifyContent: 'center', fontSize: 13, fontWeight: 900, opacity: marked <= 1 ? 0.4 : 1 }}>−</button>
+                              <span style={{ minWidth: 14, textAlign: 'center', fontSize: 12, fontWeight: 800, color: '#b91c1c' }}>{marked}</span>
+                              <button type="button"
+                                aria-label={`Remove one more ${item.name}`}
+                                disabled={marked >= removableMax}
+                                onClick={() => setRemovalQty(id, itemId, marked + 1, removableMax)}
+                                className="gl-btn gl-btn-sm"
+                                style={{ width: 22, height: 22, padding: 0, justifyContent: 'center', fontSize: 13, fontWeight: 900, opacity: marked >= removableMax ? 0.4 : 1 }}>+</button>
+                              <span style={{ fontSize: 9, fontWeight: 700, color: 'var(--gl-ink-faint)' }}>of {qty}</span>
+                            </span>
+                          </div>
+                        )}
                       </div>
                     );
                   })}
+                  {(ord.removed_items || []).length > 0 && (
+                    <p style={{ fontSize: 10, fontWeight: 700, color: '#b91c1c', paddingTop: 2 }}>
+                      Earlier removed: {(ord.removed_items || []).map((r) => `${r.name} ×${r.quantity}`).join(', ')}
+                    </p>
+                  )}
                   <p className="flex items-center gap-1 group-hover/items:text-primary transition-colors"
                     style={{ paddingTop: 4, fontSize: 9, fontWeight: 800, letterSpacing: '.08em', textTransform: 'uppercase', color: 'var(--gl-ink-faint)' }}>
                     <Eye size={10} /> Tap for item details
@@ -1730,17 +1882,18 @@ const ChefKitchenModule = ({ orders, updateOrderStatus, ingredients, onEstimate,
                       </div>
                     );
                     const minutes = prepMinutesFor(id);
-                    const removedIds = removedByOrder[id] || [];
-                    const itemCount = (ord.items || []).length;
+                    const removedMap = removedByOrder[id] || {};
+                    const removedLines = Object.values(removedMap).filter((qty) => Number(qty) > 0).length;
+                    const removedUnits = Object.values(removedMap).reduce((sum, qty) => sum + Math.max(0, Math.trunc(Number(qty) || 0)), 0);
                     return (
                       <div className="space-y-3">
-                        {removedIds.length > 0 && (
+                        {removedUnits > 0 && (
                           <div style={{
                             fontSize: 10, fontWeight: 700, lineHeight: 1.5,
                             background: 'var(--gl-error-soft)', border: '1px solid rgba(220,38,38,.26)',
                             color: '#b91c1c', borderRadius: 'var(--gl-r-sm)', padding: '8px 10px',
                           }}>
-                            {removedIds.length} of {itemCount} item{removedIds.length === 1 ? '' : 's'} will be removed as not available — the customer gets a WhatsApp message about it.
+                            {removedUnits} unit{removedUnits === 1 ? '' : 's'} from {removedLines} item{removedLines === 1 ? '' : 's'} will be removed as not available — the customer gets a WhatsApp message about it.
                           </div>
                         )}
                         <div style={{
@@ -1987,16 +2140,27 @@ const ChefOrderHistory = ({ user, allOrders }) => {
                 style={{ background: 'var(--gl-surface-sunken)', border: '1px solid var(--gl-line)', borderRadius: 'var(--gl-r-md)', padding: '10px 12px' }}>
                 <p style={{ fontSize: 9, fontWeight: 800, letterSpacing: '.07em', textTransform: 'uppercase', color: 'var(--gl-ink-faint)', marginBottom: 7 }}>Items prepared</p>
                 <div className="space-y-1.5">
-                  {(ord.items || []).map((item, i) => (
-                    <div key={i} className="flex justify-between items-center" style={{ fontSize: 13, gap: 12 }}>
-                      <span className="truncate" style={{ color: 'var(--gl-ink)' }}>{item.name}</span>
-                      <div className="flex items-center shrink-0" style={{ gap: 10 }}>
-                        <span style={{ fontWeight: 800, color: 'var(--gl-accent-hover)' }}>×{item.quantity}</span>
-                        <span style={{ fontSize: 11, color: 'var(--gl-ink-muted)' }}>₹{((item.unit_price || item.price || 0) * item.quantity).toFixed(2)}</span>
+                  {(ord.items || []).map((item, i) => {
+                    const added = Math.min(item.quantity || 1, Math.max(0, Number(item.added_quantity) || 0));
+                    return (
+                      <div key={i} className="flex justify-between items-center" style={{ fontSize: 13, gap: 12 }}>
+                        <span className="flex items-center gap-1.5 min-w-0" style={{ color: 'var(--gl-ink)' }}>
+                          <span className="truncate">{item.name}</span>
+                          {added > 0 && <AddedTag count={added} />}
+                        </span>
+                        <div className="flex items-center shrink-0" style={{ gap: 10 }}>
+                          <span style={{ fontWeight: 800, color: 'var(--gl-accent-hover)' }}>×{item.quantity}</span>
+                          <span style={{ fontSize: 11, color: 'var(--gl-ink-muted)' }}>₹{((item.unit_price || item.price || 0) * item.quantity).toFixed(2)}</span>
+                        </div>
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
+                {(ord.removed_items || []).length > 0 && (
+                  <div style={{ marginTop: 10 }}>
+                    <RemovedItemsList removed={ord.removed_items} dense />
+                  </div>
+                )}
                 <p className="flex items-center gap-1 group-hover/items:text-[color:var(--gl-accent)] transition-colors"
                   style={{ fontSize: 9, fontWeight: 800, letterSpacing: '.06em', textTransform: 'uppercase', color: 'var(--gl-ink-faint)', paddingTop: 7 }}>
                   <Eye size={10} /> View order details
@@ -2535,16 +2699,27 @@ const WaiterMyOrders = ({ user, allOrders, waiterTableNumbers }) => {
                       style={{ overflow: 'hidden', borderTop: '1px solid var(--gl-line)' }}>
                       <div style={{ padding: '14px 20px', background: 'var(--gl-surface-sunken)' }}>
                         <p className="gl-eyebrow" style={{ color: 'var(--gl-ink-faint)', marginBottom: 10 }}>Order items</p>
-                        {(ord.items || []).map((item, i) => (
-                          <div key={i} className="flex justify-between items-center"
-                            style={{ fontSize: 13, padding: '6px 0', borderTop: i === 0 ? 'none' : '1px solid var(--gl-line)' }}>
-                            <span className="truncate" style={{ color: 'var(--gl-ink)' }}>{item.name}</span>
-                            <div className="flex items-center shrink-0" style={{ gap: 12 }}>
-                              <span style={{ fontWeight: 800, color: 'var(--gl-accent-hover)' }}>×{item.quantity}</span>
-                              <span style={{ fontSize: 11, color: 'var(--gl-ink-muted)', fontVariantNumeric: 'tabular-nums' }}>₹{((item.unit_price || item.price || 0) * item.quantity).toFixed(0)}</span>
+                        {(ord.items || []).map((item, i) => {
+                          const added = Math.min(item.quantity || 1, Math.max(0, Number(item.added_quantity) || 0));
+                          return (
+                            <div key={i} className="flex justify-between items-center"
+                              style={{ fontSize: 13, padding: '6px 0', borderTop: i === 0 ? 'none' : '1px solid var(--gl-line)' }}>
+                              <span className="flex items-center gap-1.5 min-w-0" style={{ color: 'var(--gl-ink)' }}>
+                                <span className="truncate">{item.name}</span>
+                                {added > 0 && <AddedTag count={added} />}
+                              </span>
+                              <div className="flex items-center shrink-0" style={{ gap: 12 }}>
+                                <span style={{ fontWeight: 800, color: 'var(--gl-accent-hover)' }}>×{item.quantity}</span>
+                                <span style={{ fontSize: 11, color: 'var(--gl-ink-muted)', fontVariantNumeric: 'tabular-nums' }}>₹{((item.unit_price || item.price || 0) * item.quantity).toFixed(0)}</span>
+                              </div>
                             </div>
+                          );
+                        })}
+                        {(ord.removed_items || []).length > 0 && (
+                          <div style={{ marginTop: 10 }}>
+                            <RemovedItemsList removed={ord.removed_items} dense />
                           </div>
-                        ))}
+                        )}
                         <div className="flex justify-between" style={{ paddingTop: 10, marginTop: 4, borderTop: '1px solid var(--gl-line)', fontSize: 14, fontWeight: 800 }}>
                           <span style={{ color: 'var(--gl-ink-muted)' }}>Total</span>
                           <span style={{ color: 'var(--gl-ink-strong)', fontVariantNumeric: 'tabular-nums' }}>₹{(ord.total || 0).toFixed(0)}</span>

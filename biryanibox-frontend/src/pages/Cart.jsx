@@ -246,14 +246,36 @@ const LiveOrderTracker = ({ orderId, orderNumber, placedItems, grandTotal, newCo
 
                 {/* Items summary */}
                 <div className="bg-white/5 rounded-2xl p-3 space-y-1.5">
-                  {displayItems.slice(0, 3).map((item, i) => (
-                    <div key={i} className="flex justify-between text-xs">
-                      <span className="text-white/70">{item.name || 'Item'}</span>
-                      <span className="text-text-muted font-bold">×{item.quantity || 1}</span>
-                    </div>
-                  ))}
+                  {displayItems.slice(0, 3).map((item, i) => {
+                    const qty = item.quantity || 1;
+                    const added = Math.min(qty, Math.max(0, Number(item.added_quantity) || 0));
+                    return (
+                      <div key={i} className="flex justify-between items-center gap-2 text-xs">
+                        <span className="text-white/70 truncate flex items-center gap-1.5 min-w-0">
+                          <span className="truncate">{item.name || 'Item'}</span>
+                          {added > 0 && (
+                            <span className="px-1.5 py-0.5 rounded-full text-[8px] font-black uppercase tracking-wider bg-blue-500/20 text-blue-300 border border-blue-500/40 shrink-0">
+                              +{added} added later
+                            </span>
+                          )}
+                        </span>
+                        <span className="text-text-muted font-bold shrink-0">×{qty}</span>
+                      </div>
+                    );
+                  })}
                   {displayItems.length > 3 && (
                     <p className="text-[10px] text-text-muted">+{displayItems.length - 3} more items</p>
+                  )}
+                  {(order?.removed_items || []).length > 0 && (
+                    <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-2.5 py-2 space-y-1">
+                      <p className="text-[8px] font-black uppercase tracking-widest text-red-300">Removed — not available</p>
+                      {(order.removed_items || []).map((r, i) => (
+                        <div key={r.id || i} className="flex justify-between gap-2 text-[11px] text-red-200/80">
+                          <span className="line-through truncate">{r.name || 'Item'}</span>
+                          <span className="font-bold shrink-0">×{r.quantity || 1}</span>
+                        </div>
+                      ))}
+                    </div>
                   )}
                   <div className="border-t border-white/10 pt-1.5 flex justify-between font-black text-xs">
                     <span className="text-white/50">Total</span>
@@ -412,13 +434,35 @@ const LiveOrderTracker = ({ orderId, orderNumber, placedItems, grandTotal, newCo
             </div>
           </div>
           <div className="space-y-2">
-            {displayItems.map((item, i) => (
-              <div key={i} className="flex items-center justify-between text-sm">
-                <span className="text-white/80">{item.name || item.menu_item_id?.name || 'Item'}</span>
-                <span className="text-text-muted font-bold">×{item.quantity || 1}</span>
-              </div>
-            ))}
+            {displayItems.map((item, i) => {
+              const qty = item.quantity || 1;
+              const added = Math.min(qty, Math.max(0, Number(item.added_quantity) || 0));
+              return (
+                <div key={i} className="flex items-center justify-between gap-2 text-sm">
+                  <span className="text-white/80 truncate flex items-center gap-1.5 min-w-0">
+                    <span className="truncate">{item.name || item.menu_item_id?.name || 'Item'}</span>
+                    {added > 0 && (
+                      <span className="px-1.5 py-0.5 rounded-full text-[8px] font-black uppercase tracking-wider bg-blue-500/20 text-blue-300 border border-blue-500/40 shrink-0">
+                        +{added} added later
+                      </span>
+                    )}
+                  </span>
+                  <span className="text-text-muted font-bold shrink-0">×{qty}</span>
+                </div>
+              );
+            })}
           </div>
+          {(order?.removed_items || []).length > 0 && (
+            <div className="rounded-2xl border border-red-500/30 bg-red-500/10 p-3.5 space-y-1.5">
+              <p className="text-[9px] font-black uppercase tracking-widest text-red-300">Removed — not available</p>
+              {(order.removed_items || []).map((r, i) => (
+                <div key={r.id || i} className="flex items-center justify-between gap-2 text-xs text-red-200/80">
+                  <span className="line-through truncate">{r.name || 'Item'}</span>
+                  <span className="font-bold shrink-0">×{r.quantity || 1}</span>
+                </div>
+              ))}
+            </div>
+          )}
           <div className="border-t border-white/10 pt-4 flex items-center justify-between">
             <span className="text-white/60 font-bold text-sm">Total</span>
             <span className="text-primary font-black text-lg">₹{typeof displayTotal === 'number' ? displayTotal.toFixed(2) : '—'}</span>
@@ -857,7 +901,7 @@ const Cart = () => {
 
   // ── Contact details — name + phone required, email optional ────────────────
   // Shown right before the order is sent to the kitchen and saved with it.
-  const openContactForm = () => {
+  const openContactForm = async () => {
     if (cart.length === 0) return;
     setOrderError('');
 
@@ -879,9 +923,27 @@ const Cart = () => {
       const key = user ? `bb_contact_${user._id || user.id || 'member'}` : 'bb_guest_contact';
       remembered = JSON.parse(localStorage.getItem(key) || '{}') || {};
     } catch { remembered = {}; }
-    setContactName(user?.name || remembered.name || '');
-    setContactPhone(user?.phone || remembered.phone || '');
-    setContactEmail(user?.email || remembered.email || '');
+    const prefill = {
+      name: user?.name || remembered.name || '',
+      phone: user?.phone || remembered.phone || '',
+      email: user?.email || remembered.email || '',
+    };
+
+    // Adding to an existing order from the WhatsApp link: the details were
+    // already given on the first order, so skip the form — reuse the saved
+    // ones (the server borrows them from the order when this device has none).
+    if (activeAddToOrder) {
+      setContactName(prefill.name);
+      setContactPhone(prefill.phone);
+      setContactEmail(prefill.email);
+      setContactError('');
+      await placeOrder(prefill);
+      return;
+    }
+
+    setContactName(prefill.name);
+    setContactPhone(prefill.phone);
+    setContactEmail(prefill.email);
     setContactError('');
     setShowContact(true);
   };
@@ -1201,7 +1263,7 @@ const Cart = () => {
               <div className="flex items-start gap-2.5 rounded-2xl border border-amber-400/40 bg-amber-400/10 px-4 py-3 text-xs font-bold text-amber-200" role="status">
                 <Plus size={15} className="mt-px shrink-0" />
                 <span>
-                  Adding to your existing order{selectedTable ? ` at ${selectedTable}` : (tableSession ? ` at Table ${tableSession}` : '')} — these items go to the same table and same bill.
+                  Adding to your existing order{selectedTable ? ` at ${selectedTable}` : (tableSession ? ` at Table ${tableSession}` : '')} — these items go to the same table and same bill. Your details from the first order are reused, so there is nothing to fill in again.
                 </span>
               </div>
             )}

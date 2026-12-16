@@ -446,12 +446,14 @@ export const dashboardAPI = {
 
 // ── NORMALIZE HELPERS ─────────────────────────────────────────────
 const normalizeOrderItem = (item) => ({
-  _id:          item._id,
+  _id:          item._id || item.id,
   menu_item_id: item.menu_item_id?._id || item.menu_item_id,
   name:         item.name || item.menu_item_id?.name || 'Unknown Item',
   category:     item.category || item.menu_item_id?.category || '',
   image_url:    item.image_url || item.menu_item_id?.image_url || '',
   quantity:     item.quantity,
+  // Units that arrived via a later add-on (WhatsApp "Add Items")
+  added_quantity: Number(item.added_quantity) || 0,
   unit_price:   item.unit_price,
   price:        item.price || item.unit_price,
 });
@@ -461,6 +463,8 @@ export const normalizeOrder = (order) => ({
   _id:                       order._id,
   order_number:              order.order_number,
   items:                     (order.items || []).map(normalizeOrderItem),
+  // Lines the kitchen took off as not available (kept on the order as history)
+  removed_items:             Array.isArray(order.removed_items) ? order.removed_items : [],
   total:                     order.total,
   table:                     order.table_number,
   table_number:              order.table_number,

@@ -195,12 +195,39 @@ const LiveOrderCard = ({ order, onRefresh }) => {
           </span>
         </div>
         <div className="space-y-1.5 mb-4">
-          {(order.items || []).map((item, i) => (
-            <div key={i} className="flex justify-between items-center text-sm">
-              <span className="text-white/80">{item.name || item.menu_item_id?.name || 'Item'}</span>
-              <span className="text-text-muted text-xs">×{item.quantity}</span>
+          {(order.items || []).map((item, i) => {
+            const qty = Math.max(1, Number(item.quantity) || 1);
+            const added = Math.min(qty, Math.max(0, Number(item.added_quantity) || 0));
+            return (
+              <div key={i} className="flex justify-between items-center text-sm gap-2"
+                style={added > 0 ? { background: 'rgba(59,130,246,.10)', borderRadius: 8, padding: '4px 8px', boxShadow: 'inset 3px 0 0 #3b82f6' } : undefined}>
+                <span className="text-white/80 flex items-center gap-1.5 min-w-0">
+                  <span className="truncate">{item.name || item.menu_item_id?.name || 'Item'}</span>
+                  {added > 0 && (
+                    <span className="shrink-0 text-[8px] font-black uppercase tracking-wider px-1.5 py-0.5 rounded-full bg-blue-500/20 text-blue-300 border border-blue-500/30">
+                      +{added} added later
+                    </span>
+                  )}
+                </span>
+                <span className="text-text-muted text-xs shrink-0">
+                  ×{qty}{added > 0 && added < qty ? ` (${qty - added} original + ${added} added)` : ''}
+                </span>
+              </div>
+            );
+          })}
+          {(order.removed_items || []).length > 0 && (
+            <div className="mt-2 rounded-xl border border-red-500/25 bg-red-500/10 px-3 py-2">
+              <p className="text-[9px] font-black uppercase tracking-widest text-red-300 mb-1">
+                Removed — not available ({order.removed_items.reduce((s, r) => s + (Number(r.quantity) || 0), 0)})
+              </p>
+              {order.removed_items.map((r, i) => (
+                <div key={r.id || i} className="flex justify-between items-center text-xs gap-2">
+                  <span className="text-red-300/80 line-through truncate">{r.name || 'Item'}</span>
+                  <span className="text-red-300 shrink-0 font-bold">×{Number(r.quantity) || 1}</span>
+                </div>
+              ))}
             </div>
-          ))}
+          )}
         </div>
         <div className="flex justify-between items-center border-t border-white/10 pt-3">
           <span className="text-text-muted text-sm font-bold">Total</span>
@@ -1113,6 +1140,21 @@ const OrderHistory = () => {
                       {(order.items || []).slice(0, 2).map(i => i.name || i.menu_item_id?.name).filter(Boolean).join(', ') || 'Order'}
                       {(order.items || []).length > 2 && ` +${(order.items || []).length - 2} more`}
                     </p>
+                    {((order.items || []).some(i => Number(i.added_quantity) > 0) || (order.removed_items || []).length > 0) && (
+                      <p className="text-[10px] text-text-muted/80 mb-1">
+                        {(order.items || []).some(i => Number(i.added_quantity) > 0) && (
+                          <span className="text-blue-300">
+                            +{(order.items || []).reduce((s, i) => s + Math.max(0, Number(i.added_quantity) || 0), 0)} added later
+                          </span>
+                        )}
+                        {(order.items || []).some(i => Number(i.added_quantity) > 0) && (order.removed_items || []).length > 0 && ' · '}
+                        {(order.removed_items || []).length > 0 && (
+                          <span className="text-red-300">
+                            −{(order.removed_items || []).reduce((s, r) => s + (Number(r.quantity) || 0), 0)} removed
+                          </span>
+                        )}
+                      </p>
+                    )}
                     <p className="text-xs text-text-muted uppercase tracking-widest">
                       {new Date(order.created_at).toLocaleDateString('en-US', { day: 'numeric', month: 'short', year: 'numeric' })}
                       {order.order_number && ` · ${order.order_number}`}

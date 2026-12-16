@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { AlertCircle, Loader, PencilLine, Timer, Trash2 } from 'lucide-react';
 import { ordersAPI } from '../services/api';
 
@@ -25,16 +25,15 @@ const CancelWindow = ({ order, onDone, className = '' }) => {
 
   const [now, setNow] = useState(() => Date.now());
   const [busy, setBusy] = useState(null);        // 'change' | 'cancel' while the request runs
-  const [confirming, setConfirming] = useState(false);
+  // Cancel asks for an explicit confirmation (Keep order / Yes, cancel) instead
+  // of a vague two-tap toggle.
+  const [confirmOpen, setConfirmOpen] = useState(false);
   const [error, setError] = useState('');
-  const confirmTimer = useRef(null);
 
   useEffect(() => {
     const id = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(id);
   }, []);
-
-  useEffect(() => () => clearTimeout(confirmTimer.current), []);
 
   const secondsLeft = Math.max(0, Math.ceil((deadlineMs - now) / 1000));
   const paid = ['paid', 'refunded'].includes(order?.payment_status);
@@ -52,23 +51,31 @@ const CancelWindow = ({ order, onDone, className = '' }) => {
     } catch (err) {
       setError(err?.message || 'Could not cancel this order — please talk to our staff.');
       setBusy(null);
-      setConfirming(false);
+      setConfirmOpen(false);
     }
   };
 
-  const handleChange = () => run('change');
+  const handleChange = () => {
+    setConfirmOpen(false);
+    setError('');
+    run('change');
+  };
 
-  // Two taps, no modal: an accidental tap must never cancel a real order.
-  const handleCancel = () => {
+  const handleCancelAsk = () => {
     if (busy) return;
-    if (!confirming) {
-      setConfirming(true);
-      clearTimeout(confirmTimer.current);
-      confirmTimer.current = setTimeout(() => setConfirming(false), 4000);
-      return;
-    }
-    clearTimeout(confirmTimer.current);
+    setError('');
+    setConfirmOpen(true);
+  };
+
+  const handleCancelConfirm = () => {
+    if (busy) return;
     run('cancel');
+  };
+
+  const handleCancelKeep = () => {
+    if (busy) return;
+    setConfirmOpen(false);
+    setError('');
   };
 
   const pct = Math.max(0, Math.min(100, Math.round((secondsLeft / windowSeconds) * 100)));
@@ -110,29 +117,59 @@ const CancelWindow = ({ order, onDone, className = '' }) => {
         </p>
       )}
 
-      <div className="mt-3 grid grid-cols-2 gap-2">
-        <button
-          type="button"
-          onClick={handleChange}
-          disabled={!!busy}
-          className="flex items-center justify-center gap-1.5 rounded-xl border border-white/15 bg-white/5 py-2.5 text-[10px] font-black uppercase tracking-widest text-white transition-all hover:border-amber-400/60 hover:bg-amber-500/10 disabled:opacity-50"
-        >
-          {busy === 'change' ? <Loader size={13} className="animate-spin" /> : <PencilLine size={13} />}
-          Change order
-        </button>
-        <button
-          type="button"
-          onClick={handleCancel}
-          disabled={!!busy}
-          className={`flex items-center justify-center gap-1.5 rounded-xl border py-2.5 text-[10px] font-black uppercase tracking-widest transition-all disabled:opacity-50 ${
-            confirming
-              ? 'border-red-500/70 bg-red-500/25 text-red-200'
-              : 'border-red-500/40 bg-red-500/10 text-red-300 hover:bg-red-500/20'
-          }`}
-        >
-          {busy === 'cancel' ? <Loader size={13} className="animate-spin" /> : <Trash2 size={13} />}
-          {confirming ? 'Tap to confirm' : 'Cancel order'}
-        </button>
+      <div className="mt-3">
+        {confirmOpen ? (
+          <div
+            role="alertdialog"
+            aria-label="Confirm cancel order"
+            className="rounded-xl border border-red-500/50 bg-red-500/15 p-3"
+          >
+            <p className="text-xs font-black text-red-200">Cancel this order?</p>
+            <p className="mt-1 text-[11px] font-semibold leading-snug text-white/60">
+              The kitchen has not started cooking — nothing will be charged. This cannot be undone.
+            </p>
+            <div className="mt-2.5 grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={handleCancelKeep}
+                disabled={!!busy}
+                className="rounded-xl border border-white/15 bg-white/5 py-2.5 text-[10px] font-black uppercase tracking-widest text-white transition-all hover:bg-white/10 disabled:opacity-50"
+              >
+                Keep order
+              </button>
+              <button
+                type="button"
+                onClick={handleCancelConfirm}
+                disabled={!!busy}
+                className="flex items-center justify-center gap-1.5 rounded-xl border border-red-500/60 bg-red-500/25 py-2.5 text-[10px] font-black uppercase tracking-widest text-red-100 transition-all hover:bg-red-500/40 disabled:opacity-50"
+              >
+                {busy === 'cancel' ? <Loader size={13} className="animate-spin" /> : <Trash2 size={13} />}
+                {busy === 'cancel' ? 'Cancelling…' : 'Yes, cancel'}
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={handleChange}
+              disabled={!!busy}
+              className="flex items-center justify-center gap-1.5 rounded-xl border border-white/15 bg-white/5 py-2.5 text-[10px] font-black uppercase tracking-widest text-white transition-all hover:border-amber-400/60 hover:bg-amber-500/10 disabled:opacity-50"
+            >
+              {busy === 'change' ? <Loader size={13} className="animate-spin" /> : <PencilLine size={13} />}
+              Change order
+            </button>
+            <button
+              type="button"
+              onClick={handleCancelAsk}
+              disabled={!!busy}
+              className="flex items-center justify-center gap-1.5 rounded-xl border border-red-500/40 bg-red-500/10 py-2.5 text-[10px] font-black uppercase tracking-widest text-red-300 transition-all hover:bg-red-500/20 disabled:opacity-50"
+            >
+              {busy === 'cancel' ? <Loader size={13} className="animate-spin" /> : <Trash2 size={13} />}
+              Cancel order
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );

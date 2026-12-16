@@ -105,14 +105,14 @@ const STATUS_TO_STEP = DINEIN_STATUS_STEP;
 
 // ── Live Order Tracker ─────────────────────────────────────────────────────────
 // inline=true → compact banner inside cart page; inline=false → full-page view
-const LiveOrderTracker = ({ orderId, orderNumber, placedItems, grandTotal, newCoupon, onNewOrder, orderType, knockBell = true, inline = false, onGoToBooking, guest = false, onOrderChanged }) => {
+const LiveOrderTracker = ({ orderId, orderNumber, placedItems, grandTotal, newCoupon, onNewOrder, orderType, knockBell = true, inline = false, onGoToBooking, guest = false, onOrderChanged, initialOrder = null }) => {
   const navigate  = useNavigate();
   const { tableNumber } = useCart();
   // Keep a scanned table session alive so "Back to Menu" returns to /?table=N
   const menuHref = String(tableNumber || '').trim()
     ? `/?table=${encodeURIComponent(String(tableNumber).trim())}`
     : '/';
-  const [order,      setOrder]      = useState(null);
+  const [order,      setOrder]      = useState(initialOrder);
   const [refreshing, setRefreshing] = useState(false);
   const [lastRefresh,setLastRefresh]= useState(new Date());
   const [collapsed,  setCollapsed]  = useState(false);
@@ -700,6 +700,9 @@ const Cart = () => {
   // Online payment state for the just-placed order (card / UPI only)
   const [paying,           setPaying]           = useState(false);
   const [placedPayment,    setPlacedPayment]    = useState(null); // { status, method, amount, message }
+  // Cancelled order handed straight to the tracker so it opens in its cancelled
+  // state instead of flashing the pending steps while the first poll answers.
+  const [cancelledSeed,    setCancelledSeed]    = useState(null);
   // Set after "Change order" puts the cancelled order's lines back in the cart.
   const [changeNotice,     setChangeNotice]     = useState('');
 
@@ -924,10 +927,13 @@ const Cart = () => {
       email: user?.email || remembered.email || '',
     };
 
-    // Adding to an existing order from the WhatsApp link: the details were
-    // already given on the first order, so skip the form — reuse the saved
-    // ones (the server borrows them from the order when this device has none).
-    if (activeAddToOrder) {
+    // The details were already given on the first order — for an add-on from
+    // the WhatsApp link, for "Change order" (which puts the same lines back in
+    // the cart) and for any repeat order from this device. Skip the form and
+    // place straight away: the server borrows contact from the add-on order
+    // when this device has nothing stored, and the saved details are reused
+    // otherwise.
+    if (activeAddToOrder || (prefill.name && prefill.phone)) {
       setContactName(prefill.name);
       setContactPhone(prefill.phone);
       setContactEmail(prefill.email);
@@ -1107,6 +1113,7 @@ const Cart = () => {
         ? Number(pricingData.distanceKm)
         : null);
       saveActiveOrder({ orderId, orderNum, items: snapshot, total: grandTotal, placedAt: Date.now() });
+      setCancelledSeed(null);
       clearCart();
       // The add-on is done — stop merging future carts into that same bill.
       if (activeAddToOrder) { clearAddToOrder(); setAddToOrder(null); }
@@ -1146,6 +1153,7 @@ const Cart = () => {
     setPlacedOrderType('dinein'); setPlacedKnockBell(true); setPickupExtraItems('');
     setPlacedCreatedAt(null); setPlacedEtaMinutes(null); setPlacedDistanceKm(null);
     setPlacedPayment(null); setPaying(false);
+    setCancelledSeed(null);
     setChangeNotice('');
   };
 
@@ -1176,6 +1184,21 @@ const Cart = () => {
   // falls through to the tracker, which renders the cancelled state.
   const handleOrderChanged = async (mode, data) => {
     if (mode !== 'change') {
+      // Hand the cancelled order to the tracker right away so the customer sees
+      // "cancelled" on the first frame, not the pending steps.
+      const seed = data && (data._id || data.order_number)
+        ? { ...data, status: 'cancelled', can_cancel: false }
+        : {
+            _id: placedOrderId,
+            order_number: placedOrderNum,
+            status: 'cancelled',
+            order_type: placedOrderType === 'dinein' ? 'dine-in' : placedOrderType,
+            total: placedTotal,
+            items: placedItemsSnap,
+            created_at: placedCreatedAt,
+            can_cancel: false,
+          };
+      setCancelledSeed(seed);
       setShowSuccess(false);
       setShowTracker(true);
       return;
@@ -1216,7 +1239,7 @@ const Cart = () => {
         placedItems={placedItemsSnap} grandTotal={placedTotal}
         newCoupon={newCoupon} onNewOrder={handleNewOrder}
         orderType={placedOrderType} knockBell={placedKnockBell} guest={isGuest}
-        onOrderChanged={handleOrderChanged} />
+        onOrderChanged={handleOrderChanged} initialOrder={cancelledSeed} />
     );
   }
 
@@ -1317,6 +1340,7 @@ const Cart = () => {
                 onGoToBooking={handleGoToBooking}
                 guest={isGuest}
                 onOrderChanged={handleOrderChanged}
+                initialOrder={cancelledSeed}
               />
             )}
 

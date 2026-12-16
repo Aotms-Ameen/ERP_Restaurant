@@ -256,10 +256,12 @@ const NotificationBell = ({ userId, role, onOpenKitchen, onOpenOrders }) => {
   const bellRef = useRef(null);
 
   // Which unread notifications raise an ERP popup for this role:
-  // chef → new order in kitchen; waiter → order ready to serve / dispatch.
+  // chef → new / added items order in kitchen, or a customer change/cancel
+  // inside the 2-minute window; waiter → order ready to serve / dispatch.
   const getPopupKind = useCallback((n) => {
     if (!n || n.is_read) return null;
     if (role === 'chef' && n.type === 'new_order') return 'kitchen';
+    if (role === 'chef' && n.type === 'order_cancelled') return 'cancelled';
     if (role === 'waiter' && n.type === 'order_ready') return 'ready';
     return null;
   }, [role]);
@@ -362,7 +364,9 @@ const NotificationBell = ({ userId, role, onOpenKitchen, onOpenOrders }) => {
   };
 
   const popup = popupQueue[0] || null;
-  const isReadyPopup = popup ? getPopupKind({ ...popup, is_read: false }) === 'ready' : false;
+  const popupKind = popup ? getPopupKind({ ...popup, is_read: false }) : null;
+  const isReadyPopup = popupKind === 'ready';
+  const isCancelledPopup = popupKind === 'cancelled';
   const dismissPopup = () => setPopupQueue(q => q.slice(1));
   const openAlertFromPopup = () => {
     if (popup) markOne(popup._id);
@@ -371,11 +375,12 @@ const NotificationBell = ({ userId, role, onOpenKitchen, onOpenOrders }) => {
     // stack the remaining alerts after this one.
     setPopupQueue([]);
     setOpen(false);
+    if (isCancelledPopup) return; // the order is gone from the queue — nothing to open
     if (isReadyPopup) onOpenOrders?.(orderNumber);
     else onOpenKitchen?.(orderNumber);
   };
 
-  const NOTIF_ICON = { new_order: '🛒', order_ready: '✅', cooking: '🔥', delivery: '🚴', reservation: '📅', catering: '🍽️', info: '🔔' };
+  const NOTIF_ICON = { new_order: '🛒', order_cancelled: '🚫', order_ready: '✅', cooking: '🔥', delivery: '🚴', reservation: '📅', catering: '🍽️', info: '🔔' };
 
   return (
     <>
@@ -431,20 +436,21 @@ const NotificationBell = ({ userId, role, onOpenKitchen, onOpenOrders }) => {
         )}
       </AnimatePresence>
     </div>
-    {/* Role alert popup — chef (new order) / waiter (order ready). Stays
-        until opened or dismissed; the notification itself remains in the bell. */}
+    {/* Role alert popup — chef (new order / added items / customer change or
+        cancel) / waiter (order ready). Stays until opened or dismissed; the
+        notification itself remains in the bell. */}
     <AnimatePresence>
       {popup && (
         <MotionDiv key={popup._id}
           initial={{ opacity: 0, y: -12, scale: 0.96 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: -12, scale: 0.96 }}
           role="alert"
-          className={`fixed right-4 top-20 sm:right-6 sm:top-24 w-[calc(100vw-2rem)] max-w-sm bg-white border-2 rounded-3xl shadow-2xl z-[10000] overflow-hidden ${isReadyPopup ? 'border-emerald-300' : 'border-amber-300'}`}>
-          <div className={`h-1.5 bg-gradient-to-r ${isReadyPopup ? 'from-emerald-500 via-green-500 to-emerald-500' : 'from-amber-500 via-orange-500 to-amber-500'}`} />
+          className={`fixed right-4 top-20 sm:right-6 sm:top-24 w-[calc(100vw-2rem)] max-w-sm bg-white border-2 rounded-3xl shadow-2xl z-[10000] overflow-hidden ${isReadyPopup ? 'border-emerald-300' : isCancelledPopup ? 'border-red-300' : 'border-amber-300'}`}>
+          <div className={`h-1.5 bg-gradient-to-r ${isReadyPopup ? 'from-emerald-500 via-green-500 to-emerald-500' : isCancelledPopup ? 'from-red-500 via-rose-500 to-red-500' : 'from-amber-500 via-orange-500 to-amber-500'}`} />
           <div className="p-5">
             <div className="flex items-start gap-3">
-              <div className={`w-11 h-11 rounded-2xl border flex items-center justify-center text-xl shrink-0 ${isReadyPopup ? 'bg-emerald-50 border-emerald-200' : 'bg-amber-50 border-amber-200'}`}>{isReadyPopup ? '✅' : '👨‍🍳'}</div>
+              <div className={`w-11 h-11 rounded-2xl border flex items-center justify-center text-xl shrink-0 ${isReadyPopup ? 'bg-emerald-50 border-emerald-200' : isCancelledPopup ? 'bg-red-50 border-red-200' : 'bg-amber-50 border-amber-200'}`}>{isReadyPopup ? '✅' : isCancelledPopup ? '🚫' : '👨‍🍳'}</div>
               <div className="flex-1 min-w-0">
-                <p className={`text-[10px] font-black uppercase tracking-widest ${isReadyPopup ? 'text-emerald-600' : 'text-amber-600'}`}>{isReadyPopup ? 'Order Ready Alert' : 'Kitchen Alert'}</p>
+                <p className={`text-[10px] font-black uppercase tracking-widest ${isReadyPopup ? 'text-emerald-600' : isCancelledPopup ? 'text-red-600' : 'text-amber-600'}`}>{isReadyPopup ? 'Order Ready Alert' : isCancelledPopup ? 'Customer Order Update' : 'Kitchen Alert'}</p>
                 <p className="text-sm font-black text-slate-900 mt-0.5">{popup.title}</p>
                 <p className="text-xs text-slate-600 mt-1 leading-relaxed">{popup.message}</p>
                 <p className="text-[10px] text-slate-400 mt-1.5">{new Date(popup.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</p>
@@ -456,8 +462,8 @@ const NotificationBell = ({ userId, role, onOpenKitchen, onOpenOrders }) => {
             </div>
             <div className="flex items-center gap-2 mt-4">
               <button onClick={openAlertFromPopup}
-                className={`flex-1 h-10 rounded-xl bg-gradient-to-r text-white text-xs font-black uppercase tracking-wider flex items-center justify-center gap-1.5 shadow-md transition-all ${isReadyPopup ? 'from-emerald-500 to-green-600 shadow-emerald-500/25 hover:from-emerald-600 hover:to-green-700' : 'from-amber-500 to-orange-500 shadow-amber-500/25 hover:from-amber-600 hover:to-orange-600'}`}>
-                {isReadyPopup ? <><Bell size={15} /> Open Orders</> : <><ChefHat size={15} /> Open My Kitchen</>}
+                className={`flex-1 h-10 rounded-xl bg-gradient-to-r text-white text-xs font-black uppercase tracking-wider flex items-center justify-center gap-1.5 shadow-md transition-all ${isReadyPopup ? 'from-emerald-500 to-green-600 shadow-emerald-500/25 hover:from-emerald-600 hover:to-green-700' : isCancelledPopup ? 'from-rose-500 to-red-600 shadow-red-500/25 hover:from-rose-600 hover:to-red-700' : 'from-amber-500 to-orange-500 shadow-amber-500/25 hover:from-amber-600 hover:to-orange-600'}`}>
+                {isCancelledPopup ? <><CheckCircle2 size={15} /> Got it</> : isReadyPopup ? <><Bell size={15} /> Open Orders</> : <><ChefHat size={15} /> Open My Kitchen</>}
               </button>
               <button onClick={dismissPopup}
                 className="h-10 px-4 rounded-xl bg-slate-100 text-slate-600 text-xs font-bold hover:bg-slate-200 transition-all">
@@ -1055,6 +1061,8 @@ const OrderTable = ({ orders, user, onStatusUpdate, onConfirmOrder, onDelete, st
   const managerStatuses  = ['dispatched', 'served', 'paid', 'cancelled'];
   // Tap an order's items to inspect the full order card
   const [detailOrder, setDetailOrder] = useState(null);
+  // Order waiting for the "Mark Completed" confirmation (pending / cooking → paid)
+  const [completeTarget, setCompleteTarget] = useState(null);
   // Row called out after opening an "Order Ready" alert from the bell
   const [highlightOrderId, setHighlightOrderId] = useState(null);
   const handledFocusRef = useRef(null);
@@ -1173,6 +1181,19 @@ const OrderTable = ({ orders, user, onStatusUpdate, onConfirmOrder, onDelete, st
       return managerStatuses.includes(next);
     }
     return false;
+  };
+
+  // Kitchen shortcut: chef / manager / owner can close a pending or cooking
+  // order straight to Paid ("completed") without walking the remaining steps.
+  const canDirectComplete = (order) => {
+    if (!['pending', 'start_cooking'].includes(order.status)) return false;
+    if (!['chef', 'manager', 'owner'].includes(user.role)) return false;
+    if (user.role === 'chef') {
+      const ordChefId = order.chef_id?._id || order.chef_id;
+      const myId = user._id || user.id;
+      if (ordChefId && String(ordChefId) !== String(myId)) return false;
+    }
+    return true;
   };
 
   // Button labels per next status
@@ -1426,6 +1447,14 @@ const OrderTable = ({ orders, user, onStatusUpdate, onConfirmOrder, onDelete, st
                         </button>
                       );
                     })()}
+                    {/* Kitchen shortcut: close pending / cooking order as completed (Paid) */}
+                    {canDirectComplete(ord) && (
+                      <button onClick={() => setCompleteTarget(ord)}
+                        title="Mark this order as completed (closes it as Paid)"
+                        className="px-2.5 py-1 rounded-lg text-[9px] font-black uppercase transition-all whitespace-nowrap bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-600 hover:text-white">
+                        ✓ Complete
+                      </button>
+                    )}
                     {/* Out-of-zone indicator for dine-in waiters only */}
                     {user.role === 'waiter' && !inZone && !isDeliveryWaiter && canAdvance(ord) && (
                       <span className="text-[9px] text-slate-500 px-2 py-1 bg-slate-100 rounded-lg border border-slate-200 uppercase tracking-widest">
@@ -1451,6 +1480,21 @@ const OrderTable = ({ orders, user, onStatusUpdate, onConfirmOrder, onDelete, st
         </tbody>
       </table>
       {detailOrder && <OrderDetailModal order={detailOrder} onClose={() => setDetailOrder(null)} />}
+      <ConfirmDialog
+        open={!!completeTarget}
+        danger={false}
+        title="Mark order as completed?"
+        message={`Order ${completeTarget?.order_number || ''} will be closed as Paid, removed from the kitchen queue and the table will be released.`}
+        confirmText="Mark Completed"
+        cancelText="Keep order"
+        onCancel={() => setCompleteTarget(null)}
+        onConfirm={async () => {
+          const target = completeTarget;
+          setCompleteTarget(null);
+          if (!target) return;
+          await onStatusUpdate(target._id || target.id, 'paid');
+        }}
+      />
     </div>
   );
 };
@@ -1475,6 +1519,8 @@ const ChefKitchenModule = ({ orders, updateOrderStatus, ingredients, onEstimate,
   const [removedByOrder, setRemovedByOrder] = useState({});
   const [confirmingId, setConfirmingId] = useState(null);
   const [confirmError, setConfirmError] = useState({});
+  // Order waiting for the "Mark Completed" confirmation (pending / cooking → paid)
+  const [completeTarget, setCompleteTarget] = useState(null);
   // Card called out after opening a kitchen alert from the notification bell
   const [highlightOrderId, setHighlightOrderId] = useState(null);
   const handledFocusRef = useRef(null);
@@ -1963,15 +2009,33 @@ const ChefKitchenModule = ({ orders, updateOrderStatus, ingredients, onEstimate,
                         >
                           <Play size={14} /> {confirmingId === id ? 'Confirming…' : `Accept & Start · ${minutes} min`}
                         </button>
+                        <button
+                          type="button"
+                          onClick={() => setCompleteTarget(ord)}
+                          className="gl-btn gl-btn-block"
+                          style={{ background: 'var(--gl-success-soft)', color: '#15803d', border: '1px solid rgba(22,163,74,.3)' }}
+                        >
+                          <CheckCircle2 size={14} /> Mark Completed
+                        </button>
                       </div>
                     );
                   })()}
                   {isCooking && (
-                    <button onClick={() => updateOrderStatus(id, 'completed_cooking')}
-                      className="gl-btn gl-btn-block"
-                      style={{ background: '#16a34a', color: '#ffffff', boxShadow: '0 10px 22px -14px rgba(22,163,74,.9)' }}>
-                      <CheckSquare size={14} /> Mark Cooking Done ✓
-                    </button>
+                    <div className="space-y-2">
+                      <button onClick={() => updateOrderStatus(id, 'completed_cooking')}
+                        className="gl-btn gl-btn-block"
+                        style={{ background: '#16a34a', color: '#ffffff', boxShadow: '0 10px 22px -14px rgba(22,163,74,.9)' }}>
+                        <CheckSquare size={14} /> Mark Cooking Done ✓
+                      </button>
+                      <button type="button" onClick={() => setCompleteTarget(ord)}
+                        className="gl-btn gl-btn-block"
+                        style={{ background: 'var(--gl-success-soft)', color: '#15803d', border: '1px solid rgba(22,163,74,.3)' }}>
+                        <CheckCircle2 size={14} /> Mark Completed
+                      </button>
+                    </div>
+                  )}
+                  {!isPending && confirmError[id] && (
+                    <p role="alert" style={{ fontSize: 11, fontWeight: 700, color: '#b91c1c', marginTop: 8 }}>{confirmError[id]}</p>
                   )}
                   {ord.status === 'completed_cooking' && (
                     <div className="gl-btn gl-btn-block" style={{
@@ -2056,6 +2120,26 @@ const ChefKitchenModule = ({ orders, updateOrderStatus, ingredients, onEstimate,
         </div>
       )}
       {detailOrder && <OrderDetailModal order={detailOrder} onClose={() => setDetailOrder(null)} />}
+      <ConfirmDialog
+        open={!!completeTarget}
+        danger={false}
+        title="Mark order as completed?"
+        message={`Order ${completeTarget?.order_number || ''} will be closed as Paid and removed from the kitchen queue. The table is released and loyalty points are awarded.`}
+        confirmText="Mark Completed"
+        cancelText="Keep order"
+        onCancel={() => setCompleteTarget(null)}
+        onConfirm={async () => {
+          const target = completeTarget;
+          setCompleteTarget(null);
+          if (!target) return;
+          const orderId = target._id || target.id;
+          setConfirmError(prev => ({ ...prev, [orderId]: '' }));
+          const result = await updateOrderStatus(orderId, 'paid');
+          if (result === null || result === false) {
+            setConfirmError(prev => ({ ...prev, [orderId]: 'Could not mark this order as completed. Please try again.' }));
+          }
+        }}
+      />
     </div>
   );
 };

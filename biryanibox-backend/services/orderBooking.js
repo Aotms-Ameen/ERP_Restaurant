@@ -16,11 +16,15 @@
 // touches it, and its `payload` carries the priced lines so the Leads screen can
 // show the order rather than re-parsing a sentence.
 //
-// The customer's copy is a real message sent underneath it, and only while their
-// 24-hour window is open — WhatsApp refuses a free-form message after that, and
-// an approved template is the only way through. Whether it went out is stamped
+// The customer's copy is not sent when the order is placed: the kitchen sees
+// the order first and may take unavailable lines off, so the single WhatsApp
+// update leaves from sendKitchenConfirmation once the chef accepts. That copy
+// is a real message sent underneath the note, and only while their 24-hour
+// window is open — WhatsApp refuses a free-form message after that, and an
+// approved template is the only way through. Whether it went out is stamped
 // back onto the note, so the Leads screen never has to guess which happened.
 
+const crypto = require('crypto');
 const prisma = require('../config/prisma');
 const inboxBus = require('../utils/inboxBus');
 const wa = require('./whatsappService');
@@ -117,7 +121,7 @@ const menuBaseUrl = () => {
     .map((part) => part.trim())
     .find((part) => /^https:\/\//i.test(part));
 
-  return (pickHttps(process.env.PUBLIC_MENU_URL) || pickHttps(process.env.CLIENT_URL) || 'https://www.biryani-box.com')
+  return (pickHttps(process.env.PUBLIC_MENU_URL) || pickHttps(process.env.CLIENT_URL) || 'https://erp.aotms.com')
     .replace(/\/+$/, '');
 };
 
@@ -128,18 +132,62 @@ const tableDigitsOf = (raw) => {
   return match ? match[0] : '';
 };
 
+/** A table QR whose code is this close to expiry reads as expired on arrival. */
+const QR_LINK_MIN_VALID_MS = 10 * 60 * 1000;
+const QR_LINK_TTL_HOURS = 12;
+
 /**
- * The "Add Items" destination: the menu page for this table, carrying the
+ * The table's own scan-to-order code, minted on the spot when the table has
+ * none or its old one is expiring — the same thing the dashboard's QR sheet
+ * does before printing a card — so the link we send is the table's real QR
+ * link and still accepted when the guest taps it.
+ */
+const tableQrTokenFor = async (digits) => {
+  const tableNumber = Number(digits);
+  if (!Number.isFinite(tableNumber)) return '';
+
+  try {
+    const table = await prisma.restaurantTable.findFirst({
+      where: { table_number: tableNumber, is_active: true },
+      select: { id: true, qr_token: true, qr_token_expires_at: true },
+    });
+
+    if (!table) return '';
+
+    const expiresAt = table.qr_token_expires_at ? new Date(table.qr_token_expires_at).getTime() : 0;
+
+    if (table.qr_token && expiresAt - Date.now() > QR_LINK_MIN_VALID_MS) return table.qr_token;
+
+    const minted = crypto.randomBytes(18).toString('base64url');
+    const mintedExpiry = new Date(Date.now() + QR_LINK_TTL_HOURS * 3600 * 1000);
+
+    await prisma.restaurantTable.update({
+      where: { id: table.id },
+      data: { qr_token: minted, qr_token_expires_at: mintedExpiry },
+    });
+
+    return minted;
+  } catch (err) {
+    console.error('[Leads] Table QR lookup failed:', err.message);
+    return '';
+  }
+};
+
+/**
+ * The "Add Items" destination: this table's own QR menu link, carrying the
  * order so the cart merges what is picked into the same table and same bill.
  * Pickup and delivery have no table to add to — no link, no button.
  */
-const addItemsMenuUrl = ({ orderId, orderType, tableNumber }) => {
+const addItemsMenuUrl = async ({ orderId, orderType, tableNumber }) => {
   if (!orderId || !isDineInType(orderType)) return '';
 
   const table = tableDigitsOf(tableNumber);
   if (!table) return '';
 
-  return `${menuBaseUrl()}/?table=${encodeURIComponent(table)}&add=${encodeURIComponent(String(orderId))}`;
+  const qr = await tableQrTokenFor(table);
+  const base = `${menuBaseUrl()}/?table=${encodeURIComponent(table)}${qr ? `&qr=${encodeURIComponent(qr)}` : ''}`;
+
+  return `${base}&add=${encodeURIComponent(String(orderId))}`;
 };
 
 /** WhatsApp's interactive body cap. */
@@ -217,6 +265,7 @@ const composeConfirmNote = ({
   orderType,
   tableNumber,
   etaMinutes,
+  canAddMore = false,
 }) => {
   const parts = [name ? `Thank You For Ordering, ${name}!` : 'Thank You For Ordering!'];
 
@@ -245,6 +294,10 @@ const composeConfirmNote = ({
 
   if (where) parts.push(where);
 
+  if (canAddMore) {
+    parts.push('', 'Want to add more items? Tap *Add Items* below to choose from the menu — the extra dishes will be added to this same table and bill.');
+  }
+
   return parts.join('\n');
 };
 
@@ -256,14 +309,14 @@ const composeConfirmNote = ({
  * window. Outside it the send is skipped and said so, because attempting it
  * would only produce a failed row and an error the customer never sees.
  *
- * The order route fires this without waiting for an answer, so a retry is
+ * The kitchen route fires this without waiting for an answer, so a retry is
  * cheap to produce and expensive to get wrong: a message already sent in the
- * last two minutes for this thread and source means this is that retry.
+ * last two minutes for this thread with the same `guardKey` (the exact order
+ * state being announced) means this is that retry. Keying on the state rather
+ * than the source lets a later add-on confirmation still go out.
  *
  * `url` turns the message into an interactive one with an "Add Items" button
- * that reopens the table menu for this same bill. `skipDuplicateGuard` is for
- * deliberate follow-ups (an add-on to an existing order) that legitimately
- * arrive right after the previous one.
+ * that reopens the table menu for this same bill.
  */
 const confirmToCustomer = async ({
   contact,
@@ -273,6 +326,7 @@ const confirmToCustomer = async ({
   source = 'order-booking',
   url = '',
   orderId = null,
+  guardKey = '',
   skipDuplicateGuard = false,
 }) => {
   if (!skipDuplicateGuard) {
@@ -281,7 +335,9 @@ const confirmToCustomer = async ({
         conversation_id: conversation.id,
         direction: 'out',
         message_type: 'text',
-        payload: { path: ['source'], equals: source },
+        ...(guardKey
+          ? { payload: { path: ['guard_key'], equals: guardKey } }
+          : { payload: { path: ['source'], equals: source } }),
         created_at: { gte: new Date(Date.now() - DUPLICATE_MS) },
       },
       select: { id: true },
@@ -307,7 +363,12 @@ const confirmToCustomer = async ({
   // Stamped so the frontend can tell this from a reply, and so the retry
   // guard above can find it. It carries no flow snapshot, which is what keeps
   // tap routing from reading it as a card.
-  const payload = { source, note_id: noteId, ...(orderId ? { order_id: String(orderId) } : {}) };
+  const payload = {
+    source,
+    note_id: noteId,
+    ...(guardKey ? { guard_key: guardKey } : {}),
+    ...(orderId ? { order_id: String(orderId) } : {}),
+  };
 
   let outcome;
 
@@ -440,9 +501,14 @@ const resolveOrderContact = async (order) => {
 
 /**
  * Sent the moment the chef accepts an order (start_cooking): thanks the
- * customer, carries the confirmed lines, the bill and the promised cook time,
- * and names anything the kitchen took off as unavailable. Dine-in orders get
- * the "Add Items" button that reopens the table menu for the same bill.
+ * customer, carries the confirmed lines, the bill, the promised cook time and
+ * a note inviting them to add more from the menu. Anything the kitchen took
+ * off as unavailable is named first. Dine-in orders get the "Add Items"
+ * button pointing at this table's own QR menu link so additions join the same
+ * bill.
+ *
+ * This is the one customer message for an order — nothing goes out when the
+ * order is placed, only after the chef has answered.
  *
  * Returns the same delivery verdict shape as the booking copy.
  */
@@ -460,6 +526,13 @@ const sendKitchenConfirmation = async ({ order, items = [], removedItems = [], e
   const orderType = String(order.order_type || '').trim();
   const tableNumber = String(order.table_number || '').trim();
 
+  let url = '';
+  try {
+    url = await addItemsMenuUrl({ orderId: order.id, orderType, tableNumber });
+  } catch (err) {
+    console.error('[Leads] Could not build the add-items link:', err.message);
+  }
+
   const body = composeConfirmNote({
     name: contactInfo.name,
     orderNumber: order.order_number,
@@ -469,7 +542,21 @@ const sendKitchenConfirmation = async ({ order, items = [], removedItems = [], e
     orderType,
     tableNumber,
     etaMinutes: eta,
+    canAddMore: Boolean(url),
   });
+
+  // The same order state announced twice (a retried request) is a duplicate;
+  // an add-on that changed the lines or the total is a new announcement.
+  const guardKey = crypto
+    .createHash('sha1')
+    .update(JSON.stringify({
+      order: order.id,
+      total: money(order.total),
+      eta,
+      items: pricedItems.map((item) => `${item.name}:${item.quantity}`),
+      removed: pricedRemoved.map((item) => `${item.name}:${item.quantity}`),
+    }))
+    .digest('hex');
 
   const contact = await upsertContact({ phone, name: contactInfo.name, email: contactInfo.email });
   if (!contact) return { sent: false, reason: 'error', error: 'The lead could not be stored' };
@@ -524,7 +611,8 @@ const sendKitchenConfirmation = async ({ order, items = [], removedItems = [], e
       noteId: note.id,
       source: 'order-confirmed',
       orderId: order.id,
-      url: addItemsMenuUrl({ orderId: order.id, orderType, tableNumber }),
+      url,
+      guardKey,
     });
   } catch (err) {
     delivery = { sent: false, reason: 'error', error: String(err?.message || 'Could not send') };
@@ -550,7 +638,9 @@ const sendKitchenConfirmation = async ({ order, items = [], removedItems = [], e
 };
 
 /**
- * Records an order on the Leads side and sends the customer their copy.
+ * Records an order on the Leads side: the lead, the chat session and the
+ * priced note the team sees. The customer's WhatsApp update is not sent here —
+ * it leaves from sendKitchenConfirmation once the chef accepts the order.
  *
  * Answers `{ lead_id, conversation_id, note_id, delivery, duplicate }`.
  * Throws a BookingError for input the caller must fix (no phone / no items).
@@ -572,7 +662,7 @@ const recordOrderBooking = async (input = {}) => {
   const orderId = input.order_id ? String(input.order_id) : null;
   const orderNumber = input.order_number ? String(input.order_number).slice(0, 40) : null;
   // An add-on merges into an order the table already has: it is always a new
-  // note and a fresh message, never deduplicated against the first booking.
+  // note, never deduplicated against the first booking.
   const addon = Boolean(input.addon);
   const addedItems = pricedLines(input.added_items);
   // The total the customer is actually paying, after coupons and gift cards.
@@ -654,47 +744,22 @@ const recordOrderBooking = async (input = {}) => {
   }
 
   const storedPayload = note.payload && typeof note.payload === 'object' ? note.payload : payload;
-  const alreadySent = storedPayload.delivery && storedPayload.delivery.sent === true
-    ? storedPayload.delivery
-    : null;
 
-  // The customer's copy. Written after the note so the thread reads in the
-  // order it happened: the team's record, then the message they received.
-  let delivery;
+  // The customer's copy is deliberately not sent here: the kitchen answers
+  // first and may take unavailable items off, so their single update goes out
+  // from sendKitchenConfirmation when the chef accepts. Stamping the reason
+  // keeps the Leads screen honest about why nothing has left yet.
+  const delivery = { sent: false, reason: 'awaiting-kitchen-confirmation' };
 
-  if (previous && alreadySent) {
-    // The same order was recorded a moment ago and the customer already has
-    // their copy — a retry must not send a second one or erase that fact.
-    delivery = alreadySent;
-  } else {
-    try {
-      delivery = await confirmToCustomer({
-        contact,
-        conversation,
-        text: note.body,
-        noteId: note.id,
-        source: 'order-booking',
-        orderId,
-        url: addItemsMenuUrl({ orderId, orderType, tableNumber }),
-        // An add-on is a deliberate follow-up and must not be swallowed by the
-        // retry guard that protects the first booking.
-        skipDuplicateGuard: addon,
-      });
-    } catch (err) {
-      // A send that could not even be attempted is still a fact worth showing.
-      delivery = { sent: false, reason: 'error', error: String(err?.message || 'Could not send') };
-    }
-
-    try {
-      await prisma.whatsAppMessage.update({
-        where: { id: note.id },
-        data: { payload: { ...storedPayload, delivery } },
-      });
-    } catch (err) {
-      // The stamp is how Leads explains what happened; losing it must not undo
-      // a booking that is already written.
-      console.error('[Leads] the delivery stamp was not written:', err.message);
-    }
+  try {
+    await prisma.whatsAppMessage.update({
+      where: { id: note.id },
+      data: { payload: { ...storedPayload, delivery } },
+    });
+  } catch (err) {
+    // The stamp is how Leads explains what happened; losing it must not undo
+    // a booking that is already written.
+    console.error('[Leads] the delivery stamp was not written:', err.message);
   }
 
   // Open inboxes re-read the thread instead of waiting for their next poll.

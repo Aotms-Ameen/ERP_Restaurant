@@ -73,6 +73,9 @@ function deliveryLine(delivery) {
 
   if (delivery.reason === 'cannot-send') return 'Kept for your team only: the WhatsApp number is not connected.';
   if (delivery.reason === 'duplicate') return 'A copy had just been sent for this order, so no second message went out.';
+  if (delivery.reason === 'awaiting-kitchen-confirmation') {
+    return 'Waiting for the kitchen to accept the order — the customer gets their WhatsApp update after the chef confirms.';
+  }
 
   return 'The copy could not be sent — the thread holds the reason.';
 }

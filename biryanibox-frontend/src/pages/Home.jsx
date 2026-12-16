@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ArrowRight, ShoppingBag, X } from 'lucide-react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth, useCart, useOrders } from '../context/useContextHooks';
 import LandingNavbar from '../components/landing/LandingNavbar';
 import ScrollytellingStage from '../components/landing/ScrollytellingStage';
@@ -194,6 +194,7 @@ export default function Home() {
   const { user } = useAuth();
   const { menu, orders } = useOrders();
   const navigate = useNavigate();
+  const location = useLocation();
   const [searchParams] = useSearchParams();
   const scannedTable = searchParams.get('table');
   const scannedQr    = searchParams.get('qr');
@@ -287,6 +288,19 @@ export default function Home() {
       target.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
   };
+
+  // Links on routes without the landing sections (e.g. /privacy) hand the
+  // target section over through router state; scroll to it once mounted.
+  useEffect(() => {
+    const targetId = location.state?.scrollTo;
+    if (!targetId) return undefined;
+    const timer = setTimeout(() => {
+      document.getElementById(targetId)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 150);
+    navigate(`${location.pathname}${location.search}`, { replace: true, state: null });
+    return () => clearTimeout(timer);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [location.state]);
 
   function openChooser(action) {
     pendingActionRef.current = action;

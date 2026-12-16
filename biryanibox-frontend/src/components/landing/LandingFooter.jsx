@@ -51,6 +51,9 @@ export default function LandingFooter({ onScrollToSection }) {
             <a href="#contact" onClick={(e) => handleSection(e, 'contact')}>
               Contact
             </a>
+            <button type="button" onClick={() => navigate('/privacy-policy')}>
+              Privacy Policy
+            </button>
           </div>
         </div>
 

@@ -10,6 +10,7 @@ import GiftCards         from './pages/GiftCards';
 import Catering          from './pages/Catering';
 import Reservations      from './pages/Reservations';
 import Contact           from './pages/Contact';
+import PrivacyPolicy     from './pages/PrivacyPolicy';
 import ProtectedRoute    from './components/ProtectedRoute';
 
 // Staff screens, the profile hub, the games and the design reference are
@@ -63,6 +64,8 @@ function App() {
           <Route path="/catering"     element={<Catering />} />
           <Route path="/reservations" element={<Reservations />} />
           <Route path="/contact"      element={<Contact />} />
+          <Route path="/privacy-policy" element={<PrivacyPolicy />} />
+          <Route path="/privacy"      element={<Navigate to="/privacy-policy" replace />} />
           <Route path="/profile"      element={<ProfileHub />} />
           <Route path="/games"        element={<Games />} />
 

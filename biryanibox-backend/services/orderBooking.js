@@ -320,9 +320,14 @@ const confirmToCustomer = async ({
       conversation,
       body,
       interactive: {
-        type: 'button',
+        // Meta's URL button is its own interactive type (`cta_url`), not a
+        // `button` message — those only carry reply/quick_reply options.
+        type: 'cta_url',
         body: { text: body },
-        action: { buttons: [{ type: 'url', text: 'Add Items', url }] },
+        action: {
+          name: 'cta_url',
+          parameters: { display_text: 'Add Items', url },
+        },
       },
       payload,
     });

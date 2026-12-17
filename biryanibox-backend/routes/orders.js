@@ -700,7 +700,9 @@ const mergeItemsIntoOrder = async ({
 
   // 4. Back to the kitchen: the same ERP alert the chef already knows.
   const addedSummary = incomingItems.map((item) => `${item.name} ×${item.quantity}`).join(', ');
-  const whereLabel = tableLabel || `Table ${resolvedTableNum}`;
+  const whereLabel = tableLabel || (/^(pickup|takeaway|take-away|take_away)$/i.test(String(target.order_type || ''))
+    ? 'Pickup'
+    : target.order_type === 'delivery' ? 'Delivery' : `Table ${resolvedTableNum}`);
   const notifyStaff = (async () => {
     const staff = await prisma.user.findMany({
       where: { role: { in: ['chef', 'owner', 'manager'] }, is_active: true },
@@ -834,7 +836,9 @@ const createOrder = async (req, res, next) => {
     const isTakeaway  = order_type === 'takeaway' || order_type === 'pickup' || table_number === 'Takeaway';
     const isDelivery  = order_type === 'delivery';
     const needsAddress = isDelivery;
-    if (needsAddress && (!delivery_address || !delivery_address.trim()))
+    // An add-on to a delivery order reuses that order's existing address, so the
+    // address is only required when a fresh order is being created (checked below).
+    if (needsAddress && (!delivery_address || !delivery_address.trim()) && !addToOrderId)
       return res.status(400).json({ success: false, message: 'Delivery address is required for home delivery orders.' });
 
     // Guests may order dine-in from a table, or take away / get delivery.
@@ -1005,24 +1009,40 @@ const createOrder = async (req, res, next) => {
     const isDineIn = finalOrderType === 'dine-in';
     const initialStatus = 'pending';
 
-    // ── Add-on items on an open bill: same table, same order ───────────────
+    // ── Add-on items on an open order: same order, same bill ───────────────
     // The WhatsApp confirmation's "Add Items" button reopens the menu with
-    // `?table=N&add=<orderId>`; what is picked there belongs on that order.
-    if (addToOrderId && isDineIn && resolvedTableNum) {
+    // `?table=N&add=<orderId>` (dine-in) or `?add=<orderId>&mode=pickup|delivery`;
+    // what is picked there belongs on that same order.
+    if (addToOrderId) {
       const target = await prisma.order.findUnique({
         where: { id: addToOrderId },
         include: { items: true },
       });
-      const mergeable = target
-        && target.order_type === 'dine-in'
-        && !['paid', 'cancelled', 'pending_confirmation'].includes(target.status)
-        && tableNumberToInt(target.table_number) === resolvedTableNum;
-      if (mergeable) {
-        const mergeTableLabel = (() => {
-          const raw = String(table_number || '');
-          const n = parseInt(raw, 10);
-          return !isNaN(n) && String(n) === raw ? `Table ${n}` : raw;
-        })();
+      const phoneTail = (value) => String(value || '').replace(/\D/g, '').slice(-10);
+      const targetActive = target
+        && !['paid', 'cancelled', 'pending_confirmation'].includes(target.status);
+      const isPickupRow = (type) => /^(pickup|takeaway|take-away|take_away)$/i.test(String(type || ''));
+      const sameType = target && (isDineIn
+        ? target.order_type === 'dine-in' && tableNumberToInt(target.table_number) === resolvedTableNum
+        : finalOrderType === 'pickup'
+          ? isPickupRow(target.order_type)
+          : target.order_type === finalOrderType);
+      // Pickup/delivery add-ons have no table to tie them to the order, so the
+      // contact on the add-on must match the order's customer (account or phone).
+      const sameOwner = isDineIn || !target || (
+        (customer_id && target.customer_id && String(target.customer_id) === String(customer_id))
+        || (phoneTail(contactPhone)
+          && [target.customer_phone, target.delivery_customer_phone]
+            .some((phone) => phoneTail(phone) === phoneTail(contactPhone)))
+      );
+      if (targetActive && sameType && sameOwner) {
+        const mergeTableLabel = isDineIn
+          ? (() => {
+              const raw = String(table_number || '');
+              const n = parseInt(raw, 10);
+              return !isNaN(n) && String(n) === raw ? `Table ${n}` : raw;
+            })()
+          : (finalOrderType === 'delivery' ? 'Delivery' : 'Pickup');
         return await mergeItemsIntoOrder({
           res,
           target,
@@ -1036,6 +1056,10 @@ const createOrder = async (req, res, next) => {
         });
       }
     }
+
+    // Not a merge: a delivery order needs its own address.
+    if (needsAddress && (!delivery_address || !delivery_address.trim()))
+      return res.status(400).json({ success: false, message: 'Delivery address is required for home delivery orders.' });
 
     const order = await prisma.order.create({
       data: {

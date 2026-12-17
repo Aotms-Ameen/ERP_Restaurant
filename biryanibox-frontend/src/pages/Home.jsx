@@ -96,6 +96,7 @@ function TableMenuView({ tableParam, qrToken, addOrderId }) {
     try {
       localStorage.setItem('bb_add_to_order', JSON.stringify({
         orderId: String(addOrderId),
+        mode: 'dinein',
         table: String(tableParam || '').trim(),
         savedAt: Date.now(),
       }));
@@ -214,6 +215,7 @@ export default function Home() {
   const scannedTable = searchParams.get('table');
   const scannedQr    = searchParams.get('qr');
   const scannedAdd   = searchParams.get('add');
+  const scannedMode  = normalizeOrderMode(searchParams.get('mode'));
 
   const [showPrevOrderPopup, setShowPrevOrderPopup] = useState(false);
   const [prevOrder, setPrevOrder] = useState(null);
@@ -226,6 +228,26 @@ export default function Home() {
   // Delivery (plus table or payment) before browsing. The choice is remembered
   // for this visit and handed to the Cart.
   const [orderSetup, setOrderSetup] = useState(() => readOrderSetup());
+
+  // Opened from WhatsApp's "Add Items" button on a pickup/delivery order: the
+  // storefront has no table banner, so remember the order + mode here and pin
+  // the checkout to that same mode. The cart reads the marker and the server
+  // merges the new lines into the existing order.
+  useEffect(() => {
+    if (!scannedAdd || scannedTable || scannedQr) return;
+    const mode = scannedMode || 'pickup';
+    try {
+      localStorage.setItem('bb_add_to_order', JSON.stringify({
+        orderId: String(scannedAdd),
+        mode,
+        table: '',
+        savedAt: Date.now(),
+      }));
+    } catch { /* private mode — the link still opens the menu */ }
+    setSavedOrderMode(mode);
+    setOrderSetup((prev) => ({ ...prev, mode }));
+  }, [scannedAdd, scannedMode, scannedTable, scannedQr]);
+
   const [chooserOpen, setChooserOpen] = useState(false);
   const [pendingAfterRelease, setPendingAfterRelease] = useState(null);
   const orderSetupChosenRef = useRef(false);
@@ -436,6 +458,18 @@ export default function Home() {
   return (
     <div className="bb-app">
       <LandingNavbar onScrollToSection={scrollToSection} />
+
+      {scannedAdd && !scannedTable && !scannedQr && (
+        <div className="bb-table-banner">
+          <div className="bb-table-banner-inner">
+            <div className="bb-table-status">
+              <span className="bb-table-dot" />
+              <span>{ORDER_MODE_LABELS[scannedMode || 'pickup'] || 'Pickup'}</span>
+              <span className="bb-table-sub">Adding items to your current order · same order &amp; bill</span>
+            </div>
+          </div>
+        </div>
+      )}
 
       {showPrevOrderPopup && (
         <PreviousOrderPopup

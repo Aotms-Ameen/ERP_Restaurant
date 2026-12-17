@@ -630,12 +630,16 @@ const Cart = () => {
   // Dine-in is settled at the table, so only take away and delivery ask for a method.
   const needsPayment  = orderMode !== 'dinein';
 
-  // The add-on link only applies to the table it was sent for, in dine-in mode.
+  // The add-on link only applies to the order type (and table, for dine-in) it was sent for.
   const activeAddToOrder = (() => {
-    if (!addToOrder?.orderId || orderMode !== 'dinein') return null;
-    const wantTable = String(addToOrder.table || '').match(/\d+/)?.[0] || '';
-    const haveTable = String(tableSession || '').match(/\d+/)?.[0] || '';
-    if (wantTable && haveTable && wantTable !== haveTable) return null;
+    if (!addToOrder?.orderId) return null;
+    const wantMode = normalizeOrderMode(addToOrder.mode) || 'dinein';
+    if (orderMode !== wantMode) return null;
+    if (wantMode === 'dinein') {
+      const wantTable = String(addToOrder.table || '').match(/\d+/)?.[0] || '';
+      const haveTable = String(tableSession || '').match(/\d+/)?.[0] || '';
+      if (wantTable && haveTable && wantTable !== haveTable) return null;
+    }
     return addToOrder;
   })();
 
@@ -689,7 +693,11 @@ const Cart = () => {
   // showTracker always starts false — user must explicitly click "Track Order" on the success banner
   // This prevents auto-redirecting to tracker when user just navigates to /cart
   const [showTracker, setShowTracker] = useState(false);
-  const [placedOrderType,  setPlacedOrderType]  = useState('dinein');
+  const [placedOrderType,  setPlacedOrderType]  = useState(() => {
+    const s = loadActiveOrder();
+    const saved = String(s?.orderType || '').trim();
+    return saved || 'dinein';
+  });
   const [placedKnockBell,  setPlacedKnockBell]  = useState(true);
   const [placedCreatedAt,  setPlacedCreatedAt]  = useState(null);
   const [placedEtaMinutes, setPlacedEtaMinutes] = useState(null);
@@ -906,11 +914,12 @@ const Cart = () => {
     // A table QR fixes the table; otherwise the guest picks one.
     if (orderMode === 'dinein' && !selectedTable) { setOrderError('Please select your table to continue.'); return; }
 
-    // Validate address for delivery
-    if (orderMode === 'delivery' && !deliveryAddr.trim()) { setOrderError('Delivery address is required for home delivery.'); return; }
+    // Validate address for delivery (an add-on reuses the existing order's address)
+    if (orderMode === 'delivery' && !deliveryAddr.trim() && !activeAddToOrder) { setOrderError('Delivery address is required for home delivery.'); return; }
 
-    // Validate payment method — dine-in pays at the table, so it is not required
-    if (needsPayment && !paymentMethod) { setOrderError('Please select a payment method to continue.'); return; }
+    // Validate payment method — dine-in pays at the table, so it is not required;
+    // an add-on is settled on the existing order's bill.
+    if (needsPayment && !paymentMethod && !activeAddToOrder) { setOrderError('Please select a payment method to continue.'); return; }
 
     // Prefill: account details win, then whatever was used on the last order
     let remembered = {};
@@ -1032,6 +1041,7 @@ const Cart = () => {
 
   const placeOrder = async (contact = {}) => {
     setPlacing(true);
+    const wasAddOn = !!activeAddToOrder;
     try {
       const snapshot = cart.map(i => ({ name: i.name, quantity: i.quantity, unit_price: i.price }));
       // The order row stores a short numeric table (VarChar(10)); a label such
@@ -1048,8 +1058,8 @@ const Cart = () => {
         table_number:    tableForOrder,
         // Checked server-side against qr_token; a stale card is refused there.
         table_token:     orderMode === 'dinein' ? (tableToken || undefined) : undefined,
-        // Add-on from WhatsApp: the server merges these lines into the table's open bill.
-        ...(orderMode === 'dinein' && activeAddToOrder ? { add_to_order: activeAddToOrder.orderId } : {}),
+        // Add-on from WhatsApp: the server merges these lines into the existing order.
+        ...(activeAddToOrder ? { add_to_order: activeAddToOrder.orderId } : {}),
         customer_id:     isGuest ? undefined : (user?._id || user?.id),
         // Contact details captured in the form before placing the order
         customer_name:   contact.name  || undefined,
@@ -1057,7 +1067,7 @@ const Cart = () => {
         customer_email:  contact.email || undefined,
         total:           grandTotal,
         // Dine-in is paid at the table, so no method is collected up front.
-        payment_method:  needsPayment ? paymentMethod : undefined,
+        payment_method:  needsPayment ? (paymentMethod || undefined) : undefined,
         // ── Discount fields so backend saves correct final total ──────────
         coupon_discount:    couponDiscAmt  > 0 ? couponDiscAmt  : undefined,
         gift_card_discount: giftDiscAmt    > 0 ? giftDiscAmt    : undefined,
@@ -1096,9 +1106,12 @@ const Cart = () => {
       }
 
       const unlocked = updateRewards(grandTotal);
+      const placedTotalNow = (wasAddOn || res.data?.add_to_existing) && Number.isFinite(Number(res.data?.total))
+        ? Number(res.data.total)
+        : grandTotal;
       setNewCoupon(unlocked);
       setPlacedItemsSnap(snapshot);
-      setPlacedTotal(grandTotal);
+      setPlacedTotal(placedTotalNow);
       setPlacedOrderNum(orderNum);
       setPlacedOrderId(orderId);
       setPlacedOrderType(orderMode);
@@ -1109,7 +1122,7 @@ const Cart = () => {
       setPlacedDistanceKm(Number.isFinite(Number(pricingData?.distanceKm)) && Number(pricingData.distanceKm) > 0
         ? Number(pricingData.distanceKm)
         : null);
-      saveActiveOrder({ orderId, orderNum, items: snapshot, total: grandTotal, placedAt: Date.now() });
+      saveActiveOrder({ orderId, orderNum, items: snapshot, total: placedTotalNow, orderType: orderMode, placedAt: Date.now() });
       setCancelledSeed(null);
       clearCart();
       // The add-on is done — stop merging future carts into that same bill.
@@ -1121,7 +1134,8 @@ const Cart = () => {
       setShowSuccess(true);
 
       // Card / UPI opens the gateway right away. Cash is settled at the counter.
-      if (orderId && needsPayment && paymentMethod !== 'cash') {
+      // An add-on rides on the existing order's bill, so nothing is charged here.
+      if (orderId && needsPayment && paymentMethod && !wasAddOn && paymentMethod !== 'cash') {
         await runPayment(orderId, { orderNumber: orderNum, contact });
       }
     } catch (err) {
@@ -1154,24 +1168,33 @@ const Cart = () => {
     setChangeNotice('');
   };
 
-  // "Add Items" on the success banner: reopen this table's menu with the just
+  // "Add Items" on the success banner: reopen this order's menu with the just
   // placed order as the add-on target, so the next checkout merges into the
-  // same table and bill (contact details are reused automatically).
+  // same order and bill — for dine-in, pickup and delivery alike.
   const handleAddItems = () => {
     const tableKey = String(tableNumber || tableSession || '').trim();
-    const adding = !!(placedOrderId && orderMode === 'dinein');
+    const addMode = placedOrderType || orderMode;
+    const adding = !!placedOrderId;
     if (adding) {
-      const marker = { orderId: String(placedOrderId), table: tableKey, savedAt: Date.now() };
+      const marker = {
+        orderId: String(placedOrderId),
+        mode: addMode,
+        table: addMode === 'dinein' ? tableKey : '',
+        savedAt: Date.now(),
+      };
       try { localStorage.setItem(KEY_ADD_TO_ORDER, JSON.stringify(marker)); } catch { /* ignore */ }
       setAddToOrder(marker);
     }
     setShowSuccess(false);
-    // Carry table / qr / add in the URL so the menu itself shows it is in
+    // Carry table / qr / add / mode in the URL so the menu itself shows it is in
     // add-on mode and re-stamps the marker even after a refresh.
     const params = new URLSearchParams();
-    if (tableKey) params.set('table', tableKey);
-    if (tableToken) params.set('qr', String(tableToken));
-    if (adding) params.set('add', String(placedOrderId));
+    if (addMode === 'dinein' && tableKey) params.set('table', tableKey);
+    if (addMode === 'dinein' && tableToken) params.set('qr', String(tableToken));
+    if (adding) {
+      params.set('add', String(placedOrderId));
+      if (addMode !== 'dinein') params.set('mode', addMode);
+    }
     const qs = params.toString();
     navigate(qs ? `/?${qs}` : menuHref);
   };
@@ -1300,7 +1323,7 @@ const Cart = () => {
               <div className="flex items-start gap-2.5 rounded-2xl border border-amber-400/40 bg-amber-400/10 px-4 py-3 text-xs font-bold text-amber-200" role="status">
                 <Plus size={15} className="mt-px shrink-0" />
                 <span>
-                  Adding to your existing order{selectedTable ? ` at ${selectedTable}` : (tableSession ? ` at Table ${tableSession}` : '')} — these items go to the same table and same bill. Your details from the first order are reused, so there is nothing to fill in again.
+                  Adding to your existing order{orderMode === 'dinein' ? (selectedTable ? ` at ${selectedTable}` : (tableSession ? ` at Table ${tableSession}` : '')) : ` (${orderMode === 'delivery' ? 'Delivery' : 'Take away'})`} — these items go to the same order and same bill. Your details from the first order are reused, so there is nothing to fill in again.
                 </span>
               </div>
             )}

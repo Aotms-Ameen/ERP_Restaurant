@@ -111,6 +111,25 @@ const OrderCountdown = ({ order, className = '' }) => {
 
   if (!order || Number.isNaN(startMs)) return null;
 
+  // The estimate starts when the chef accepts the order (start_cooking). Until
+  // then the customer only waits — no ETA clock is shown for a pending order.
+  const awaitingKitchen = !done && ['pending', 'pending_confirmation'].includes(order?.status);
+  if (awaitingKitchen) {
+    return (
+      <div className={`relative overflow-hidden rounded-2xl border border-white/10 bg-secondary/40 px-4 py-3.5 ${className}`}>
+        <div className="flex items-center gap-1.5 text-[9px] font-black uppercase tracking-widest text-white/40">
+          <Timer size={11} className="shrink-0" />
+          <span className="truncate">
+            {order?.status === 'pending_confirmation' ? 'Waiting for restaurant confirmation' : 'Waiting for kitchen to accept'}
+          </span>
+        </div>
+        <p className="mt-2 text-xs font-bold text-white/70">
+          Estimated time will appear here once the chef accepts your order.
+        </p>
+      </div>
+    );
+  }
+
   const etaMin = etaMinutesFor(order);
   // The kitchen's clock starts when cooking starts, so a late start pushes the
   // ETA out instead of making us look overdue. Before that, count from placement.

@@ -180,20 +180,32 @@ const tableQrTokenFor = async (digits) => {
 };
 
 /**
- * The "Add Items" destination: this table's own QR menu link, carrying the
- * order so the cart merges what is picked into the same table and same bill.
- * Pickup and delivery have no table to add to — no link, no button.
+ * The "Add Items" destination: for dine-in, this table's own QR menu link
+ * carrying the order so additions join the same table and bill; for pickup and
+ * delivery, the storefront with the order id and mode so the next checkout
+ * merges into that same order.
  */
 const addItemsMenuUrl = async ({ orderId, orderType, tableNumber }) => {
-  if (!orderId || !isDineInType(orderType)) return '';
+  if (!orderId) return '';
 
-  const table = tableDigitsOf(tableNumber);
-  if (!table) return '';
+  const type = String(orderType || '').trim().toLowerCase();
 
-  const qr = await tableQrTokenFor(table);
-  const base = `${menuBaseUrl()}/?table=${encodeURIComponent(table)}${qr ? `&qr=${encodeURIComponent(qr)}` : ''}`;
+  if (isDineInType(type)) {
+    const table = tableDigitsOf(tableNumber);
+    if (!table) return '';
 
-  return `${base}&add=${encodeURIComponent(String(orderId))}`;
+    const qr = await tableQrTokenFor(table);
+    const base = `${menuBaseUrl()}/?table=${encodeURIComponent(table)}${qr ? `&qr=${encodeURIComponent(qr)}` : ''}`;
+
+    return `${base}&add=${encodeURIComponent(String(orderId))}`;
+  }
+
+  const mode = /^(pickup|takeaway|take-away|take_away)$/.test(type)
+    ? 'pickup'
+    : (type === 'delivery' ? 'delivery' : '');
+  if (!mode) return '';
+
+  return `${menuBaseUrl()}/?add=${encodeURIComponent(String(orderId))}&mode=${mode}`;
 };
 
 /** WhatsApp's interactive body cap. */
@@ -287,6 +299,20 @@ const composeConfirmNote = ({
       : 'Your order is confirmed — cooking has started.');
   }
 
+  // Items added after the first order get their own block so the customer sees
+  // exactly what was added and how many, not just a bigger line quantity.
+  const addedItems = items
+    .filter((item) => Number(item.added_quantity) > 0)
+    .map((item) => ({
+      name: item.name,
+      quantity: Number(item.added_quantity),
+      line_total: Number(((item.line_total / item.quantity) * Number(item.added_quantity)).toFixed(2)),
+    }));
+  if (addedItems.length > 0) {
+    parts.push('', 'Added to your order:');
+    parts.push(...addedItems.map((item) => `• ${item.name} × ${item.quantity} — ${RUPEES.format(item.line_total)}`));
+  }
+
   const lines = items.map((item) => {
     const added = Number(item.added_quantity) > 0 ? ` (${item.added_quantity} added later)` : '';
     return `${item.name} × ${item.quantity}${added} — ${RUPEES.format(item.line_total)}`;
@@ -304,7 +330,9 @@ const composeConfirmNote = ({
   if (where) parts.push(where);
 
   if (canAddMore) {
-    parts.push('', 'Want to add more items? Tap *Add Items* below to choose from the menu — the extra dishes will be added to this same table and bill.');
+    parts.push('', isDineInType(orderType)
+      ? 'Want to add more items? Tap *Add Items* below to choose from the menu — the extra dishes will be added to this same table and bill.'
+      : 'Want to add more items? Tap *Add Items* below to choose from the menu — the extra dishes will be added to this same order.');
   }
 
   return parts.join('\n');

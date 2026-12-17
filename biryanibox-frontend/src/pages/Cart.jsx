@@ -105,7 +105,7 @@ const STATUS_TO_STEP = DINEIN_STATUS_STEP;
 
 // ── Live Order Tracker ─────────────────────────────────────────────────────────
 // inline=true → compact banner inside cart page; inline=false → full-page view
-const LiveOrderTracker = ({ orderId, orderNumber, placedItems, grandTotal, newCoupon, orderType, knockBell = true, inline = false, onGoToBooking, guest = false, onOrderChanged, initialOrder = null }) => {
+const LiveOrderTracker = ({ orderId, orderNumber, placedItems, grandTotal, newCoupon, orderType, knockBell = true, inline = false, onGoToBooking, onAddItems, guest = false, onOrderChanged, initialOrder = null }) => {
   const navigate  = useNavigate();
   const { tableNumber } = useCart();
   // Keep a scanned table session alive so "Back to Menu" returns to /?table=N
@@ -498,7 +498,12 @@ const LiveOrderTracker = ({ orderId, orderNumber, placedItems, grandTotal, newCo
           </motion.div>
         )}
 
-        <div className="flex">
+        <div className="flex gap-3">
+          {onAddItems && !isTerminal && (ot === 'pickup' || ot === 'delivery') && (
+            <button onClick={onAddItems} className="flex-1 whitespace-nowrap py-4 bg-white/5 border border-white/10 rounded-2xl text-xs font-black uppercase tracking-widest text-white hover:bg-white/10 transition-all flex items-center justify-center gap-2">
+              <Plus size={14} /> Add Items
+            </button>
+          )}
           <button onClick={() => navigate(menuHref)} className="flex-1 whitespace-nowrap py-4 btn-primary rounded-2xl text-xs font-black uppercase tracking-widest flex items-center justify-center gap-2">
             Back to Menu <ArrowRight size={14} />
           </button>
@@ -1251,6 +1256,7 @@ const Cart = () => {
         placedItems={placedItemsSnap} grandTotal={placedTotal}
         newCoupon={newCoupon}
         orderType={placedOrderType} knockBell={placedKnockBell} guest={isGuest}
+        onAddItems={handleAddItems}
         onOrderChanged={handleOrderChanged} initialOrder={cancelledSeed} />
     );
   }

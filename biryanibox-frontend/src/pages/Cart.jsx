@@ -657,9 +657,6 @@ const Cart = () => {
   const [orderError,    setOrderError]    = useState('');
   const [pickupExtraItems, setPickupExtraItems] = useState(''); // extra items for pickup confirmation
   const [paymentMethod, setPaymentMethod] = useState(() => getSavedPaymentMethod() || '');   // 'cash' | 'card' | 'upi'
-  // A method chosen up front on the landing page shows as a compact summary;
-  // the three-button picker only opens when changing it or when none was chosen.
-  const [paymentPickerOpen, setPaymentPickerOpen] = useState(() => !getSavedPaymentMethod());
 
   // Tables for dine-in picked without a QR scan (landing-page Dine-in)
   const [floorTables,    setFloorTables]    = useState([]);
@@ -793,7 +790,6 @@ const Cart = () => {
     setOrderMode(next);
     setSavedOrderMode(next);
     setOrderError('');
-    if (next !== 'dinein') setPaymentPickerOpen((open) => open || !paymentMethod);
     if (next === 'dinein' && !selectedTable) {
       const savedTable = getSavedLandingTable();
       if (savedTable) setSelectedTable(savedTable);
@@ -917,10 +913,6 @@ const Cart = () => {
     // Validate address for delivery (an add-on reuses the existing order's address)
     if (orderMode === 'delivery' && !deliveryAddr.trim() && !activeAddToOrder) { setOrderError('Delivery address is required for home delivery.'); return; }
 
-    // Validate payment method — dine-in pays at the table, so it is not required;
-    // an add-on is settled on the existing order's bill.
-    if (needsPayment && !paymentMethod && !activeAddToOrder) { setOrderError('Please select a payment method to continue.'); return; }
-
     // Prefill: account details win, then whatever was used on the last order
     let remembered = {};
     try {
@@ -939,7 +931,9 @@ const Cart = () => {
     // place straight away: the server borrows contact from the add-on order
     // when this device has nothing stored, and the saved details are reused
     // otherwise.
-    if (activeAddToOrder || (prefill.name && prefill.phone)) {
+    // A repeat order skips the form only when no payment method still has to
+    // be chosen — take away and delivery ask for it inside the form.
+    if (activeAddToOrder || (prefill.name && prefill.phone && (!needsPayment || paymentMethod))) {
       setContactName(prefill.name);
       setContactPhone(prefill.phone);
       setContactEmail(prefill.email);
@@ -964,6 +958,7 @@ const Cart = () => {
     if (!phone) { setContactError('Please enter your phone number.'); return; }
     if (phone.replace(/\D/g, '').length < 7) { setContactError('Please enter a valid phone number.'); return; }
     if (email && !/^\S+@\S+\.\S+$/.test(email)) { setContactError('Please enter a valid email address.'); return; }
+    if (needsPayment && !paymentMethod && !activeAddToOrder) { setContactError('Please select a payment method to continue.'); return; }
 
     setContactError('');
     setShowContact(false);
@@ -1876,55 +1871,6 @@ const Cart = () => {
                 )}
               </div>
 
-              {/* ── Payment Method — take away and delivery only ── */}
-              {needsPayment && (
-              <div className="bg-secondary/30 border border-white/10 rounded-2xl p-4 space-y-3">
-                <div className="flex items-center justify-between gap-3">
-                  <p className="text-[10px] font-black uppercase tracking-widest text-text-muted flex items-center gap-2">
-                    <CreditCard size={13} className="text-primary" /> Payment Method <span className="text-red-400">*</span>
-                  </p>
-                  {paymentMethod && !paymentPickerOpen && (
-                    <button type="button" onClick={() => setPaymentPickerOpen(true)}
-                      className="text-[10px] font-black uppercase tracking-widest text-primary hover:opacity-80 transition-opacity">
-                      Change
-                    </button>
-                  )}
-                </div>
-                {paymentMethod && !paymentPickerOpen ? (
-                  <div className="flex items-center justify-between gap-3 bg-primary/10 border border-primary/30 rounded-xl px-3 py-2.5">
-                    <span className="text-xs font-black uppercase tracking-widest text-primary">
-                      Paying by {PAYMENT_LABELS[paymentMethod] || paymentMethod}
-                    </span>
-                    <span className="text-lg" aria-hidden="true">{paymentMethod === 'cash' ? '💵' : paymentMethod === 'card' ? '💳' : '📱'}</span>
-                  </div>
-                ) : (
-                  <>
-                    <div className="grid grid-cols-3 gap-2">
-                      {[
-                        { id: 'cash', label: 'Cash',  emoji: '💵' },
-                        { id: 'card', label: 'Card',  emoji: '💳' },
-                        { id: 'upi',  label: 'UPI',   emoji: '📱' },
-                      ].map(({ id, label, emoji }) => (
-                        <button key={id} type="button"
-                          onClick={() => choosePaymentMethod(id)}
-                          className={`flex flex-col items-center gap-1.5 py-3 rounded-xl border font-black text-xs uppercase tracking-widest transition-all ${
-                            paymentMethod === id
-                              ? 'bg-primary/15 border-primary text-primary'
-                              : 'bg-white/5 border-white/10 text-text-muted hover:border-white/30 hover:text-white'
-                          }`}>
-                          <span className="text-lg">{emoji}</span>
-                          {label}
-                        </button>
-                      ))}
-                    </div>
-                    {!paymentMethod && (
-                      <p className="text-[10px] text-yellow-400 font-bold">⚠ Select a payment method to place your order</p>
-                    )}
-                  </>
-                )}
-              </div>
-              )}
-
               {/* Error */}
               {orderError && (
                 <div className="bg-red-500/10 border border-red-500/30 rounded-xl px-4 py-3 text-red-400 text-xs font-bold flex items-center gap-2">
@@ -1935,7 +1881,7 @@ const Cart = () => {
               {/* Place order button */}
               <button
                 onClick={openContactForm}
-                disabled={placing || cart.length === 0 || (needsPayment && !paymentMethod) || (orderMode === 'dinein' && !selectedTable) || (orderMode === 'delivery' && !deliveryAddr.trim())}
+                disabled={placing || cart.length === 0 || (orderMode === 'dinein' && !selectedTable) || (orderMode === 'delivery' && !deliveryAddr.trim())}
                 className="relative w-full py-5 rounded-2xl font-black text-sm uppercase tracking-widest overflow-hidden group disabled:opacity-60 disabled:cursor-not-allowed transition-all"
                 style={{ background: 'linear-gradient(135deg, #f59e0b 0%, #d97706 100%)', boxShadow: '0 4px 24px rgba(245,158,11,0.35)' }}
               >
@@ -1983,8 +1929,8 @@ const Cart = () => {
               <div className="flex items-start justify-between gap-3">
                 <div>
                   <p className="text-[10px] font-black uppercase tracking-widest text-primary">Almost there</p>
-                  <h3 className="text-xl font-black text-white mt-1">Confirm your details</h3>
-                  <p className="text-xs text-text-muted mt-1">Name and phone are required — email is optional.</p>
+                  <h3 className="text-xl font-black text-white mt-1">Confirm your order</h3>
+                  <p className="text-xs text-text-muted mt-1">Name and phone are required for your WhatsApp order updates — email is optional.</p>
                 </div>
                 <button type="button" onClick={() => { setShowContact(false); setContactError(''); }}
                   className="w-8 h-8 rounded-xl bg-white/5 hover:bg-white/10 text-white/60 hover:text-white flex items-center justify-center transition-all shrink-0">
@@ -2021,13 +1967,53 @@ const Cart = () => {
                 </label>
               </div>
 
+              {/* Payment — take away and delivery only; settled after the order
+                  is placed (Cash at the counter, Card/UPI via Razorpay). */}
+              {needsPayment && !activeAddToOrder && (
+                <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-3.5 space-y-3">
+                  <p className="text-[10px] font-black uppercase tracking-widest text-text-muted flex items-center gap-2">
+                    <CreditCard size={13} className="text-primary" /> Payment Method <span className="text-red-400">*</span>
+                  </p>
+                  <div className="grid grid-cols-3 gap-2">
+                    {[
+                      { id: 'cash', label: 'Cash',  emoji: '💵' },
+                      { id: 'card', label: 'Card',  emoji: '💳' },
+                      { id: 'upi',  label: 'UPI',   emoji: '📱' },
+                    ].map(({ id, label, emoji }) => (
+                      <button key={id} type="button"
+                        onClick={() => choosePaymentMethod(id)}
+                        className={`flex flex-col items-center gap-1.5 py-3 rounded-xl border font-black text-xs uppercase tracking-widest transition-all ${
+                          paymentMethod === id
+                            ? 'bg-primary/15 border-primary text-primary'
+                            : 'bg-white/5 border-white/10 text-text-muted hover:border-white/30 hover:text-white'
+                        }`}>
+                        <span className="text-lg">{emoji}</span>
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                  <p className="text-[11px] leading-relaxed text-white/60">
+                    {paymentMethod === 'cash'
+                      ? (orderMode === 'delivery'
+                          ? 'Pay in cash when your order is delivered.'
+                          : 'Pay in cash at the counter when you collect your order.')
+                      : paymentMethod === 'card' || paymentMethod === 'upi'
+                        ? `You will be taken to the secure Razorpay page to pay ₹${grandTotal.toFixed(2)} by ${PAYMENT_LABELS[paymentMethod] || paymentMethod} right after the order is placed.`
+                        : 'Choose how you want to pay, then continue to payment.'}
+                  </p>
+                  {!paymentMethod && (
+                    <p className="text-[10px] text-yellow-400 font-bold">⚠ Select a payment method to continue</p>
+                  )}
+                </div>
+              )}
+
               {/* Where the details go: a lead the restaurant can message later,
                   the chatbot's own note of this order, and a WhatsApp
                   confirmation sent to the number given. */}
               <div className="rounded-2xl border border-white/10 bg-white/[0.03] px-3.5 py-3">
                 <p className="text-[9px] font-black uppercase tracking-widest text-text-muted">Saved with this order</p>
                 <p className="text-[11px] leading-relaxed text-white/60 mt-1">
-                  Your name, phone and email join the restaurant&rsquo;s leads list, and this order — {itemCount} item{itemCount === 1 ? '' : 's'} · {rupees(grandTotal)}, with names and prices — is saved to the restaurant&rsquo;s chat assistant. Once the order is placed, the order details, bill total and table number are sent to your WhatsApp number.
+                  Your name, phone and email join the restaurant&rsquo;s leads list, and this order — {itemCount} item{itemCount === 1 ? '' : 's'} · {rupees(grandTotal)}, with names and prices — is saved to the restaurant&rsquo;s chat assistant. Once the kitchen accepts the order, the order details, bill total and status are sent to your WhatsApp number.
                 </p>
               </div>
 
@@ -2047,7 +2033,9 @@ const Cart = () => {
                   </button>
                   <button type="submit"
                     className="px-5 py-3 rounded-xl bg-primary hover:bg-primary-hover text-white text-[10px] font-black uppercase tracking-widest flex items-center gap-2 transition-all">
-                    <ShoppingBag size={13} /> Place Order
+                    {needsPayment && !activeAddToOrder && (paymentMethod === 'card' || paymentMethod === 'upi')
+                      ? <><CreditCard size={13} /> Proceed to Pay</>
+                      : <><ShoppingBag size={13} /> Place Order</>}
                   </button>
                 </div>
               </div>

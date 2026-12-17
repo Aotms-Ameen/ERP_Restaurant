@@ -925,8 +925,20 @@ const Cart = () => {
       email: user?.email || remembered.email || '',
     };
 
-    // Always ask to confirm the details before placing: they are prefilled from
-    // the account or the last order, so a repeat customer just confirms them.
+    // Adding items to an order that already exists (from the WhatsApp "Add Items"
+    // button or the success banner): the customer already gave their details on
+    // the first order, so merge straight into that order's bill — no form again.
+    if (activeAddToOrder) {
+      setContactName(prefill.name);
+      setContactPhone(prefill.phone);
+      setContactEmail(prefill.email);
+      setContactError('');
+      await placeOrder(prefill);
+      return;
+    }
+
+    // A fresh order always asks to confirm the details before placing: they are
+    // prefilled from the account or the last order, so the customer just confirms.
     setContactName(prefill.name);
     setContactPhone(prefill.phone);
     setContactEmail(prefill.email);

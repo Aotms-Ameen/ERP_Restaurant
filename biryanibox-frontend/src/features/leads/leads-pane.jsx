@@ -65,10 +65,14 @@ function orderWhere(order) {
  */
 function deliveryLine(delivery) {
   if (!delivery) return 'Stored in the session for your team.';
-  if (delivery.sent) return 'A copy of this was sent to the customer on WhatsApp.';
+  if (delivery.sent) {
+    return delivery.via === 'template'
+      ? 'A copy of this was sent to the customer on WhatsApp as an approved order template.'
+      : 'A copy of this was sent to the customer on WhatsApp.';
+  }
 
   if (delivery.reason === 'outside-24h') {
-    return 'Kept for your team only: the customer had not written in the last 24 hours, and WhatsApp refuses a free-form message after that.';
+    return 'Kept for your team only: the customer has not written in the last 24 hours and no approved order template was available to reach them. Once a template is approved in WhatsApp Automation → Templates, this update goes out automatically.';
   }
 
   if (delivery.reason === 'cannot-send') return 'Kept for your team only: the WhatsApp number is not connected.';

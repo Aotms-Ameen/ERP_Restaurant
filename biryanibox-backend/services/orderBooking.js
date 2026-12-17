@@ -19,16 +19,18 @@
 // The customer's copy is not sent when the order is placed: the kitchen sees
 // the order first and may take unavailable lines off, so the single WhatsApp
 // update leaves from sendKitchenConfirmation once the chef accepts. That copy
-// is a real message sent underneath the note, and only while their 24-hour
-// window is open — WhatsApp refuses a free-form message after that, and an
-// approved template is the only way through. Whether it went out is stamped
-// back onto the note, so the Leads screen never has to guess which happened.
+// is a real message sent underneath the note while their 24-hour window is
+// open; once it closes the same update goes out as an approved template when
+// one exists, because WhatsApp refuses a free-form message after that. Whether
+// it went out is stamped back onto the note, so the Leads screen never has to
+// guess which happened.
 
 const crypto = require('crypto');
 const prisma = require('../config/prisma');
 const inboxBus = require('../utils/inboxBus');
 const wa = require('./whatsappService');
 const botFlowService = require('./whatsappBotFlow');
+const templateSend = require('./whatsappTemplateSend');
 const { normaliseWaId } = require('../utils/phone');
 
 const RUPEES = new Intl.NumberFormat('en-IN', {
@@ -339,6 +341,277 @@ const composeConfirmNote = ({
 };
 
 /**
+ * The order summary the approved template carries: the same blocks the
+ * free-form copy prints (removed lines, added lines, every line, where),
+ * without the greeting, the total or the cook time — those have their own
+ * template variables.
+ */
+const composeConfirmDetails = ({ items = [], removedItems = [], orderType, tableNumber }) => {
+  const parts = [];
+
+  if (removedItems.length > 0) {
+    parts.push('Sorry, these items are not available right now and have been removed from your order:');
+    parts.push(...removedItems.map((item) => `• ${item.name} × ${item.quantity} — ${RUPEES.format(item.line_total)}`));
+    parts.push('');
+  }
+
+  const addedItems = items
+    .filter((item) => Number(item.added_quantity) > 0)
+    .map((item) => ({
+      name: item.name,
+      quantity: Number(item.added_quantity),
+      line_total: Number(((item.line_total / item.quantity) * Number(item.added_quantity)).toFixed(2)),
+    }));
+  if (addedItems.length > 0) {
+    parts.push('Added to your order:');
+    parts.push(...addedItems.map((item) => `• ${item.name} × ${item.quantity} — ${RUPEES.format(item.line_total)}`));
+    parts.push('');
+  }
+
+  parts.push(...items.map((item) => {
+    const added = Number(item.added_quantity) > 0 ? ` (${item.added_quantity} added later)` : '';
+    return `${item.name} × ${item.quantity}${added} — ${RUPEES.format(item.line_total)}`;
+  }));
+
+  const where = [ORDER_LABEL[orderType] ?? orderType, tableLabelOf(tableNumber)].filter(Boolean).join(' · ');
+  if (where) parts.push('', where);
+
+  return parts.join('\n');
+};
+
+/**
+ * The approved template this storefront reaches a closed window with.
+ *
+ * A template configured by name in ORDER_WA_TEMPLATE is tried first, then the
+ * names the order update is published under. Only an APPROVED row can be sent
+ * — Meta refuses anything still in review — and a template whose header needs
+ * a file or whose URL button needs a link is skipped rather than sent broken.
+ */
+const ORDER_TEMPLATE_NAMES = ['order_confirmed_update', 'order_confirmation', 'order_update', 'order_confirmed'];
+
+const approvedTemplateNames = () => {
+  const configured = String(process.env.ORDER_WA_TEMPLATE || '')
+    .split(',')
+    .map((name) => name.trim())
+    .filter(Boolean);
+
+  return [...new Set([...configured, ...ORDER_TEMPLATE_NAMES])];
+};
+
+/** The language preference: en_US, then en, then anything else English. */
+const languageRank = (language) => {
+  const value = String(language || '').trim().toLowerCase();
+  if (value === 'en_us') return 0;
+  if (value === 'en') return 1;
+  if (value.startsWith('en')) return 2;
+  return 3;
+};
+
+const templateSendable = (row) => {
+  const shape = templateSend.shapeOf(row.components);
+
+  if (['IMAGE', 'VIDEO', 'DOCUMENT', 'LOCATION'].includes(String(shape.headerFormat || '').toUpperCase())) return false;
+  if (shape.urlButtons.some((button) => button.hasVariable)) return false;
+
+  return true;
+};
+
+const pickOrderTemplate = (rows, names) => {
+  for (const name of names) {
+    const candidates = rows
+      .filter((row) => row.name === name && templateSendable(row))
+      .sort((a, b) => languageRank(a.language) - languageRank(b.language));
+
+    if (candidates.length > 0) return candidates[0];
+  }
+
+  return null;
+};
+
+/**
+ * Reads the review verdict straight from Meta for the order templates we hold.
+ *
+ * The status webhook is not guaranteed to be subscribed, so a row can sit at
+ * PENDING here long after Meta approved it; without this refresh the window
+ * would stay closed for a template that is actually ready to send.
+ */
+const refreshOrderTemplateRows = async (account, names) => {
+  try {
+    const items = await wa.listTemplates(account);
+
+    for (const item of items) {
+      const name = String(item?.name || '').trim();
+      if (!names.includes(name)) continue;
+
+      const status = String(item?.status || '').trim();
+      if (!status) continue;
+
+      const language = String(item?.language || '').trim() || 'en_US';
+
+      await prisma.whatsAppTemplate.updateMany({
+        where: { name, language },
+        data: {
+          status,
+          meta_status: status,
+          rejected_reason: String(item?.rejected_reason || '').trim() || null,
+          last_synced_at: new Date(),
+        },
+      });
+    }
+  } catch (err) {
+    console.warn('[Leads] template status refresh failed:', err.message);
+  }
+};
+
+const findApprovedOrderTemplate = async (account) => {
+  const names = approvedTemplateNames();
+
+  const load = () => prisma.whatsAppTemplate.findMany({
+    where: { name: { in: names }, status: 'APPROVED' },
+  });
+
+  const approved = pickOrderTemplate(await load(), names);
+  if (approved) return approved;
+
+  const pending = await prisma.whatsAppTemplate.count({
+    where: { name: { in: names }, status: { in: ['PENDING', 'IN_APPEAL'] } },
+  });
+
+  if (pending === 0 || !account) return null;
+
+  await refreshOrderTemplateRows(account, names);
+
+  return pickOrderTemplate(await load(), names);
+};
+
+/** Positional tokens in the order the published order template uses them. */
+const TEMPLATE_POSITIONAL = ['name', 'order_number', 'details', 'total', 'eta', 'order_type'];
+
+/** Named tokens, so a template written with words still receives the right value. */
+const TEMPLATE_NAMED = {
+  name: 'name',
+  customer_name: 'name',
+  first_name: 'name',
+  order: 'order_number',
+  order_number: 'order_number',
+  order_no: 'order_number',
+  details: 'details',
+  items: 'details',
+  order_details: 'details',
+  order_items: 'details',
+  order_summary: 'details',
+  total: 'total',
+  amount: 'total',
+  bill: 'total',
+  eta: 'eta',
+  eta_minutes: 'eta',
+  time: 'eta',
+  minutes: 'eta',
+  estimated_time: 'eta',
+  order_type: 'order_type',
+  type: 'order_type',
+};
+
+/** One value for one token; never blank, because Meta refuses an empty parameter. */
+const templateValue = (token, facts) => {
+  const key = /^\d+$/.test(token)
+    ? TEMPLATE_POSITIONAL[Number(token) - 1] || 'order_type'
+    : TEMPLATE_NAMED[String(token).toLowerCase()];
+  const raw = key === 'details'
+    ? String(facts?.details || '').slice(0, 900)
+    : facts?.[key];
+
+  return String(raw ?? '').trim() || '-';
+};
+
+/**
+ * The outside-window path: fill an approved template, send it, and write the
+ * template row that the thread, the retry guard and the template's own reply
+ * count all read. Answers null when no approved template exists, so the caller
+ * keeps the `outside-24h` verdict.
+ */
+const sendByApprovedTemplate = async ({ contact, conversation, noteId, source, guardKey, orderId, facts }) => {
+  const account = await wa.getAccount();
+  const template = await findApprovedOrderTemplate(account);
+  if (!template) return null;
+
+  if (!wa.canSend(account)) return { sent: false, reason: 'cannot-send' };
+
+  const shape = templateSend.shapeOf(template.components);
+  const tokens = Array.isArray(template.variables) && template.variables.length
+    ? template.variables
+    : shape.tokens;
+
+  const values = {};
+  tokens.forEach((token) => { values[token] = templateValue(token, facts); });
+  const variables = tokens.map((token) => values[token]);
+
+  let rendered = '';
+  try {
+    rendered = templateSend.buildMessage({
+      shape,
+      format: template.parameter_format || 'POSITIONAL',
+      values,
+    }).body;
+  } catch {
+    rendered = '';
+  }
+
+  let status = 'sent';
+  let metaId = null;
+  let error = null;
+
+  try {
+    metaId = await wa.sendTemplate(account, contact.phone, template, variables, {});
+  } catch (err) {
+    status = 'failed';
+    error = String(err?.message || 'Meta refused the template').slice(0, 300);
+  }
+
+  let row = null;
+  try {
+    row = await prisma.whatsAppMessage.create({
+      data: {
+        conversation_id: conversation.id,
+        direction: 'out',
+        body: (rendered || '').slice(0, 4000),
+        message_type: 'template',
+        kind: 'template',
+        status,
+        error,
+        meta_id: metaId,
+        template_name: template.name,
+        template_language: template.language,
+        payload: {
+          source,
+          note_id: noteId,
+          via: 'template',
+          ...(guardKey ? { guard_key: guardKey } : {}),
+          ...(orderId ? { order_id: String(orderId) } : {}),
+        },
+      },
+    });
+  } catch (err) {
+    console.error('[Leads] the template message was not recorded:', err.message);
+  }
+
+  if (row) {
+    try {
+      await prisma.whatsAppConversation.update({
+        where: { id: conversation.id },
+        data: { last_message_at: row.created_at, status: 'open' },
+      });
+    } catch (err) {
+      console.error('[Leads] the template thread time was not written:', err.message);
+    }
+  }
+
+  return status === 'sent'
+    ? { sent: true, via: 'template', template: template.name, meta_id: metaId }
+    : { sent: false, reason: 'refused', error };
+};
+
+/**
  * The customer's own copy of a message.
  *
  * Two gates, both facts about WhatsApp rather than choices: the number must
@@ -365,13 +638,14 @@ const confirmToCustomer = async ({
   orderId = null,
   guardKey = '',
   skipDuplicateGuard = false,
+  templateFacts = null,
 }) => {
   if (!skipDuplicateGuard) {
     const recent = await prisma.whatsAppMessage.findFirst({
       where: {
         conversation_id: conversation.id,
         direction: 'out',
-        message_type: 'text',
+        message_type: { in: ['text', 'template'] },
         ...(guardKey
           ? { payload: { path: ['guard_key'], equals: guardKey } }
           : { payload: { path: ['source'], equals: source } }),
@@ -390,7 +664,13 @@ const confirmToCustomer = async ({
   });
 
   if (!lastInbound || Date.now() - lastInbound.created_at.getTime() > WINDOW_MS) {
-    return { sent: false, reason: 'outside-24h' };
+    // Outside the window only an approved template passes. When none is
+    // available the send is skipped and the Leads stamp says why.
+    const byTemplate = templateFacts
+      ? await sendByApprovedTemplate({ contact, conversation, noteId, source, guardKey, orderId, facts: templateFacts })
+      : null;
+
+    return byTemplate ?? { sent: false, reason: 'outside-24h' };
   }
 
   const account = await wa.getAccount();
@@ -582,6 +862,19 @@ const sendKitchenConfirmation = async ({ order, items = [], removedItems = [], e
     canAddMore: Boolean(url),
   });
 
+  // What the approved template's variables say when the 24-hour window is
+  // closed and the free-form copy cannot be delivered.
+  const templateFacts = {
+    name: contactInfo.name || 'there',
+    order_number: String(order.order_number || ''),
+    order_type: [ORDER_LABEL[orderType] ?? orderType, tableLabelOf(tableNumber)]
+      .filter(Boolean)
+      .join(' · ') || 'Order',
+    details: composeConfirmDetails({ items: pricedItems, removedItems: pricedRemoved, orderType, tableNumber }),
+    total: RUPEES.format(money(order.total)),
+    eta: String(eta),
+  };
+
   // The same order state announced twice (a retried request) is a duplicate;
   // an add-on that changed the lines or the total is a new announcement.
   const guardKey = crypto
@@ -650,6 +943,7 @@ const sendKitchenConfirmation = async ({ order, items = [], removedItems = [], e
       orderId: order.id,
       url,
       guardKey,
+      templateFacts,
     });
   } catch (err) {
     delivery = { sent: false, reason: 'error', error: String(err?.message || 'Could not send') };

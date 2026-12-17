@@ -105,7 +105,7 @@ const STATUS_TO_STEP = DINEIN_STATUS_STEP;
 
 // ── Live Order Tracker ─────────────────────────────────────────────────────────
 // inline=true → compact banner inside cart page; inline=false → full-page view
-const LiveOrderTracker = ({ orderId, orderNumber, placedItems, grandTotal, newCoupon, onNewOrder, orderType, knockBell = true, inline = false, onGoToBooking, guest = false, onOrderChanged, initialOrder = null }) => {
+const LiveOrderTracker = ({ orderId, orderNumber, placedItems, grandTotal, newCoupon, orderType, knockBell = true, inline = false, onGoToBooking, guest = false, onOrderChanged, initialOrder = null }) => {
   const navigate  = useNavigate();
   const { tableNumber } = useCart();
   // Keep a scanned table session alive so "Back to Menu" returns to /?table=N
@@ -498,10 +498,7 @@ const LiveOrderTracker = ({ orderId, orderNumber, placedItems, grandTotal, newCo
           </motion.div>
         )}
 
-        <div className="flex gap-4">
-          <button onClick={onNewOrder} className="flex-1 whitespace-nowrap py-4 bg-white/5 border border-white/10 rounded-2xl text-white text-xs font-black uppercase tracking-widest hover:bg-white/10 transition-all">
-            + New Order
-          </button>
+        <div className="flex">
           <button onClick={() => navigate(menuHref)} className="flex-1 whitespace-nowrap py-4 btn-primary rounded-2xl text-xs font-black uppercase tracking-widest flex items-center justify-center gap-2">
             Back to Menu <ArrowRight size={14} />
           </button>
@@ -1237,7 +1234,7 @@ const Cart = () => {
     return (
       <LiveOrderTracker orderId={placedOrderId} orderNumber={placedOrderNum}
         placedItems={placedItemsSnap} grandTotal={placedTotal}
-        newCoupon={newCoupon} onNewOrder={handleNewOrder}
+        newCoupon={newCoupon}
         orderType={placedOrderType} knockBell={placedKnockBell} guest={isGuest}
         onOrderChanged={handleOrderChanged} initialOrder={cancelledSeed} />
     );
@@ -1336,7 +1333,6 @@ const Cart = () => {
                 placedItems={placedItemsSnap}
                 grandTotal={placedTotal}
                 newCoupon={newCoupon}
-                onNewOrder={handleNewOrder}
                 onGoToBooking={handleGoToBooking}
                 guest={isGuest}
                 onOrderChanged={handleOrderChanged}

@@ -925,23 +925,8 @@ const Cart = () => {
       email: user?.email || remembered.email || '',
     };
 
-    // The details were already given on the first order — for an add-on from
-    // the WhatsApp link, for "Change order" (which puts the same lines back in
-    // the cart) and for any repeat order from this device. Skip the form and
-    // place straight away: the server borrows contact from the add-on order
-    // when this device has nothing stored, and the saved details are reused
-    // otherwise.
-    // A repeat order skips the form only when no payment method still has to
-    // be chosen — take away and delivery ask for it inside the form.
-    if (activeAddToOrder || (prefill.name && prefill.phone && (!needsPayment || paymentMethod))) {
-      setContactName(prefill.name);
-      setContactPhone(prefill.phone);
-      setContactEmail(prefill.email);
-      setContactError('');
-      await placeOrder(prefill);
-      return;
-    }
-
+    // Always ask to confirm the details before placing: they are prefilled from
+    // the account or the last order, so a repeat customer just confirms them.
     setContactName(prefill.name);
     setContactPhone(prefill.phone);
     setContactEmail(prefill.email);
@@ -2004,6 +1989,14 @@ const Cart = () => {
                   {!paymentMethod && (
                     <p className="text-[10px] text-yellow-400 font-bold">⚠ Select a payment method to continue</p>
                   )}
+                </div>
+              )}
+
+              {activeAddToOrder && (
+                <div className="rounded-2xl border border-amber-400/30 bg-amber-400/10 px-3.5 py-3">
+                  <p className="text-[11px] leading-relaxed text-amber-200">
+                    These items will be added to your existing order — payment stays on that same bill, nothing is charged now.
+                  </p>
                 </div>
               )}
 

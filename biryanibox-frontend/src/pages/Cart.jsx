@@ -242,7 +242,7 @@ const OrderBillModal = ({ order, fallbackOrderNumber, fallbackTotal, onClose }) 
 // inline=true → compact banner inside cart page; inline=false → full-page view
 const LiveOrderTracker = ({ orderId, orderNumber, placedItems, grandTotal, newCoupon, orderType, knockBell = true, inline = false, onGoToBooking, onAddItems, guest = false, onOrderChanged, initialOrder = null }) => {
   const navigate  = useNavigate();
-  const { tableNumber } = useCart();
+  const { tableNumber, endTableSession } = useCart();
   // Keep a scanned table session alive so "Back to Menu" returns to /?table=N
   const menuHref = String(tableNumber || '').trim()
     ? `/?table=${encodeURIComponent(String(tableNumber).trim())}`
@@ -269,6 +269,8 @@ const LiveOrderTracker = ({ orderId, orderNumber, placedItems, grandTotal, newCo
   // Dine-in is settled at the table — its tracker does not show payment status.
   const trackPayment = ot !== 'dine-in';
   const paymentDone = order?.payment_status === 'paid' || order?.payment_status === 'refunded' || order?.status === 'paid';
+  // Dine-in settles when the waiter / the WhatsApp bill marks the order paid.
+  const isPaid      = order?.status === 'paid' || order?.payment_status === 'paid' || order?.payment_status === 'refunded';
   const paymentMethodLabel = (() => {
     const pm = String(order?.payment_method || '').toLowerCase();
     if (PAYMENT_LABELS[pm]) return PAYMENT_LABELS[pm];
@@ -288,16 +290,25 @@ const LiveOrderTracker = ({ orderId, orderNumber, placedItems, grandTotal, newCo
     finally { if (manual) setRefreshing(false); }
   }, [orderId, guest]);
 
-  // Keep polling until the kitchen is done AND the payment is settled — an order
-  // can be delivered before its payment completes, and an online payment can
-  // complete while the kitchen is still cooking.
+  // Keep polling until the order is settled. Dine-in shows "done" at served for
+  // the progress bar, but the bill is only settled at paid — keep watching so
+  // the table session is released the moment payment lands (even via WhatsApp).
   useEffect(() => {
     fetchOrder();
-    const id = setInterval(() => { if (!isCancelled && (!isDone || (trackPayment && !paymentDone))) fetchOrder(); }, 12000);
+    const keepWatching = !isCancelled && !isPaid && (ot === 'dine-in' || !isDone || !paymentDone);
+    const id = setInterval(() => { if (keepWatching) fetchOrder(); }, 12000);
     return () => clearInterval(id);
-  }, [fetchOrder, isCancelled, isDone, paymentDone, trackPayment]);
+  }, [fetchOrder, isCancelled, isDone, paymentDone, isPaid, ot]);
 
-  useEffect(() => { if (isTerminal) clearActiveOrder(); }, [isTerminal]);
+  // A dine-in table keeps its active order on the device until the bill is paid;
+  // only then (or on cancel) is it cleared.
+  const shouldClearActive = isCancelled || isPaid || (ot !== 'dine-in' && isDone);
+  useEffect(() => { if (shouldClearActive) clearActiveOrder(); }, [shouldClearActive]);
+
+  // Bill paid → end the scanned table QR session so the device returns to free mode.
+  useEffect(() => {
+    if (isPaid && String(tableNumber || '').trim()) endTableSession();
+  }, [isPaid, tableNumber, endTableSession]);
 
   const displayItems   = (order?.items?.length ? order.items : placedItems) || [];
   // Pickup-specific status message (delivery style)

@@ -29,6 +29,7 @@ const crypto = require('crypto');
 const prisma = require('../config/prisma');
 const inboxBus = require('../utils/inboxBus');
 const { notifyMany } = require('../utils/notify');
+const { releaseTableAfterPayment } = require('../utils/tableSession');
 const wa = require('./whatsappService');
 const botFlowService = require('./whatsappBotFlow');
 const templateSend = require('./whatsappTemplateSend');
@@ -1181,30 +1182,14 @@ const settleBillPaid = async ({ order, option }) => {
     }
   }
 
-  // Free the table once nothing else is active on it.
-  if (updated.order_type === 'dine-in' && updated.table_number) {
+  // Free the table back to "available" once the bill is paid.
+  if (isDineInType(updated.order_type) && updated.table_number) {
     try {
-      let tableNumber = parseInt(updated.table_number, 10);
-      if (Number.isNaN(tableNumber)) {
-        const match = String(updated.table_number).match(/\d+/);
-        if (match) tableNumber = parseInt(match[0], 10);
-      }
-      if (!Number.isNaN(tableNumber)) {
-        const activeOnTable = await prisma.order.findFirst({
-          where: {
-            table_number: updated.table_number,
-            status: { notIn: ['paid', 'cancelled', 'served'] },
-            id: { not: updated.id },
-          },
-          select: { id: true },
-        });
-        if (!activeOnTable) {
-          await prisma.restaurantTable.update({
-            where: { table_number: tableNumber },
-            data: { status: 'available' },
-          }).catch((err) => { if (err?.code !== 'P2025') throw err; });
-        }
-      }
+      await releaseTableAfterPayment({
+        tableNumber: updated.table_number,
+        orderId: updated.id,
+        orderCreatedAt: updated.created_at,
+      });
     } catch (err) {
       console.error('[Leads] The table was not released after the WhatsApp bill:', err.message);
     }

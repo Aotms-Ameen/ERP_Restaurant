@@ -134,6 +134,14 @@ function TableMenuView({ tableParam, qrToken, addOrderId }) {
     window.scrollTo({ top: 0 });
   }, []);
 
+  // The bill is paid (or the order cancelled) → the device's table session is
+  // released; leave the old table URL so the storefront is back in free mode.
+  useEffect(() => {
+    const onTableReleased = () => navigate('/', { replace: true });
+    window.addEventListener('bb:table-released', onTableReleased);
+    return () => window.removeEventListener('bb:table-released', onTableReleased);
+  }, [navigate]);
+
   const itemCount = cart.reduce((sum, item) => sum + (item.quantity || 1), 0);
   const tableLabel = (() => {
     // A token-only QR still has to name the table, so fall back to the number

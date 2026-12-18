@@ -10,6 +10,7 @@ const { notify, notifyMany } = require('../utils/notify');
 const { Resend } = require('resend');
 const { protect, optionalProtect, authorize, requireCheckIn } = require('../middleware/auth');
 const { normalizeSpiceWord, cleanInstructions } = require('../utils/spice');
+const { releaseTableAfterPayment } = require('../utils/tableSession');
 const orderBooking = require('../services/orderBooking');
 
 // ── Email (Resend) ─────────────────────────────────────────────────────────
@@ -1333,21 +1334,14 @@ router.post('/:id/cancel', optionalProtect, async (req, res, next) => {
       ));
     })();
 
-    // Free the table, but only when nothing else is still open on it.
+    // Free the table, but only when nothing newer is still open on it.
     const releaseTable = (async () => {
-      const cancelledTableNum = tableNumberToInt(order.table_number);
-      if (!cancelledTableNum || order.order_type !== 'dine-in') return;
-      const stillOpen = await prisma.order.count({
-        where: {
-          id: { not: order.id },
-          status: { notIn: ['paid', 'cancelled'] },
-          OR: [
-            { table_number: String(cancelledTableNum) },
-            { table_number: `Table ${cancelledTableNum}` },
-          ],
-        },
+      if (order.order_type !== 'dine-in') return;
+      await releaseTableAfterPayment({
+        tableNumber: order.table_number,
+        orderId: order.id,
+        orderCreatedAt: order.created_at,
       });
-      if (!stillOpen) await setTableStatus(cancelledTableNum, 'available');
     })();
 
     const decrementCustomer = order.customer_id
@@ -2040,25 +2034,13 @@ router.patch('/:id/status', protect, requireCheckIn, async (req, res, next) => {
       }
     }
 
-    // ── Mark table available only when order is PAID (not served) ─────────
-    if (status === 'paid' && updated.order_type === 'dine-in' && updated.table_number) {
-      let tNum = parseInt(updated.table_number);
-      if (isNaN(tNum)) {
-        const m = String(updated.table_number).match(/\d+/);
-        if (m) tNum = parseInt(m[0]);
-      }
-      if (!isNaN(tNum)) {
-        const activeOnTable = await prisma.order.findFirst({
-          where: {
-            table_number: updated.table_number,
-            status: { notIn: ['paid', 'cancelled', 'served'] },
-            id: { not: updated.id },
-          },
-        });
-        if (!activeOnTable) {
-          await setTableStatus(tNum, 'available');
-        }
-      }
+    // ── Mark table available only when order is PAID or CANCELLED (not served) ──
+    if (['paid', 'cancelled'].includes(status) && updated.order_type === 'dine-in' && updated.table_number) {
+      await releaseTableAfterPayment({
+        tableNumber: updated.table_number,
+        orderId: updated.id,
+        orderCreatedAt: updated.created_at,
+      });
     }
 
     res.json({

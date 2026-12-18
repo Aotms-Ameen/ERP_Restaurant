@@ -1,12 +1,14 @@
 import React, { useState, useEffect, useCallback, useRef } from "react";
 import { CartContext } from "./contexts";
-import { cartAPI } from "../services/api";
+import { cartAPI, ordersAPI } from "../services/api";
+import { setSavedLandingTable, setSavedOrderMode } from "../utils/orderPreference";
 
 const safeGet = (key, fallback = null) => {
   try { const v = localStorage.getItem(key); return v !== null ? v : fallback; }
   catch { return fallback; }
 };
 const safeSet = (key, value) => { try { localStorage.setItem(key, value); } catch {} };
+const safeRemove = (key) => { try { localStorage.removeItem(key); } catch {} };
 const safeParseJSON = (str, fallback) => {
   try { return JSON.parse(str || "null") ?? fallback; }
   catch { return fallback; }
@@ -56,8 +58,14 @@ export const CartProvider = ({ children }) => {
     });
   }, [tableKey]);
 
-  useEffect(() => { safeSet("biryani_box_table", tableNumber); }, [tableNumber]);
-  useEffect(() => { safeSet("biryani_box_table_token", tableToken); }, [tableToken]);
+  useEffect(() => {
+    if (String(tableNumber || "").trim()) safeSet("biryani_box_table", tableNumber);
+    else safeRemove("biryani_box_table");
+  }, [tableNumber]);
+  useEffect(() => {
+    if (String(tableToken || "").trim()) safeSet("biryani_box_table_token", tableToken);
+    else safeRemove("biryani_box_table_token");
+  }, [tableToken]);
 
   useEffect(() => {
     safeSet(TABLE_CARTS_KEY, JSON.stringify(carts));
@@ -172,10 +180,61 @@ export const CartProvider = ({ children }) => {
     setTableToken("");
   }, [tableNumber]);
 
+  // The bill is settled (or the order cancelled): leave the scanned table
+  // session completely, returning the device and its QR session to free mode —
+  // nothing stays bound to the table and the landing choices start clean.
+  const endTableSession = useCallback(() => {
+    const from = String(tableNumber || "").trim();
+    if (!from) return;
+    setCarts(prev => {
+      if (!(from in prev)) return prev;
+      const next = { ...prev };
+      delete next[from];
+      return next;
+    });
+    setTableNumber("");
+    setTableToken("");
+    safeRemove("biryani_box_table");
+    safeRemove("biryani_box_table_token");
+    safeRemove("bb_active_order");
+    safeRemove("bb_add_to_order");
+    setSavedOrderMode("");
+    setSavedLandingTable("");
+    try { window.dispatchEvent(new CustomEvent("bb:table-released", { detail: { table: from } })); } catch {}
+  }, [tableNumber]);
+
+  // While this device is in a table session, watch its active order. When the
+  // bill is paid (even from WhatsApp) or the order is cancelled, release the
+  // session so the table's QR and this device both come back to free mode.
+  useEffect(() => {
+    const table = String(tableNumber || "").trim();
+    if (!table) return undefined;
+    let stopped = false;
+    let timer = null;
+
+    const checkActiveOrder = async () => {
+      const active = safeParseJSON(safeGet("bb_active_order"), null);
+      const orderId = active?.orderId || active?._id;
+      if (!orderId) return;
+      try {
+        const res = await ordersAPI.track(orderId);
+        const data = res?.data || {};
+        if (stopped) return;
+        if (data.status === "paid" || data.status === "cancelled") {
+          endTableSession();
+        }
+      } catch { /* keep the session until the order can be read */ }
+    };
+
+    checkActiveOrder();
+    timer = setInterval(checkActiveOrder, 12000);
+    return () => { stopped = true; clearInterval(timer); };
+  }, [tableNumber, endTableSession]);
+
   const total = cart.reduce((sum, item) => sum + (item.price || 0) * item.quantity, 0);
 
   return (
-    <CartContext.Provider value={{ cart, addToCart, removeFromCart, removeLines, clearCart, total, tableNumber, setTableNumber, tableToken, setTableToken, releaseTableSession, syncing }}>
+    <CartContext.Provider value={{ cart, addToCart, removeFromCart, removeLines, clearCart, total, tableNumber, setTableNumber, tableToken, setTableToken, releaseTableSession, endTableSession, syncing }}>
       {children}
     </CartContext.Provider>
   );

@@ -62,7 +62,7 @@ const findDeliveryWaiterIds = async () => {
 const CANCEL_WINDOW_SECONDS = 120;
 // 'pending' is the only status createOrder writes; the second entry keeps the
 // window working if a checkout flow ever parks an order for confirmation.
-const CANCELLABLE_STATUSES = ['pending', 'pending_confirmation'];
+const CANCELLABLE_STATUSES = ['pending', 'pending_confirmation', 'awaiting_payment'];
 
 const cancelMetaFor = (order) => {
   const createdMs  = new Date(order.created_at).getTime();
@@ -1047,7 +1047,7 @@ const createOrder = async (req, res, next) => {
     // every order lands in the kitchen queue immediately so the chef is
     // notified the moment the customer places it.
     const isDineIn = finalOrderType === 'dine-in';
-    const initialStatus = 'pending';
+    let initialStatus = 'pending';
 
     // ── Add-on items on an open order: same order, same bill ───────────────
     // The WhatsApp confirmation's "Add Items" button reopens the menu with
@@ -1101,6 +1101,22 @@ const createOrder = async (req, res, next) => {
     if (needsAddress && (!delivery_address || !delivery_address.trim()))
       return res.status(400).json({ success: false, message: 'Delivery address is required for home delivery orders.' });
 
+    // Delivery is prepaid: the order is not shown to the kitchen until Razorpay
+    // confirms the payment. A fresh delivery order with an amount to pay is
+    // parked in `awaiting_payment` and promoted to `pending` by
+    // services/orderPlacement.js from /payments/verify or the webhook. (This
+    // sits after the add-on merge above, which already returned for a merge.)
+    const requestedPaymentMethod = String(payment_method || '').trim().toLowerCase();
+    const needsOnlinePayment = isDelivery && total > 0;
+    if (needsOnlinePayment && (!requestedPaymentMethod || requestedPaymentMethod === 'cash')) {
+      return res.status(400).json({
+        success: false,
+        code: 'DELIVERY_PAYMENT_REQUIRED',
+        message: 'Online payment is required to place a delivery order. Please pay by Card or UPI.',
+      });
+    }
+    if (isDelivery) initialStatus = needsOnlinePayment ? 'awaiting_payment' : 'pending';
+
     const order = await prisma.order.create({
       data: {
         // The old Mongoose Order schema set this in a pre('save') hook.
@@ -1116,10 +1132,13 @@ const createOrder = async (req, res, next) => {
         order_type: finalOrderType,
         payment_method: (couponDiscount > 0 && giftDiscount > 0) ? 'mixed'
                         : giftDiscount > 0 ? 'gift_card'
-                        : (payment_method || 'cash'),
+                        : (requestedPaymentMethod || (isDelivery ? 'card' : 'cash')),
         // Cash is settled at the counter; card/UPI stay unpaid until
-        // POST /api/payments/verify confirms the gateway signature.
-        payment_status: (payment_method || 'cash') === 'cash' ? 'cod' : 'unpaid',
+        // POST /api/payments/verify confirms the gateway signature. A fully
+        // discounted delivery order has nothing left to pay.
+        payment_status: isDelivery
+          ? (total > 0 ? 'unpaid' : 'paid')
+          : ((requestedPaymentMethod || 'cash') === 'cash' ? 'cod' : 'unpaid'),
         status: initialStatus,
         spiceness: normalizeSpiceWord(spiceness),
         special_instructions: cleanInstructions(special_instructions),
@@ -1144,6 +1163,16 @@ const createOrder = async (req, res, next) => {
     const createdItems = await prisma.orderItem.createManyAndReturn({
       data: orderItems.map(i => ({ ...i, order_id: order.id })),
     });
+
+    // A delivery order waits in `awaiting_payment`: stock, kitchen alerts and
+    // the lead note are only touched once payment is verified (see
+    // services/orderPlacement.js). Return the row so checkout can open Razorpay.
+    if (needsOnlinePayment) {
+      return res.status(201).json({
+        success: true,
+        data: { ...withId(order), items: withIds(createdItems), ...cancelMetaFor(order), awaiting_payment: true },
+      });
+    }
 
     // Deduct ingredients — one recipe lookup for the whole order and the stock
     // writes in parallel, instead of one round-trip per recipe row.
@@ -1207,29 +1236,22 @@ const createOrder = async (req, res, next) => {
 
     // ── For delivery/pickup: notify ONLY waiter4 (no-table waiter) ─────────
     if (finalOrderType === 'delivery' || isTakeaway) {
-      const waiter4Ids = await findDeliveryWaiterIds();
-      if (isTakeaway) {
-        // Takeaway: waiter4 gets the booked order up front so the counter is
-        // ready — mirrored by the ready alert when the chef finishes.
-        const payMethod = String(order.payment_method || 'cash').toLowerCase();
-        const prepaid = ['paid', 'refunded'].includes(String(order.payment_status || '').toLowerCase());
-        const payLabel = prepaid
-          ? `Paid online${payMethod !== 'cash' ? ` (${payMethod.toUpperCase()})` : ''}`
-          : (payMethod === 'card' || payMethod === 'upi')
-            ? `${payMethod.toUpperCase()} pending — collect online or at counter`
-            : 'Cash at counter';
-        await notifyMany(waiter4Ids.map(id => ({
-          user_id: id, type: 'new_order',
-          title: `📦 Takeaway Order Booked — ${order.order_number}`,
-          message: `New takeaway order #${order.order_number} booked${contactName ? ` by ${contactName}` : ''}. Items: ${itemsSummary}. Total: ₹${order.total} · Payment: ${payLabel}. Waiting for the chef to accept.`,
-        })));
-      } else {
-        await notifyMany(waiter4Ids.map(id => ({
-          user_id: id, type: 'new_order',
-          title: '🚗 New Delivery Order',
-          message: `Order #${order.order_number} — ${finalOrderType}. Total: ₹${order.total}`,
-        })));
-        // Also notify all riders for delivery orders
+      const allWaiters = await prisma.user.findMany({ where: { role: 'waiter', is_active: true }, select: { id: true } });
+      for (const waiter of allWaiters) {
+        const hasTables = await prisma.restaurantTable.findFirst({
+          where: { waiter_id: waiter.id, is_active: true },
+          select: { id: true },
+        });
+        if (!hasTables) {
+          await notify({
+            user_id: waiter.id, type: 'new_order',
+            title: finalOrderType === 'delivery' ? '🚗 New Delivery Order' : '📦 New Pickup Order',
+            message: `Order #${order.order_number} — ${finalOrderType}. Total: ₹${order.total}`,
+          });
+        }
+      }
+      // Also notify all riders for delivery orders
+      if (finalOrderType === 'delivery') {
         const riders = await prisma.user.findMany({ where: { role: 'delivery', is_active: true }, select: { id: true } });
         await notifyMany(riders.map(u => ({
           user_id: u.id, type: 'delivery', title: '🚴 New Delivery Order',
@@ -1929,52 +1951,12 @@ router.patch('/:id/status', protect, requireCheckIn, async (req, res, next) => {
     }
 
     // ── Customer WhatsApp: bill settled — thank-you & please visit again ────
-    if (status === 'paid') {
+    // Delivery orders get their delivery-specific thank-you + review request
+    // when the rider marks them delivered (routes/deliveries.js), not here.
+    if (status === 'paid' && updated.order_type !== 'delivery') {
       orderBooking.sendThankYouToCustomer({ order: updated }).catch((err) => {
         console.error('[Orders] The thank-you message was not sent:', err?.message || err);
       });
-    }
-
-    // ── Create Delivery record when chef starts COOKING (new flow) ──────────
-    // Delivery appears in rider dashboard as soon as cooking starts.
-    // Riders can ACCEPT it, but cannot PICKUP until waiter dispatches.
-    if (status === 'start_cooking' && updated.order_type === 'delivery') {
-      const alreadyExists = await prisma.delivery.findFirst({ where: { order_id: updated.id } });
-      if (!alreadyExists) {
-        const customer = updated.customer_id
-          ? await prisma.user.findUnique({ where: { id: updated.customer_id }, select: { name: true, phone: true, email: true } })
-          : null;
-        // Prefer delivery_customer_* fields (set from POS form) over linked user profile
-        const deliveryName  = updated.delivery_customer_name  || customer?.name  || 'Walk-in';
-        const deliveryEmail = updated.delivery_customer_email || customer?.email || '';
-        const deliveryPhone = updated.delivery_customer_phone || customer?.phone || '';
-        // Was still calling the Mongoose model here after Phase 5a dropped the
-        // import, so starting to cook a delivery order threw ReferenceError —
-        // after the order row had already been updated. The rider queue never
-        // received the delivery, so nothing could be accepted or dispatched.
-        await prisma.delivery.create({
-          data: {
-            order_id:         updated.id,
-            customer_id:      updated.customer_id || null,
-            customer_name:    deliveryName,
-            customer_email:   deliveryEmail,
-            phone:            deliveryPhone,
-            delivery_address: updated.delivery_address || 'Address not set',
-            delivery_notes:   updated.delivery_notes  || '',
-            distance_km:      updated.distance_km     || 0,
-            delivery_fee:     updated.delivery_fee    || 0,
-            status:           'pending',
-            order_placed_at:  new Date(),
-            waiter_dispatched: false,
-          },
-        });
-        // Notify ALL riders immediately
-        const riders = await prisma.user.findMany({ where: { role: 'delivery', is_active: true }, select: { id: true } });
-        await notifyMany(riders.map(u => ({
-          user_id: u.id, type: 'delivery', title: '🍳 New Order Being Prepared',
-          message: `Order #${updated.order_number} is now cooking — accept it now to claim delivery. You can pick up once waiter dispatches.`,
-        })));
-      }
     }
 
     // ── Notify when cooking starts ────────────────────────────────────────
@@ -2049,6 +2031,41 @@ router.patch('/:id/status', protect, requireCheckIn, async (req, res, next) => {
     if (status === 'completed_cooking') {
       const isTakeaway = isTakeawayOrder(updated);
       const itemLines = (updated.items || []).map(i => `${i.name} ×${i.quantity}`).join(', ');
+
+      // ── Delivery: food is packed at the counter — open the delivery record ──
+      // The delivery reaches the Riders Hub now so the manager can dispatch it.
+      // Riders are told to head to the hotel; they accept once the manager
+      // dispatches the order.
+      if (updated.order_type === 'delivery') {
+        const alreadyExists = await prisma.delivery.findFirst({ where: { order_id: updated.id } });
+        if (!alreadyExists) {
+          const customer = updated.customer_id
+            ? await prisma.user.findUnique({ where: { id: updated.customer_id }, select: { name: true, phone: true, email: true } })
+            : null;
+          // Prefer delivery_customer_* fields (set from POS form) over linked user profile
+          const deliveryName  = updated.delivery_customer_name  || customer?.name  || updated.customer_name  || 'Walk-in';
+          const deliveryEmail = updated.delivery_customer_email || customer?.email || updated.customer_email || '';
+          const deliveryPhone = updated.delivery_customer_phone || customer?.phone || updated.customer_phone || '';
+          await prisma.delivery.create({
+            data: {
+              order_id:         updated.id,
+              customer_id:      updated.customer_id || null,
+              customer_name:    deliveryName,
+              customer_email:   deliveryEmail,
+              phone:            deliveryPhone,
+              delivery_address: updated.delivery_address || 'Address not set',
+              delivery_notes:   updated.delivery_notes  || '',
+              knock_bell:       updated.knock_bell !== false,
+              distance_km:      updated.distance_km     || 0,
+              delivery_fee:     updated.delivery_fee    || 0,
+              status:           'pending',
+              order_placed_at:  new Date(),
+              waiter_dispatched: false,
+            },
+          });
+        }
+      }
+
       // Always notify owner + manager
       const managers = await prisma.user.findMany({ where: { role: { in: ['owner', 'manager'] }, is_active: true }, select: { id: true } });
       if (isTakeaway) {
@@ -2056,6 +2073,13 @@ router.patch('/:id/status', protect, requireCheckIn, async (req, res, next) => {
           user_id: c.id, type: 'order_ready',
           title: `📦 Takeaway Ready — Collect from Chef (${updated.order_number})`,
           message: `Order #${updated.order_number} is cooked${cookTimeMins ? ` (chef took ${cookTimeMins} min)` : ''}. Chef marked it ready — collect the packed takeaway order from the chef and keep it at the counter.${updated.customer_name ? ` Customer: ${updated.customer_name}.` : ''} Items: ${itemLines || '—'}. Total: ₹${updated.total}. Customer is being told on WhatsApp to come collect from the counter.`,
+        })));
+      } else if (updated.order_type === 'delivery') {
+        // Manager gets the dispatch action — the order is ready at the counter.
+        await notifyMany(managers.map(c => ({
+          user_id: c.id, type: 'order_ready',
+          title: `🚗 Delivery Ready at Counter — Dispatch Now (${updated.order_number})`,
+          message: `Order #${updated.order_number} is cooked${cookTimeMins ? ` in ${cookTimeMins} min` : ''} and packed at the counter. Open Riders Hub and tap Dispatch order to send it out.${updated.customer_name ? ` Customer: ${updated.customer_name}.` : ''} Items: ${itemLines || '—'}. Total: ₹${updated.total} (prepaid).`,
         })));
       } else {
         await notifyMany(managers.map(c => ({
@@ -2082,16 +2106,17 @@ router.patch('/:id/status', protect, requireCheckIn, async (req, res, next) => {
           if (!hasTables) {
             await notify({
               user_id: waiter.id, type: 'order_ready',
-              title: '✅ Order Ready — Dispatch Now',
-              message: `Order #${updated.order_number} cooking complete. Type: ${updated.order_type}. Ready for dispatch to rider.${cookTimeLabel}`,
+              title: '✅ Delivery Order Ready at Counter',
+              message: `Order #${updated.order_number} cooking complete and packed at the counter. Manager will dispatch it to a rider.${cookTimeLabel}`,
             });
           }
         }
-        // Also notify all riders — delivery is now ready for pickup
+        // Notify all riders — food is ready at the counter, head to the hotel.
+        // They accept the order after the manager dispatches it.
         const riders = await prisma.user.findMany({ where: { role: 'delivery', is_active: true }, select: { id: true } });
         await notifyMany(riders.map(u => ({
-          user_id: u.id, type: 'order_ready', title: '🟢 Order Ready for Pickup',
-          message: `Order #${updated.order_number} is cooked and ready. You can now accept this delivery.`,
+          user_id: u.id, type: 'delivery', title: '🍽️ Food Ready at Counter — Head to the Hotel',
+          message: `Order #${updated.order_number} is cooked and packed at the counter. Head to the hotel now. Once the manager dispatches it, accept the order in Rider Hub for pickup.`,
         })));
       } else if (isTakeaway) {
         // Waiter4 handles the counter handover on takeaway orders too and gets

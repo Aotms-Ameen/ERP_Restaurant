@@ -4,6 +4,7 @@ const prisma = require('../config/prisma');
 const { withId, withIds, foldRelations } = require('../utils/serialize');
 const { notify, notifyMany } = require('../utils/notify');
 const { protect, authorize } = require('../middleware/auth');
+const orderBooking = require('../services/orderBooking');
 
 // Replaces the `.populate(...)` calls that used to decorate every delivery row.
 const ORDER_SUMMARY = {
@@ -70,8 +71,12 @@ router.get('/geocode', protect, async (req, res, next) => {
 router.get('/available', protect, async (req, res, next) => {
   try {
     const where = { status: 'pending' };
+    // Riders only see orders the manager has dispatched from the counter.
     // Mongo: rejected_by: { $nin: [userId] }
-    if (req.user.role === 'delivery') where.NOT = { rejected_by: { has: req.user.id } };
+    if (req.user.role === 'delivery') {
+      where.waiter_dispatched = true;
+      where.NOT = { rejected_by: { has: req.user.id } };
+    }
     const items = await prisma.delivery.findMany({
       where,
       include: { order: ORDER_SUMMARY },
@@ -204,6 +209,8 @@ router.post('/:id/accept', protect, authorize('delivery'), async (req, res, next
       include: { order: { select: { id: true, order_number: true } } },
     });
     if (!current) return res.status(400).json({ success: false, message: 'Delivery no longer available' });
+    if (!current.waiter_dispatched)
+      return res.status(400).json({ success: false, message: 'Wait for the manager to dispatch this order before accepting it.' });
 
     // Guarded by status in the WHERE clause, so two riders racing for the same
     // delivery cannot both win — the second update matches zero rows.
@@ -220,7 +227,7 @@ router.post('/:id/accept', protect, authorize('delivery'), async (req, res, next
 
     await notifyRoles(['owner', 'manager'], {
       type: 'delivery', title: '🚴 Rider Accepted Delivery',
-      message: `${req.user.name} accepted Order #${current.order?.order_number || ''} — please dispatch when ready.`,
+      message: `${req.user.name} accepted Order #${current.order?.order_number || ''} — rider is heading for pickup.`,
     });
     res.json({ success: true, data: shape(delivery)[0] });
   } catch (err) { next(err); }
@@ -254,15 +261,22 @@ router.post('/:id/skip', protect, authorize('delivery'), async (req, res, next) 
 });
 
 // PATCH /api/deliveries/:id/dispatch
+// Manager/owner/waiter dispatches a cooked delivery order at the counter. This
+// happens BEFORE the rider accepts: dispatch opens the order to riders, who
+// then accept it for pickup.
 router.patch('/:id/dispatch', protect, authorize('waiter', 'manager', 'owner'), async (req, res, next) => {
   try {
     const delivery = await prisma.delivery.findUnique({
       where: { id: req.params.id },
-      include: { order: { select: { id: true, order_number: true } } },
+      include: { order: { select: { id: true, order_number: true, status: true } } },
     });
     if (!delivery) return res.status(404).json({ success: false, message: 'Delivery not found' });
-    if (delivery.status !== 'assigned')
-      return res.status(400).json({ success: false, message: 'Delivery must be accepted by a rider before dispatch.' });
+    if (delivery.waiter_dispatched)
+      return res.status(400).json({ success: false, message: 'This order is already dispatched.' });
+    if (!['pending', 'assigned'].includes(delivery.status))
+      return res.status(400).json({ success: false, message: 'This delivery can no longer be dispatched.' });
+    if (delivery.order?.status !== 'completed_cooking')
+      return res.status(400).json({ success: false, message: 'The kitchen must mark cooking done before this order can be dispatched.' });
 
     const updated = await prisma.delivery.update({
       where: { id: delivery.id },
@@ -271,7 +285,7 @@ router.patch('/:id/dispatch', protect, authorize('waiter', 'manager', 'owner'), 
         dispatched_at: new Date(),
         dispatched_by: req.user.id,
       },
-      include: { order: { select: { id: true, order_number: true } } },
+      include: { order: { select: { id: true, order_number: true, status: true } } },
     });
 
     // Also advance the linked Order status to 'dispatched' AND record who dispatched (served_by)
@@ -284,11 +298,20 @@ router.patch('/:id/dispatch', protect, authorize('waiter', 'manager', 'owner'), 
     if (delivery.driver_id) {
       await notify({
         user_id: delivery.driver_id, type: 'delivery',
-        title: '✅ Order Dispatched — Go Pickup!',
-        message: `Order #${delivery.order?.order_number || ''} dispatched by ${req.user.name}. Head to restaurant now!`,
+        title: '✅ Order Dispatched — Pick Up Now!',
+        message: `Order #${delivery.order?.order_number || ''} dispatched by ${req.user.name}. Head to the restaurant for pickup!`,
       });
+    } else {
+      // No rider has claimed it yet — tell every rider the order is dispatched
+      // so they can accept it and head to the counter.
+      const riders = await prisma.user.findMany({ where: { role: 'delivery', is_active: true }, select: { id: true } });
+      await notifyMany(riders.map(u => ({
+        user_id: u.id, type: 'delivery',
+        title: '🛵 Order Dispatched — Accept Pickup Now!',
+        message: `Order #${delivery.order?.order_number || ''} is dispatched and ready at the counter. Accept it in Rider Hub to pick it up.`,
+      })));
     }
-    res.json({ success: true, data: shape(updated)[0], message: 'Order dispatched. Rider can now pickup.' });
+    res.json({ success: true, data: shape(updated)[0], message: 'Order dispatched. Riders can now accept and pick up.' });
   } catch (err) { next(err); }
 });
 
@@ -302,7 +325,7 @@ router.patch('/:id/status', protect, authorize('delivery', 'manager', 'owner', '
 
     const delivery = await prisma.delivery.findUnique({
       where: { id: req.params.id },
-      include: { order: { select: { id: true, order_number: true } } },
+      include: { order: { select: { id: true, order_number: true, total: true, payment_method: true, payment_status: true } } },
     });
     if (!delivery) return res.status(404).json({ success: false, message: 'Not found' });
     if (req.user.role === 'delivery' && delivery.driver_id !== req.user.id)
@@ -346,13 +369,41 @@ router.patch('/:id/status', protect, authorize('delivery', 'manager', 'owner', '
     }
 
     if (status === 'delivered') {
-      // Notify owner, manager AND the delivery waiter so they can collect payment
+      // Notify owner, manager AND the delivery waiter.
       const orderNum = delivery.order?.order_number || delivery.order_id || 'unknown';
+      const paidStatus = String(delivery.order?.payment_status || '').toLowerCase();
+      const payMethod = String(delivery.order?.payment_method || '').toLowerCase();
+      const isPrepaid = paidStatus === 'paid' || paidStatus === 'refunded'
+        || (!['cod', 'cash'].includes(paidStatus) && payMethod !== 'cash');
       await notifyRoles(['owner', 'manager', 'waiter'], {
         type: 'delivery',
-        title: '🏠 Order Delivered — Collect Payment',
-        message: `${req.user.name} delivered order #${orderNum}. Please collect ₹${delivery.delivery_fee || 0} payment from the customer.`,
+        title: isPrepaid ? '🏠 Order Delivered' : '🏠 Order Delivered — Collect Payment',
+        message: isPrepaid
+          ? `${req.user.name} delivered order #${orderNum} (prepaid online — no cash to collect).`
+          : `${req.user.name} delivered order #${orderNum}. Please collect ₹${delivery.delivery_fee || 0} payment from the customer.`,
       });
+    }
+
+    // ── Customer WhatsApp: order started (with rider live location) / delivered ──
+    if (['picked_up', 'delivered'].includes(status) && delivery.order_id) {
+      try {
+        const fullOrder = await prisma.order.findUnique({
+          where: { id: delivery.order_id },
+          include: { items: true },
+        });
+        if (fullOrder && status === 'picked_up') {
+          const rider = delivery.driver_id
+            ? await prisma.user.findUnique({ where: { id: delivery.driver_id }, select: { name: true, phone: true } })
+            : null;
+          orderBooking.sendOrderStartedToCustomer({ order: fullOrder, delivery: updated, rider })
+            .catch((err) => console.error('[Deliveries] The order-started WhatsApp was not sent:', err?.message || err));
+        } else if (fullOrder && status === 'delivered') {
+          orderBooking.sendThankYouToCustomer({ order: fullOrder })
+            .catch((err) => console.error('[Deliveries] The delivery thank-you WhatsApp was not sent:', err?.message || err));
+        }
+      } catch (err) {
+        console.error('[Deliveries] Could not load the order for the WhatsApp update:', err?.message || err);
+      }
     }
     res.json({ success: true, data: shape(updated)[0] });
   } catch (err) { next(err); }

@@ -40,6 +40,21 @@ const setTableStatus = (table_number, status) =>
 // Takeaway and pickup are the same counter-collection flow.
 const isTakeawayOrder = (order) => /^(pickup|takeaway|take-away|take_away)$/i.test(String(order?.order_type || '').trim());
 
+// Waiter 4 is the active waiter with no tables assigned — the one who handles
+// delivery and takeaway counter handovers.
+const findDeliveryWaiterIds = async () => {
+  const allWaiters = await prisma.user.findMany({ where: { role: 'waiter', is_active: true }, select: { id: true } });
+  const ids = [];
+  for (const waiter of allWaiters) {
+    const hasTables = await prisma.restaurantTable.findFirst({
+      where: { waiter_id: waiter.id, is_active: true },
+      select: { id: true },
+    });
+    if (!hasTables) ids.push(waiter.id);
+  }
+  return ids;
+};
+
 // ── Customer self-service window ───────────────────────────────────────────
 // A customer may cancel (or change) an order for two minutes after placing it —
 // the kitchen has not started cooking yet, so nothing is wasted. The window is
@@ -737,6 +752,16 @@ const mergeItemsIntoOrder = async ({
   const occupyTable = resolvedTableNum ? setTableStatus(resolvedTableNum, 'occupied') : Promise.resolve();
   await Promise.all([notifyStaff, occupyTable]);
 
+  // Waiter4 also keeps the counter handover in step when a takeaway order grows.
+  if (/^(pickup|takeaway|take-away|take_away)$/i.test(String(target.order_type || ''))) {
+    const waiter4Ids = await findDeliveryWaiterIds();
+    await notifyMany(waiter4Ids.map((id) => ({
+      user_id: id, type: 'new_order',
+      title: `📦 Takeaway Order Updated — ${updated.order_number}`,
+      message: `Customer added more items to takeaway order #${updated.order_number}: ${addedSummary}. New total: ₹${total}. It goes back to the chef — wait for the ready alert.`,
+    })));
+  }
+
   // 5. The customer's updated copy on WhatsApp (same bill, new total).
   const bookingPhone = contactPhone || updated.customer_phone || '';
   if (bookingPhone) {
@@ -1182,22 +1207,29 @@ const createOrder = async (req, res, next) => {
 
     // ── For delivery/pickup: notify ONLY waiter4 (no-table waiter) ─────────
     if (finalOrderType === 'delivery' || isTakeaway) {
-      const allWaiters = await prisma.user.findMany({ where: { role: 'waiter', is_active: true }, select: { id: true } });
-      for (const waiter of allWaiters) {
-        const hasTables = await prisma.restaurantTable.findFirst({
-          where: { waiter_id: waiter.id, is_active: true },
-          select: { id: true },
-        });
-        if (!hasTables) {
-          await notify({
-            user_id: waiter.id, type: 'new_order',
-            title: finalOrderType === 'delivery' ? '🚗 New Delivery Order' : '📦 New Pickup Order',
-            message: `Order #${order.order_number} — ${finalOrderType}. Total: ₹${order.total}`,
-          });
-        }
-      }
-      // Also notify all riders for delivery orders
-      if (finalOrderType === 'delivery') {
+      const waiter4Ids = await findDeliveryWaiterIds();
+      if (isTakeaway) {
+        // Takeaway: waiter4 gets the booked order up front so the counter is
+        // ready — mirrored by the ready alert when the chef finishes.
+        const payMethod = String(order.payment_method || 'cash').toLowerCase();
+        const prepaid = ['paid', 'refunded'].includes(String(order.payment_status || '').toLowerCase());
+        const payLabel = prepaid
+          ? `Paid online${payMethod !== 'cash' ? ` (${payMethod.toUpperCase()})` : ''}`
+          : (payMethod === 'card' || payMethod === 'upi')
+            ? `${payMethod.toUpperCase()} pending — collect online or at counter`
+            : 'Cash at counter';
+        await notifyMany(waiter4Ids.map(id => ({
+          user_id: id, type: 'new_order',
+          title: `📦 Takeaway Order Booked — ${order.order_number}`,
+          message: `New takeaway order #${order.order_number} booked${contactName ? ` by ${contactName}` : ''}. Items: ${itemsSummary}. Total: ₹${order.total} · Payment: ${payLabel}. Waiting for the chef to accept.`,
+        })));
+      } else {
+        await notifyMany(waiter4Ids.map(id => ({
+          user_id: id, type: 'new_order',
+          title: '🚗 New Delivery Order',
+          message: `Order #${order.order_number} — ${finalOrderType}. Total: ₹${order.total}`,
+        })));
+        // Also notify all riders for delivery orders
         const riders = await prisma.user.findMany({ where: { role: 'delivery', is_active: true }, select: { id: true } });
         await notifyMany(riders.map(u => ({
           user_id: u.id, type: 'delivery', title: '🚴 New Delivery Order',
@@ -1975,20 +2007,17 @@ router.patch('/:id/status', protect, requireCheckIn, async (req, res, next) => {
       }
       // For delivery/pickup: also notify waiter4 that cooking has started
       if (['delivery','pickup','takeaway'].includes(updated.order_type)) {
-        const allWaiters = await prisma.user.findMany({ where: { role: 'waiter', is_active: true }, select: { id: true } });
-        for (const waiter of allWaiters) {
-          const hasTables = await prisma.restaurantTable.findFirst({
-            where: { waiter_id: waiter.id, is_active: true },
-            select: { id: true },
-          });
-          if (!hasTables) {
-            await notify({
-              user_id: waiter.id, type: 'cooking',
-              title: '🍳 Cooking Started — Pickup/Delivery',
-              message: `Order #${updated.order_number} is now cooking. Type: ${updated.order_type}. Prepare for dispatch.`,
-            });
-          }
-        }
+        const waiter4Ids = await findDeliveryWaiterIds();
+        const eta = updated.estimated_cooking_minutes || 20;
+        await notifyMany(waiter4Ids.map(id => ({
+          user_id: id, type: 'cooking',
+          title: isTakeaway
+            ? `📦 Takeaway Order Accepted — ${updated.order_number}`
+            : '🍳 Cooking Started — Pickup/Delivery',
+          message: isTakeaway
+            ? `Order #${updated.order_number} accepted by the chef (about ${eta} min). Wait for the ready alert to collect it from the chef.`
+            : `Order #${updated.order_number} is now cooking. Type: ${updated.order_type}. Prepare for dispatch.`,
+        })));
       }
     }
 
@@ -2065,21 +2094,14 @@ router.patch('/:id/status', protect, requireCheckIn, async (req, res, next) => {
           message: `Order #${updated.order_number} is cooked and ready. You can now accept this delivery.`,
         })));
       } else if (isTakeaway) {
-        // Waiter4 handles the counter handover on takeaway orders too.
-        const allWaiters4 = await prisma.user.findMany({ where: { role: 'waiter', is_active: true }, select: { id: true } });
-        for (const waiter of allWaiters4) {
-          const hasTables = await prisma.restaurantTable.findFirst({
-            where: { waiter_id: waiter.id, is_active: true },
-            select: { id: true },
-          });
-          if (!hasTables) {
-            await notify({
-              user_id: waiter.id, type: 'order_ready',
-              title: `📦 Takeaway Ready — Collect from Chef (${updated.order_number})`,
-              message: `Order #${updated.order_number} is cooked — collect it from the chef and keep it at the counter for the customer.${cookTimeLabel}`,
-            });
-          }
-        }
+        // Waiter4 handles the counter handover on takeaway orders too and gets
+        // the same details as the manager's "collect from chef" alert.
+        const waiter4Ids = await findDeliveryWaiterIds();
+        await notifyMany(waiter4Ids.map(id => ({
+          user_id: id, type: 'order_ready',
+          title: `📦 Takeaway Ready — Collect from Chef (${updated.order_number})`,
+          message: `Order #${updated.order_number} is cooked${cookTimeMins ? ` (chef took ${cookTimeMins} min)` : ''}. Collect the packed takeaway order from the chef and keep it at the counter.${updated.customer_name ? ` Customer: ${updated.customer_name}.` : ''} Items: ${itemLines || '—'}. Total: ₹${updated.total}.`,
+        })));
 
         // Customer WhatsApp: prepared — come and collect from the counter.
         orderBooking.sendTakeawayReadyToCustomer({

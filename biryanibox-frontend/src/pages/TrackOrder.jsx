@@ -142,7 +142,9 @@ const TrackOrder = () => {
   const method = String(order?.payment_method || '').toLowerCase();
   const pStatus = String(order?.payment_status || '').toLowerCase();
   const paymentDone = pStatus === 'paid' || pStatus === 'refunded' || order?.status === 'paid';
-  const isCod = method === 'cash' || pStatus === 'cod';
+  // Payment status is shown only for online payments (Card / UPI). Cash orders
+  // settle in person, so no payment status row is shown for them.
+  const isOnlinePayment = method === 'card' || method === 'upi';
   const total = Number(order?.total) || 0;
   const items = order?.items || [];
 
@@ -314,19 +316,16 @@ const TrackOrder = () => {
                 <span className="text-xs font-black uppercase tracking-widest text-text-muted">Total</span>
                 <span className="text-lg font-black text-primary">₹{total.toFixed(2)}</span>
               </div>
-              <div className={`rounded-xl border px-3 py-2.5 flex items-center gap-2 text-xs font-bold
-                ${paymentDone ? 'bg-green-500/10 border-green-500/30 text-green-500'
-                  : isCod ? 'bg-yellow-500/10 border-yellow-500/30 text-yellow-600'
-                    : 'bg-white/5 border-white/10 text-text-muted'}`}>
-                {paymentDone ? <CheckCircle size={14} /> : <CreditCard size={14} />}
-                <span>
-                  {paymentDone
-                    ? 'Payment completed'
-                    : isCod
-                      ? `Cash on Delivery — please keep ₹${total.toFixed(2)} ready`
-                      : 'Payment pending'}
-                </span>
-              </div>
+              {isOnlinePayment && (
+                <div className={`rounded-xl border px-3 py-2.5 flex items-center gap-2 text-xs font-bold
+                  ${paymentDone ? 'bg-green-500/10 border-green-500/30 text-green-500'
+                    : 'bg-yellow-500/10 border-yellow-500/30 text-yellow-600'}`}>
+                  {paymentDone ? <CheckCircle size={14} /> : <CreditCard size={14} />}
+                  <span>
+                    {paymentDone ? 'Payment completed' : 'Payment status: Incomplete'}
+                  </span>
+                </div>
+              )}
             </div>
 
             <div className="text-center">

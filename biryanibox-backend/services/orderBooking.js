@@ -1484,10 +1484,12 @@ const sendThankYouToCustomer = async ({ order } = {}) => {
 
 /**
  * Sent when the chef marks a takeaway/pickup order ready: the guest is told
- * their food is prepared and waiting at the counter, with the items, total
- * and how to pay if it is still pending. Follows the same 24-hour window rule
- * as the thank-you (free-form only while the window is open); the team copy
- * is still written to the thread so the inbox shows what the guest was sent.
+ * their food is prepared and waiting at the counter. The order and payment
+ * details already went out with the chef's confirmation, so this second
+ * message carries no bill lines, total or payment block. Follows the same
+ * 24-hour window rule as the thank-you (free-form only while the window is
+ * open); the team copy is still written to the thread so the inbox shows what
+ * the guest was sent.
  */
 const sendTakeawayReadyToCustomer = async ({ order, items = null } = {}) => {
   if (!order) return { sent: false, reason: 'no-order' };
@@ -1507,22 +1509,14 @@ const sendTakeawayReadyToCustomer = async ({ order, items = null } = {}) => {
 
   const orderNumber = order.order_number || order.id;
   const total = money(order.total);
-  const listItems = Array.isArray(items) && items.length ? items : (order.items || []);
-  const priced = pricedLines(listItems);
-  const paymentLines = composeTakeawayPaymentNote(order);
 
   const parts = [
     contactInfo.name ? `✅ *${contactInfo.name}, your order is ready!*` : '✅ *Your order is ready!*',
     `Order #${orderNumber}`,
+    '',
+    'Your order is prepared and waiting at the counter — please come and collect it. 🍛',
+    `Thank you for ordering from ${RESTAURANT_NAME}!`,
   ];
-  if (priced.length > 0) {
-    parts.push('');
-    parts.push(...priced.map((item) => `${item.name} × ${item.quantity} — ${RUPEES.format(item.line_total)}`));
-  }
-  parts.push('', `Total: ${RUPEES.format(total)}`);
-  parts.push('', ...paymentLines);
-  parts.push('', 'Your order is prepared and waiting at the counter — please come and collect it. 🍛');
-  parts.push(`Thank you for ordering from ${RESTAURANT_NAME}!`);
 
   const text = parts.join('\n');
   const payload = {

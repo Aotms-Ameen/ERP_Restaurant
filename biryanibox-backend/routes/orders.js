@@ -145,10 +145,8 @@ const STATUS_PERMISSIONS = {
 // Delivery/pickup: dispatched → delivered → paid  (no 'served' step)
 // Dine-in/takeaway: completed_cooking → served → paid
 const VALID_TRANSITIONS = {
-  // pending/cooking accept 'paid' so the kitchen (or owner/manager) can close an
-  // order directly as completed without walking the remaining steps.
-  pending:           ['start_cooking', 'cancelled', 'paid'],
-  start_cooking:     ['completed_cooking', 'cancelled', 'paid'],
+  pending:           ['start_cooking', 'cancelled'],
+  start_cooking:     ['completed_cooking', 'cancelled'],
   completed_cooking: ['dispatched', 'served', 'paid'],   // pickup skips dispatch → directly paid; dine-in → served
   dispatched:        ['served', 'paid'],          // delivery: dispatched→paid; dine-in: dispatched→served
   delivered:         ['paid'],                    // delivery: delivered→paid (rider marks paid)
@@ -510,8 +508,9 @@ router.get('/', protect, async (req, res, next) => {
 });
 
 // ── GET /api/orders/track/:id — public tracker for guest (table QR) orders ──
-// Returns only the fields the customer tracker needs — never prices breakdown
-// or staff data. Order ids are random tokens, so they are not guessable.
+// Returns only the fields the customer tracker needs (including the bill total
+// and payment status so the tracker can show Paid / Pending and the bill) —
+// never staff data. Order ids are random tokens, so they are not guessable.
 router.get('/track/:id', optionalProtect, async (req, res, next) => {
   try {
     // No format guard: ids are either preserved ObjectIds or Prisma cuids, and
@@ -531,7 +530,19 @@ router.get('/track/:id', optionalProtect, async (req, res, next) => {
         order_type:   order.order_type,
         table_number: order.table_number,
         total:        order.total,
-        customer_name: order.customer_name,
+        // Payment state + bill breakdown for the tracker's Payment Status / View Bill
+        subtotal:           order.subtotal,
+        coupon_discount:    order.coupon_discount,
+        gift_card_discount: order.gift_card_discount,
+        tier_discount:      order.tier_discount,
+        delivery_fee:       order.delivery_fee,
+        coupon_code:        order.coupon_code,
+        gift_card_code:     order.gift_card_code,
+        payment_status:     order.payment_status,
+        payment_method:     order.payment_method,
+        customer_name:  order.customer_name,
+        customer_phone: order.customer_phone,
+        customer_email: order.customer_email,
         created_at:   order.created_at,
         updated_at:   order.updated_at,
         // The live countdown needs the kitchen clock and the ride length to show
@@ -1522,17 +1533,6 @@ router.patch('/:id/status', protect, requireCheckIn, async (req, res, next) => {
     if (!validNext.includes(status))
       return res.status(400).json({ success: false, message: `Cannot transition from '${order.status}' to '${status}'` });
 
-    // Direct "Mark Completed": closing a pending or cooking order straight to
-    // paid. Reserved for chef/manager/owner — waiters keep their normal flow.
-    const isDirectComplete = status === 'paid' && ['pending', 'start_cooking'].includes(order.status);
-    if (isDirectComplete && !['chef', 'manager', 'owner'].includes(userRole)) {
-      return res.status(403).json({ success: false, message: 'Only a chef, manager or owner can mark a pending or cooking order as completed.' });
-    }
-    // Direct completion while cooking is still exclusive to the claiming chef.
-    if (isDirectComplete && userRole === 'chef' && order.chef_id && order.chef_id !== req.user.id) {
-      return res.status(409).json({ success: false, message: 'This order has already been accepted by another chef.' });
-    }
-
     // ── Chef constraint: if another chef already accepted this order, block ──
     if (status === 'start_cooking') {
       if (order.chef_id && order.chef_id !== req.user.id) {
@@ -1569,7 +1569,7 @@ router.patch('/:id/status', protect, requireCheckIn, async (req, res, next) => {
 
     const timeUpdate = {};
     if (status === 'start_cooking')    timeUpdate.cooking_started_at   = new Date();
-    if (status === 'completed_cooking' || (isDirectComplete && !order.cooking_completed_at)) timeUpdate.cooking_completed_at = new Date();
+    if (status === 'completed_cooking') timeUpdate.cooking_completed_at = new Date();
     if (status === 'served')            timeUpdate.served_at             = new Date();
     if (status === 'delivered')         timeUpdate.served_at             = new Date(); // reuse served_at for delivery
     if (status === 'paid')              timeUpdate.paid_at               = new Date();
@@ -1595,7 +1595,7 @@ router.patch('/:id/status', protect, requireCheckIn, async (req, res, next) => {
       updateData.cancelled_by = req.user?.name || req.user?.role || 'Staff';
       updateData.cancel_reason = 'cancelled_by_staff';
     }
-    if ((status === 'start_cooking' || status === 'completed_cooking' || isDirectComplete) && userRole === 'chef') {
+    if ((status === 'start_cooking' || status === 'completed_cooking') && userRole === 'chef') {
       updateData.chef_id = req.user.id;
     }
 
@@ -1721,7 +1721,7 @@ router.patch('/:id/status', protect, requireCheckIn, async (req, res, next) => {
       updateData.estimated_cooking_minutes = 20; // default ETA, chef can nudge it later
     }
     let cookTimeMins = null;
-    if ((status === 'completed_cooking' || isDirectComplete) && order.cooking_started_at) {
+    if (status === 'completed_cooking' && order.cooking_started_at) {
       cookTimeMins = Math.max(1, Math.round((Date.now() - new Date(order.cooking_started_at).getTime()) / 60000));
       updateData.cooking_duration_minutes = cookTimeMins;
     }
@@ -1751,7 +1751,7 @@ router.patch('/:id/status', protect, requireCheckIn, async (req, res, next) => {
         });
       }
     }
-    if ((status === 'completed_cooking' || isDirectComplete) && userRole === 'chef') {
+    if (status === 'completed_cooking' && userRole === 'chef') {
       // findOneAndUpdate touched at most one row and no-op'd when none matched.
       const assignment = await prisma.chefOrderAssignment.findFirst({ where: { order_id: order.id } });
       if (assignment) {

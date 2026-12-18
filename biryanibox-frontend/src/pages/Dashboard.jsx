@@ -1122,8 +1122,6 @@ const OrderTable = ({ orders, user, onStatusUpdate, onConfirmOrder, onDelete, st
   const managerStatuses  = ['dispatched', 'served', 'paid', 'cancelled'];
   // Tap an order's items to inspect the full order card
   const [detailOrder, setDetailOrder] = useState(null);
-  // Order waiting for the "Mark Completed" confirmation (pending / cooking → paid)
-  const [completeTarget, setCompleteTarget] = useState(null);
   // Row called out after opening an "Order Ready" alert from the bell
   const [highlightOrderId, setHighlightOrderId] = useState(null);
   const handledFocusRef = useRef(null);
@@ -1242,19 +1240,6 @@ const OrderTable = ({ orders, user, onStatusUpdate, onConfirmOrder, onDelete, st
       return managerStatuses.includes(next);
     }
     return false;
-  };
-
-  // Kitchen shortcut: chef / manager / owner can close a pending or cooking
-  // order straight to Paid ("completed") without walking the remaining steps.
-  const canDirectComplete = (order) => {
-    if (!['pending', 'start_cooking'].includes(order.status)) return false;
-    if (!['chef', 'manager', 'owner'].includes(user.role)) return false;
-    if (user.role === 'chef') {
-      const ordChefId = order.chef_id?._id || order.chef_id;
-      const myId = user._id || user.id;
-      if (ordChefId && String(ordChefId) !== String(myId)) return false;
-    }
-    return true;
   };
 
   // Button labels per next status
@@ -1516,14 +1501,6 @@ const OrderTable = ({ orders, user, onStatusUpdate, onConfirmOrder, onDelete, st
                         </button>
                       );
                     })()}
-                    {/* Kitchen shortcut: close pending / cooking order as completed (Paid) */}
-                    {canDirectComplete(ord) && (
-                      <button onClick={() => setCompleteTarget(ord)}
-                        title="Mark this order as completed (closes it as Paid)"
-                        className="px-2.5 py-1 rounded-lg text-[9px] font-black uppercase transition-all whitespace-nowrap bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-600 hover:text-white">
-                        ✓ Complete
-                      </button>
-                    )}
                     {/* Out-of-zone indicator for dine-in waiters only */}
                     {user.role === 'waiter' && !inZone && !isDeliveryWaiter && canAdvance(ord) && (
                       <span className="text-[9px] text-slate-500 px-2 py-1 bg-slate-100 rounded-lg border border-slate-200 uppercase tracking-widest">
@@ -1549,21 +1526,6 @@ const OrderTable = ({ orders, user, onStatusUpdate, onConfirmOrder, onDelete, st
         </tbody>
       </table>
       {detailOrder && <OrderDetailModal order={detailOrder} onClose={() => setDetailOrder(null)} />}
-      <ConfirmDialog
-        open={!!completeTarget}
-        danger={false}
-        title="Mark order as completed?"
-        message={`Order ${completeTarget?.order_number || ''} will be closed as Paid, removed from the kitchen queue and the table will be released.`}
-        confirmText="Mark Completed"
-        cancelText="Keep order"
-        onCancel={() => setCompleteTarget(null)}
-        onConfirm={async () => {
-          const target = completeTarget;
-          setCompleteTarget(null);
-          if (!target) return;
-          await onStatusUpdate(target._id || target.id, 'paid');
-        }}
-      />
     </div>
   );
 };
@@ -1588,8 +1550,6 @@ const ChefKitchenModule = ({ orders, updateOrderStatus, ingredients, onEstimate,
   const [removedByOrder, setRemovedByOrder] = useState({});
   const [confirmingId, setConfirmingId] = useState(null);
   const [confirmError, setConfirmError] = useState({});
-  // Order waiting for the "Mark Completed" confirmation (pending / cooking → paid)
-  const [completeTarget, setCompleteTarget] = useState(null);
   // Card called out after opening a kitchen alert from the notification bell
   const [highlightOrderId, setHighlightOrderId] = useState(null);
   const handledFocusRef = useRef(null);
@@ -2160,14 +2120,6 @@ const ChefKitchenModule = ({ orders, updateOrderStatus, ingredients, onEstimate,
                         >
                           <Play size={14} /> {confirmingId === id ? 'Confirming…' : `Accept & Start · ${minutes} min`}
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => setCompleteTarget(ord)}
-                          className="gl-btn gl-btn-block"
-                          style={{ background: 'var(--gl-success-soft)', color: '#15803d', border: '1px solid rgba(22,163,74,.3)' }}
-                        >
-                          <CheckCircle2 size={14} /> Mark Completed
-                        </button>
                       </div>
                     );
                   })()}
@@ -2177,11 +2129,6 @@ const ChefKitchenModule = ({ orders, updateOrderStatus, ingredients, onEstimate,
                         className="gl-btn gl-btn-block"
                         style={{ background: '#16a34a', color: '#ffffff', boxShadow: '0 10px 22px -14px rgba(22,163,74,.9)' }}>
                         <CheckSquare size={14} /> Mark Cooking Done ✓
-                      </button>
-                      <button type="button" onClick={() => setCompleteTarget(ord)}
-                        className="gl-btn gl-btn-block"
-                        style={{ background: 'var(--gl-success-soft)', color: '#15803d', border: '1px solid rgba(22,163,74,.3)' }}>
-                        <CheckCircle2 size={14} /> Mark Completed
                       </button>
                     </div>
                   )}
@@ -2289,26 +2236,6 @@ const ChefKitchenModule = ({ orders, updateOrderStatus, ingredients, onEstimate,
         </div>
       )}
       {detailOrder && <OrderDetailModal order={detailOrder} onClose={() => setDetailOrder(null)} />}
-      <ConfirmDialog
-        open={!!completeTarget}
-        danger={false}
-        title="Mark order as completed?"
-        message={`Order ${completeTarget?.order_number || ''} will be closed as Paid and removed from the kitchen queue. The table is released and loyalty points are awarded.`}
-        confirmText="Mark Completed"
-        cancelText="Keep order"
-        onCancel={() => setCompleteTarget(null)}
-        onConfirm={async () => {
-          const target = completeTarget;
-          setCompleteTarget(null);
-          if (!target) return;
-          const orderId = target._id || target.id;
-          setConfirmError(prev => ({ ...prev, [orderId]: '' }));
-          const result = await updateOrderStatus(orderId, 'paid');
-          if (result === null || result === false) {
-            setConfirmError(prev => ({ ...prev, [orderId]: 'Could not mark this order as completed. Please try again.' }));
-          }
-        }}
-      />
     </div>
   );
 };

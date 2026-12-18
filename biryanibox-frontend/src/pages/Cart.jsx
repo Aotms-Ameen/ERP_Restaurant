@@ -8,7 +8,7 @@ import {
   Tag, CheckCircle, XCircle, Gift, Copy, TrendingUp, Loader, Package,
   MapPin, RefreshCw, Clock, ChefHat, Star, Utensils, CheckSquare, CreditCard,
   UtensilsCrossed, Truck, ChevronsDown, ChevronDown, ChevronUp,
-  User, Phone, Mail, X,
+  User, Phone, Mail, X, FileText,
 } from 'lucide-react';
 
 import { resolveMenuImage, getLocalMenuImage } from '../utils/menuImage';
@@ -103,6 +103,141 @@ const PICKUP_STATUS_STEP   = { pending:0, start_cooking:1, completed_cooking:2, 
 const ORDER_STEPS    = DINEIN_STEPS;   // default fallback
 const STATUS_TO_STEP = DINEIN_STATUS_STEP;
 
+// ── Order Bill modal — opened from the tracker's View Bill button ────────────
+const OrderBillModal = ({ order, fallbackOrderNumber, fallbackTotal, onClose }) => {
+  if (!order) return null;
+  const items = order.items || [];
+  const money = (n) => `₹${(Number(n) || 0).toFixed(2)}`;
+  const qtyOf = (it) => Number(it.quantity) || 1;
+  const priceOf = (it) => Number(it.unit_price ?? it.price ?? 0) || 0;
+  const itemsSubtotal = items.reduce((sum, it) => sum + priceOf(it) * qtyOf(it), 0);
+  const subtotal = Number(order.subtotal) > 0 ? Number(order.subtotal) : itemsSubtotal;
+  const coupon = Number(order.coupon_discount) || 0;
+  const giftCard = Number(order.gift_card_discount) || 0;
+  const tier = Number(order.tier_discount) || 0;
+  const deliveryFee = Number(order.delivery_fee) || 0;
+  const total = order.total != null ? Number(order.total) : (Number(fallbackTotal) || 0);
+  const orderNo = order.order_number || fallbackOrderNumber || '';
+  const paymentDone = order.payment_status === 'paid' || order.payment_status === 'refunded' || order.status === 'paid';
+  const methodRaw = String(order.payment_method || '').toLowerCase();
+  const methodLabel = PAYMENT_LABELS[methodRaw] || (methodRaw === 'mixed' ? 'Mixed' : (methodRaw ? methodRaw.replace(/_/g, ' ').toUpperCase() : '—'));
+  const TYPE_LABELS = { 'dine-in': 'Dine-In', dinein: 'Dine-In', pickup: 'Take Away / Pickup', takeaway: 'Take Away / Pickup', delivery: 'Delivery' };
+  const typeLabel = TYPE_LABELS[order.order_type] || 'Order';
+  const formatWhen = (d) => (d ? new Date(d).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '');
+
+  return (
+    <div className="fixed inset-0 z-[120] bg-black/70 backdrop-blur-sm flex items-start sm:items-center justify-center p-4 overflow-y-auto"
+      onClick={onClose} role="dialog" aria-modal="true" aria-label="Order bill">
+      <motion.div initial={{ scale: 0.95, opacity: 0, y: 20 }} animate={{ scale: 1, opacity: 1, y: 0 }}
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-md bg-[#1a1a1a] border border-white/10 rounded-3xl p-6 my-auto space-y-5 shadow-3xl">
+
+        {/* Header */}
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <p className="text-[10px] font-black uppercase tracking-widest text-primary">Biryani Box</p>
+            <h3 className="text-xl font-black text-white mt-1">Order Bill</h3>
+            <p className="text-xs text-text-muted mt-1">
+              {orderNo ? `#${orderNo}` : ''}{order.created_at ? ` · ${formatWhen(order.created_at)}` : ''}
+            </p>
+          </div>
+          <button type="button" onClick={onClose} aria-label="Close bill"
+            className="w-8 h-8 rounded-xl bg-white/5 hover:bg-white/10 text-white/60 hover:text-white flex items-center justify-center transition-all shrink-0">
+            <X size={15} />
+          </button>
+        </div>
+
+        {/* Order meta */}
+        <div className="flex flex-wrap gap-2">
+          <span className="px-2.5 py-1 rounded-full text-[10px] font-black uppercase tracking-widest border border-white/10 bg-white/5 text-white/70">{typeLabel}</span>
+          {order.table_number && (
+            <span className="px-2.5 py-1 rounded-full text-[10px] font-black uppercase tracking-widest border border-white/10 bg-white/5 text-white/70">Table {order.table_number}</span>
+          )}
+          {order.customer_name && (
+            <span className="px-2.5 py-1 rounded-full text-[10px] font-black uppercase tracking-widest border border-white/10 bg-white/5 text-white/70">{order.customer_name}</span>
+          )}
+        </div>
+
+        {/* Items */}
+        <div className="rounded-2xl border border-white/10 bg-white/5 p-4 space-y-2">
+          {items.length === 0 && <p className="text-xs text-text-muted">No items recorded</p>}
+          {items.map((it, i) => {
+            const q = qtyOf(it);
+            const p = priceOf(it);
+            const added = Math.min(q, Math.max(0, Number(it.added_quantity) || 0));
+            return (
+              <div key={i} className="flex items-start justify-between gap-3 text-xs">
+                <span className="min-w-0 text-white/80">
+                  <span className="block truncate font-bold">
+                    {it.name || 'Item'}{added > 0 ? ` (+${added} added later)` : ''}
+                  </span>
+                  <span className="block text-[10px] text-text-muted">{q} × {money(p)}</span>
+                </span>
+                <span className="shrink-0 font-black text-white">{money(p * q)}</span>
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Totals */}
+        <div className="space-y-1.5 text-xs">
+          <div className="flex justify-between text-text-muted">
+            <span>Subtotal</span>
+            <span className="text-white/80 font-bold">{money(subtotal)}</span>
+          </div>
+          {coupon > 0 && (
+            <div className="flex justify-between text-green-400">
+              <span>Coupon discount{order.coupon_code ? ` (${order.coupon_code})` : ''}</span>
+              <span className="font-bold">−{money(coupon)}</span>
+            </div>
+          )}
+          {giftCard > 0 && (
+            <div className="flex justify-between text-green-400">
+              <span>Gift card discount{order.gift_card_code ? ` (${order.gift_card_code})` : ''}</span>
+              <span className="font-bold">−{money(giftCard)}</span>
+            </div>
+          )}
+          {tier > 0 && (
+            <div className="flex justify-between text-green-400">
+              <span>Loyalty discount</span>
+              <span className="font-bold">−{money(tier)}</span>
+            </div>
+          )}
+          {deliveryFee > 0 && (
+            <div className="flex justify-between text-text-muted">
+              <span>Delivery fee</span>
+              <span className="text-white/80 font-bold">{money(deliveryFee)}</span>
+            </div>
+          )}
+          <div className="flex justify-between items-center border-t border-white/10 pt-2 mt-2">
+            <span className="text-[10px] font-black uppercase tracking-widest text-text-muted">Total</span>
+            <span className="text-lg font-black text-primary">{money(total)}</span>
+          </div>
+        </div>
+
+        {/* Payment */}
+        <div className={`flex items-center justify-between gap-3 rounded-2xl border px-4 py-3 ${paymentDone ? 'border-green-500/30 bg-green-500/10' : 'border-yellow-500/30 bg-yellow-500/10'}`}>
+          <span className="flex items-center gap-2 text-[10px] font-black uppercase tracking-widest text-text-muted">
+            <CreditCard size={13} className={paymentDone ? 'text-green-400' : 'text-yellow-400'} />
+            Payment · {methodLabel}
+          </span>
+          <span className={`text-[10px] font-black uppercase tracking-widest ${paymentDone ? 'text-green-400' : 'text-yellow-400'}`}>
+            {paymentDone ? 'Completed' : 'Pending'}
+          </span>
+        </div>
+        {paymentDone && order.paid_at && (
+          <p className="-mt-2 text-[10px] font-bold text-text-muted">Paid on {formatWhen(order.paid_at)}</p>
+        )}
+
+        <button type="button" onClick={onClose}
+          className="w-full py-3 rounded-xl bg-primary text-white text-[10px] font-black uppercase tracking-widest hover:bg-primary/80 transition-all">
+          Close
+        </button>
+      </motion.div>
+    </div>
+  );
+};
+
 // ── Live Order Tracker ─────────────────────────────────────────────────────────
 // inline=true → compact banner inside cart page; inline=false → full-page view
 const LiveOrderTracker = ({ orderId, orderNumber, placedItems, grandTotal, newCoupon, orderType, knockBell = true, inline = false, onGoToBooking, onAddItems, guest = false, onOrderChanged, initialOrder = null }) => {
@@ -116,6 +251,9 @@ const LiveOrderTracker = ({ orderId, orderNumber, placedItems, grandTotal, newCo
   const [refreshing, setRefreshing] = useState(false);
   const [lastRefresh,setLastRefresh]= useState(new Date());
   const [collapsed,  setCollapsed]  = useState(false);
+  const [showBill,   setShowBill]   = useState(false);
+  const [paying,     setPaying]     = useState(false);
+  const [payError,   setPayError]   = useState('');
 
   // Pick correct step config based on order type
   const ot = order?.order_type || orderType || 'dine-in';
@@ -126,6 +264,15 @@ const LiveOrderTracker = ({ orderId, orderNumber, placedItems, grandTotal, newCo
   // A cancelled order is finished too — stop polling and stop advertising it.
   const isCancelled = order?.status === 'cancelled';
   const isTerminal  = isDone || isCancelled;
+  // Payment is settled either via Razorpay (payment_status) or when staff / the
+  // rider close the order as paid at the counter or on delivery.
+  const paymentDone = order?.payment_status === 'paid' || order?.payment_status === 'refunded' || order?.status === 'paid';
+  const paymentMethodLabel = (() => {
+    const pm = String(order?.payment_method || '').toLowerCase();
+    if (PAYMENT_LABELS[pm]) return PAYMENT_LABELS[pm];
+    if (pm === 'mixed') return 'Mixed';
+    return pm ? pm.replace(/_/g, ' ').toUpperCase() : '';
+  })();
 
   const fetchOrder = useCallback(async (manual = false) => {
     if (!orderId) return;
@@ -139,11 +286,14 @@ const LiveOrderTracker = ({ orderId, orderNumber, placedItems, grandTotal, newCo
     finally { if (manual) setRefreshing(false); }
   }, [orderId, guest]);
 
+  // Keep polling until the kitchen is done AND the payment is settled — an order
+  // can be delivered before its payment completes, and an online payment can
+  // complete while the kitchen is still cooking.
   useEffect(() => {
     fetchOrder();
-    const id = setInterval(() => { if (!isTerminal) fetchOrder(); }, 12000);
+    const id = setInterval(() => { if (!isCancelled && (!isDone || !paymentDone)) fetchOrder(); }, 12000);
     return () => clearInterval(id);
-  }, [fetchOrder, isTerminal]);
+  }, [fetchOrder, isCancelled, isDone, paymentDone]);
 
   useEffect(() => { if (isTerminal) clearActiveOrder(); }, [isTerminal]);
 
@@ -169,6 +319,41 @@ const LiveOrderTracker = ({ orderId, orderNumber, placedItems, grandTotal, newCo
       can_cancel: false,
       cancel_seconds_left: 0,
     }));
+  };
+
+  // "Go to Payment": open Razorpay for this same order and verify it, then
+  // refresh so the tracker flips to Payment Status: Completed + View Bill.
+  const handlePayNow = async () => {
+    if (!orderId || paying) return;
+    setPaying(true);
+    setPayError('');
+    try {
+      const { data: session } = await paymentsAPI.create(orderId);
+      const gateway = await openRazorpayCheckout({
+        session,
+        customer: {
+          name:  order?.customer_name  || '',
+          email: order?.customer_email || '',
+          phone: order?.customer_phone || '',
+        },
+        description: `Order ${order?.order_number || orderNumber || ''}`.trim(),
+      });
+      if (gateway?.dismissed) {
+        setPayError('Payment was not completed. Tap “Go to Payment” to try again.');
+        return;
+      }
+      await paymentsAPI.verify({
+        order_id:            orderId,
+        razorpay_order_id:   gateway.razorpay_order_id,
+        razorpay_payment_id: gateway.razorpay_payment_id,
+        razorpay_signature:  gateway.razorpay_signature,
+      });
+      await fetchOrder(true);
+    } catch (err) {
+      setPayError(err?.message || 'Payment could not be completed. Please try again.');
+    } finally {
+      setPaying(false);
+    }
   };
 
   // ── INLINE mode: compact tracker banner shown inside the cart page ──────────
@@ -301,6 +486,29 @@ const LiveOrderTracker = ({ orderId, orderNumber, placedItems, grandTotal, newCo
                   );
                 })()}
 
+                {/* Payment status — completed opens the bill, pending goes to payment */}
+                {order && !isCancelled && (
+                  <div className={`rounded-xl border px-3 py-2.5 space-y-2 ${paymentDone ? 'bg-green-500/10 border-green-500/30' : 'bg-yellow-500/10 border-yellow-500/30'}`}>
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <span className={`flex items-center gap-1.5 text-[10px] font-black uppercase tracking-widest ${paymentDone ? 'text-green-400' : 'text-yellow-400'}`}>
+                        <CreditCard size={12} /> Payment Status: {paymentDone ? 'Completed' : 'Pending'}
+                      </span>
+                      {paymentDone ? (
+                        <button onClick={() => setShowBill(true)}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-primary/40 bg-primary/15 px-2.5 py-1.5 text-[9px] font-black uppercase tracking-widest text-primary hover:bg-primary/25 transition-all">
+                          <FileText size={11} /> View Bill
+                        </button>
+                      ) : (
+                        <button onClick={handlePayNow} disabled={paying}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-2.5 py-1.5 text-[9px] font-black uppercase tracking-widest text-white hover:bg-primary/80 transition-all disabled:opacity-60">
+                          <CreditCard size={11} /> {paying ? 'Opening…' : 'Go to Payment'}
+                        </button>
+                      )}
+                    </div>
+                    {payError && <p className="text-[10px] font-bold text-red-400">{payError}</p>}
+                  </div>
+                )}
+
                 {/* Delivery door instruction */}
                 {ot === 'delivery' && (
                   <div className={`rounded-xl px-3 py-2 border text-[11px] font-bold text-center ${knockBell ? 'bg-blue-500/10 border-blue-500/30 text-blue-300' : 'bg-white/5 border-white/20 text-white/60'}`}>
@@ -342,6 +550,9 @@ const LiveOrderTracker = ({ orderId, orderNumber, placedItems, grandTotal, newCo
             </motion.div>
           )}
         </AnimatePresence>
+        {showBill && order && (
+          <OrderBillModal order={order} fallbackOrderNumber={displayOrderNum} fallbackTotal={grandTotal} onClose={() => setShowBill(false)} />
+        )}
       </div>
     );
   }
@@ -498,6 +709,46 @@ const LiveOrderTracker = ({ orderId, orderNumber, placedItems, grandTotal, newCo
           </motion.div>
         )}
 
+        {/* Payment status — completed opens the bill, pending goes to payment */}
+        {order && !isCancelled && (
+          <div className={`rounded-3xl border p-5 space-y-3 ${paymentDone ? 'bg-green-500/10 border-green-500/30' : 'bg-yellow-500/10 border-yellow-500/30'}`}>
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className={`w-9 h-9 rounded-xl flex items-center justify-center ${paymentDone ? 'bg-green-500/20' : 'bg-yellow-500/20'}`}>
+                  <CreditCard size={16} className={paymentDone ? 'text-green-400' : 'text-yellow-400'} />
+                </div>
+                <div>
+                  <p className="text-[10px] font-black uppercase tracking-widest text-text-muted">Payment Status</p>
+                  <p className={`text-base font-black ${paymentDone ? 'text-green-400' : 'text-yellow-400'}`}>
+                    {paymentDone ? 'Completed' : 'Pending'}
+                  </p>
+                </div>
+              </div>
+              {paymentMethodLabel && (
+                <span className="px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-widest border border-white/10 bg-white/5 text-white/70">
+                  {paymentMethodLabel}
+                </span>
+              )}
+            </div>
+
+            {payError && (
+              <p className="rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-[11px] font-bold text-red-400">{payError}</p>
+            )}
+
+            {paymentDone ? (
+              <button onClick={() => setShowBill(true)}
+                className="w-full py-3.5 rounded-2xl border border-primary/40 bg-primary/15 text-primary text-xs font-black uppercase tracking-widest hover:bg-primary/25 transition-all flex items-center justify-center gap-2">
+                <FileText size={14} /> View Bill
+              </button>
+            ) : (
+              <button onClick={handlePayNow} disabled={paying}
+                className="w-full py-3.5 rounded-2xl bg-primary text-white text-xs font-black uppercase tracking-widest hover:bg-primary/80 transition-all disabled:opacity-60 flex items-center justify-center gap-2">
+                <CreditCard size={14} /> {paying ? 'Opening payment…' : 'Go to Payment'}
+              </button>
+            )}
+          </div>
+        )}
+
         <div className="flex gap-3">
           {onAddItems && !isTerminal && (ot === 'pickup' || ot === 'delivery') && (
             <button onClick={onAddItems} className="flex-1 whitespace-nowrap py-4 bg-white/5 border border-white/10 rounded-2xl text-xs font-black uppercase tracking-widest text-white hover:bg-white/10 transition-all flex items-center justify-center gap-2">
@@ -508,6 +759,9 @@ const LiveOrderTracker = ({ orderId, orderNumber, placedItems, grandTotal, newCo
             Back to Menu <ArrowRight size={14} />
           </button>
         </div>
+        {showBill && order && (
+          <OrderBillModal order={order} fallbackOrderNumber={displayOrderNum} fallbackTotal={grandTotal} onClose={() => setShowBill(false)} />
+        )}
       </div>
     </div>
   );

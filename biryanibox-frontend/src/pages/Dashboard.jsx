@@ -1262,12 +1262,12 @@ const OrderTable = ({ orders, user, onStatusUpdate, onConfirmOrder, onDelete, st
       return map[order.status] || null;
     }
     if (isPickup) {
-      // Pickup flow: pending → cooking → ready → At Counter (dispatched) → Completed (paid)
+      // Pickup flow: pending → cooking → ready → At Counter (dispatched) → Collected (paid)
       const map = {
         pending:           'start_cooking',
         start_cooking:     'completed_cooking',
         completed_cooking: 'dispatched',  // "At Counter" step
-        dispatched:        'paid',        // "Completed" step
+        dispatched:        'paid',        // "Collected" step
       };
       return map[order.status] || null;
     }
@@ -1324,7 +1324,7 @@ const OrderTable = ({ orders, user, onStatusUpdate, onConfirmOrder, onDelete, st
     if (next === 'dispatched' && isDelivery) return '🚗 Dispatch';
     if (next === 'dispatched' && isPickup)   return '🏪 At Counter';
     if (next === 'paid' && isDelivery)       return '💰 Mark Collected';
-    if (next === 'paid' && isPickup)         return '✅ Completed';
+    if (next === 'paid' && isPickup)         return '📦 Mark Collected';
     const labels = { start_cooking: '▶ Start', completed_cooking: '✓ Done', served: '🍽️ Serve', paid: 'Paid ✓' };
     return labels[next] || next;
   };
@@ -8196,7 +8196,7 @@ const OrderBookingPanel = ({ orders, user, updateOrderStatus, confirmOrder, dele
             </p>
             <p className="gl-muted" style={{ fontSize: 10, marginTop: 2 }}>
               {isDeliveryWaiter
-                ? 'Delivery orders: Start → Done → Dispatch → Paid. Pickup/Takeaway orders: Start → Done → Collected.'
+                ? 'Delivery orders: Start → Done → Dispatch → Paid. Pickup/Takeaway orders: Start → Done → At Counter → Mark Collected.'
                 : `You see and manage orders for your assigned tables only. Flow: Serve → Generate Bill → Bill Paid. Buttons on other-zone tables are locked.`}
             </p>
           </div>

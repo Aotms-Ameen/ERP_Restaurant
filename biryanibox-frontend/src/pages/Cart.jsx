@@ -95,7 +95,7 @@ const PICKUP_STEPS = [
   { key: 'start_cooking',     label: 'Preparing',      icon: ChefHat    },
   { key: 'completed_cooking', label: 'Ready to Pickup', icon: Utensils  },
   { key: 'dispatched',        label: 'At Counter',     icon: MapPin     },
-  { key: 'paid',              label: 'Completed',      icon: CheckCircle},
+  { key: 'paid',              label: 'Collected',      icon: CheckCircle},
 ];
 const DINEIN_STATUS_STEP   = { pending_confirmation:0, pending:0, start_cooking:1, completed_cooking:2, served:3, paid:4 };
 const DELIVERY_STATUS_STEP = { pending:0, start_cooking:1, completed_cooking:2, dispatched:3, delivered:4, paid:5 };

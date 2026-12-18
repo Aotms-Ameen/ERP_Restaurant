@@ -136,6 +136,7 @@ const menuBaseUrl = () => {
 };
 
 const isDineInType = (orderType) => /^dine-?in$/i.test(String(orderType || '').trim());
+const isTakeawayType = (orderType) => /^(pickup|takeaway|take-away|take_away)$/i.test(String(orderType || '').trim());
 
 const tableDigitsOf = (raw) => {
   const match = String(raw ?? '').match(/\d+/);
@@ -287,6 +288,7 @@ const composeConfirmNote = ({
   orderType,
   tableNumber,
   etaMinutes,
+  paymentLines = [],
   canAddMore = false,
 }) => {
   const parts = [name ? `Thank You For Ordering, ${name}!` : 'Thank You For Ordering!'];
@@ -333,6 +335,8 @@ const composeConfirmNote = ({
 
   if (where) parts.push(where);
 
+  if (paymentLines.length > 0) parts.push('', ...paymentLines);
+
   if (canAddMore) {
     parts.push('', isDineInType(orderType)
       ? 'Want to add more items? Tap *Add Items* below to choose from the menu — the extra dishes will be added to this same table and bill.'
@@ -348,7 +352,7 @@ const composeConfirmNote = ({
  * without the greeting, the total or the cook time — those have their own
  * template variables.
  */
-const composeConfirmDetails = ({ items = [], removedItems = [], orderType, tableNumber }) => {
+const composeConfirmDetails = ({ items = [], removedItems = [], orderType, tableNumber, paymentLines = [] }) => {
   const parts = [];
 
   if (removedItems.length > 0) {
@@ -374,6 +378,8 @@ const composeConfirmDetails = ({ items = [], removedItems = [], orderType, table
     const added = Number(item.added_quantity) > 0 ? ` (${item.added_quantity} added later)` : '';
     return `${item.name} × ${item.quantity}${added} — ${RUPEES.format(item.line_total)}`;
   }));
+
+  if (paymentLines.length > 0) parts.push('', ...paymentLines);
 
   const where = [ORDER_LABEL[orderType] ?? orderType, tableLabelOf(tableNumber)].filter(Boolean).join(' · ');
   if (where) parts.push('', where);
@@ -844,6 +850,8 @@ const sendKitchenConfirmation = async ({ order, items = [], removedItems = [], e
   const eta = Number(etaMinutes) > 0 ? Math.round(Number(etaMinutes)) : (order.estimated_cooking_minutes || 20);
   const orderType = String(order.order_type || '').trim();
   const tableNumber = String(order.table_number || '').trim();
+  // Takeaway orders also carry their payment details in the accepted copy.
+  const paymentLines = isTakeawayType(orderType) ? composeTakeawayPaymentNote(order) : [];
 
   let url = '';
   try {
@@ -861,6 +869,7 @@ const sendKitchenConfirmation = async ({ order, items = [], removedItems = [], e
     orderType,
     tableNumber,
     etaMinutes: eta,
+    paymentLines,
     canAddMore: Boolean(url),
   });
 
@@ -872,7 +881,7 @@ const sendKitchenConfirmation = async ({ order, items = [], removedItems = [], e
     order_type: [ORDER_LABEL[orderType] ?? orderType, tableLabelOf(tableNumber)]
       .filter(Boolean)
       .join(' · ') || 'Order',
-    details: composeConfirmDetails({ items: pricedItems, removedItems: pricedRemoved, orderType, tableNumber }),
+    details: composeConfirmDetails({ items: pricedItems, removedItems: pricedRemoved, orderType, tableNumber, paymentLines }),
     total: RUPEES.format(money(order.total)),
     eta: String(eta),
   };
@@ -982,6 +991,55 @@ const billUpi = () => ({
   id: String(process.env.BILL_UPI_ID || process.env.UPI_ID || 'biryanibox@upi').trim(),
   name: String(process.env.BILL_UPI_NAME || RESTAURANT_NAME).trim(),
 });
+
+/** A readable payment method name for the customer copy. */
+const paymentLabelOf = (method) => {
+  const m = String(method || '').toLowerCase();
+  if (m === 'cash') return 'Cash';
+  if (m === 'card') return 'Card';
+  if (m === 'upi') return 'UPI';
+  if (m === 'mixed') return 'Mixed';
+  if (m === 'gift_card') return 'Gift card';
+  return m ? m.replace(/_/g, ' ').toUpperCase() : '';
+};
+
+/**
+ * Payment block for a takeaway order: what is owed, how it was (or can be)
+ * paid, and when to pay it. Cash is settled at the counter; card/UPI is paid
+ * online when the guest chose it, and can still be paid at the counter if the
+ * online attempt was skipped.
+ */
+const composeTakeawayPaymentNote = (order) => {
+  const total = money(order?.total);
+  const method = String(order?.payment_method || 'cash').toLowerCase();
+  const status = String(order?.payment_status || '').toLowerCase();
+  const label = paymentLabelOf(method);
+
+  if (status === 'paid' || status === 'refunded') {
+    const via = label && label.toLowerCase() !== 'cash' ? ` (${label})` : '';
+    return [
+      `Payment: ✅ Paid ${RUPEES.format(total)}${via}`,
+      'Nothing to pay at the counter when you collect.',
+    ];
+  }
+
+  if (method === 'card' || method === 'upi') {
+    const { id: upiId, name: upiName } = billUpi();
+    const number = order?.order_number || order?.id || '';
+    const upiUri = `upi://pay?pa=${encodeURIComponent(upiId)}&pn=${encodeURIComponent(upiName)}&am=${Number(total) || 0}&cu=INR&tn=${encodeURIComponent(`Order ${number}`)}`;
+    return [
+      `Payment: ${RUPEES.format(total)} pending (${label || 'Online'})`,
+      `Pay online — UPI ID: *${upiId}* (${upiName})`,
+      `UPI link: ${upiUri}`,
+      'You can also pay at the counter when you collect.',
+    ];
+  }
+
+  return [
+    `Payment: ${RUPEES.format(total)} — Cash at the counter`,
+    'Please pay in cash at the counter when you collect your order.',
+  ];
+};
 
 /** The bill the guest reads on WhatsApp: itemised lines and the final total. */
 const composeBillText = ({ order, items = [] }) => {
@@ -1383,12 +1441,19 @@ const sendThankYouToCustomer = async ({ order } = {}) => {
 
   const name = contactInfo.name ? `, ${contactInfo.name}` : '';
   const total = money(order.total);
-  const text = [
-    `🙏 *Thank you for visiting ${RESTAURANT_NAME}${name}!*`,
-    '',
-    `Your bill${order.order_number ? ` for Order #${order.order_number}` : ''} of ${RUPEES.format(total)} is settled.`,
-    'We hope you enjoyed your meal — please visit us again soon! 🍛',
-  ].join('\n');
+  const text = isTakeawayType(order.order_type)
+    ? [
+        `🙏 *Thank you for choosing ${RESTAURANT_NAME}${name}!*`,
+        '',
+        `Your takeaway order${order.order_number ? ` #${order.order_number}` : ''} of ${RUPEES.format(total)} has been collected.`,
+        'We hope you enjoyed your meal — please visit us again soon! 🍛',
+      ].join('\n')
+    : [
+        `🙏 *Thank you for visiting ${RESTAURANT_NAME}${name}!*`,
+        '',
+        `Your bill${order.order_number ? ` for Order #${order.order_number}` : ''} of ${RUPEES.format(total)} is settled.`,
+        'We hope you enjoyed your meal — please visit us again soon! 🍛',
+      ].join('\n');
 
   const outcome = await botFlowService.sendLine({
     account,
@@ -1403,6 +1468,116 @@ const sendThankYouToCustomer = async ({ order } = {}) => {
   return outcome.status === 'sent'
     ? { sent: true, meta_id: outcome.metaId }
     : { sent: false, reason: 'refused', error: outcome.error ?? null };
+};
+
+/**
+ * Sent when the chef marks a takeaway/pickup order ready: the guest is told
+ * their food is prepared and waiting at the counter, with the items, total
+ * and how to pay if it is still pending. Follows the same 24-hour window rule
+ * as the thank-you (free-form only while the window is open); the team copy
+ * is still written to the thread so the inbox shows what the guest was sent.
+ */
+const sendTakeawayReadyToCustomer = async ({ order, items = null } = {}) => {
+  if (!order) return { sent: false, reason: 'no-order' };
+
+  const contactInfo = await resolveOrderContact(order);
+  const phone = withCountry(normaliseWaId(contactInfo.phone));
+  if (!phone) return { sent: false, reason: 'no-phone' };
+
+  const contact = await upsertContact({ phone, name: contactInfo.name, email: contactInfo.email });
+  if (!contact) return { sent: false, reason: 'error', error: 'The lead could not be stored' };
+
+  let conversation = await prisma.whatsAppConversation.findFirst({
+    where: { contact_id: contact.id, status: 'open' },
+    orderBy: { last_message_at: 'desc' },
+  });
+  if (!conversation) conversation = await prisma.whatsAppConversation.create({ data: { contact_id: contact.id } });
+
+  const orderNumber = order.order_number || order.id;
+  const total = money(order.total);
+  const listItems = Array.isArray(items) && items.length ? items : (order.items || []);
+  const priced = pricedLines(listItems);
+  const paymentLines = composeTakeawayPaymentNote(order);
+
+  const parts = [
+    contactInfo.name ? `✅ *${contactInfo.name}, your order is ready!*` : '✅ *Your order is ready!*',
+    `Order #${orderNumber}`,
+  ];
+  if (priced.length > 0) {
+    parts.push('');
+    parts.push(...priced.map((item) => `${item.name} × ${item.quantity} — ${RUPEES.format(item.line_total)}`));
+  }
+  parts.push('', `Total: ${RUPEES.format(total)}`);
+  parts.push('', ...paymentLines);
+  parts.push('', 'Your order is prepared and waiting at the counter — please come and collect it. 🍛');
+  parts.push(`Thank you for ordering from ${RESTAURANT_NAME}!`);
+
+  const text = parts.join('\n');
+  const payload = {
+    source: 'takeaway-ready',
+    order_id: String(order.id),
+    order_number: order.order_number || null,
+    total,
+    customer_name: contactInfo.name || null,
+  };
+
+  const note = await prisma.whatsAppMessage.create({
+    data: {
+      conversation_id: conversation.id,
+      direction: 'out',
+      message_type: 'note',
+      kind: 'note',
+      status: 'sent',
+      meta_id: null,
+      body: text,
+      payload,
+    },
+  });
+  await prisma.whatsAppConversation.update({
+    where: { id: conversation.id },
+    data: { last_message_at: note.created_at, status: 'open' },
+  }).catch(() => {});
+
+  const lastInbound = await prisma.whatsAppMessage.findFirst({
+    where: { direction: 'in', conversation: { is: { contact_id: contact.id } } },
+    orderBy: { created_at: 'desc' },
+    select: { created_at: true },
+  });
+  if (!lastInbound || Date.now() - lastInbound.created_at.getTime() > WINDOW_MS) {
+    const delivery = { sent: false, reason: 'outside-24h' };
+    await prisma.whatsAppMessage.update({
+      where: { id: note.id },
+      data: { payload: { ...payload, delivery } },
+    }).catch(() => {});
+    try { inboxBus.publish(conversation.id); } catch { /* nobody listening */ }
+    return delivery;
+  }
+
+  const account = await wa.getAccount();
+  if (!wa.canSend(account)) return { sent: false, reason: 'cannot-send' };
+
+  const outcome = await botFlowService.sendLine({
+    account,
+    contact,
+    conversation,
+    text,
+    payload: { ...payload, note_id: note.id },
+  });
+
+  const delivery = outcome.status === 'sent'
+    ? { sent: true, meta_id: outcome.metaId }
+    : { sent: false, reason: 'refused', error: outcome.error ?? null };
+  try {
+    await prisma.whatsAppMessage.update({
+      where: { id: note.id },
+      data: { payload: { ...payload, delivery } },
+    });
+  } catch (err) {
+    console.error('[Leads] the takeaway-ready stamp was not written:', err.message);
+  }
+  try { inboxBus.publish(conversation.id); } catch { /* nobody listening */ }
+
+  return delivery;
 };
 
 /**
@@ -1546,6 +1721,7 @@ module.exports = {
   BookingError,
   recordOrderBooking,
   sendKitchenConfirmation,
+  sendTakeawayReadyToCustomer,
   sendOrderBill,
   handleBillTap,
   sendThankYouToCustomer,
@@ -1553,6 +1729,8 @@ module.exports = {
   composeAddonNote,
   composeConfirmNote,
   composeBillText,
+  composeTakeawayPaymentNote,
+  isTakeawayType,
   addItemsMenuUrl,
   pricedLines,
   withCountry,

@@ -47,7 +47,7 @@ const seed = async () => {
     { name: 'Priya Sharma',   email: 'waiter2@biryanibox.com', password_hash: await bcrypt.hash('waiter123',  salt), role: 'waiter',  is_active: true },
     { name: 'Vikram Reddy',   email: 'waiter3@biryanibox.com', password_hash: await bcrypt.hash('waiter123',  salt), role: 'waiter',  is_active: true },
     // Waiter 4 — the counter handover account for takeaway/delivery
-    { name: 'Meena Patel',    email: 'counter@biryanibox.com', password_hash: await bcrypt.hash('counter123',  salt), role: 'waiter',  is_active: true },
+    { name: 'Counter',        email: 'counter@biryanibox.com', password_hash: await bcrypt.hash('counter123',  salt), role: 'waiter',  is_active: true },
     // 6 Chefs (one per station)
     { name: 'Rabbani Basha',  email: 'chef1@biryanibox.com',    password_hash: await bcrypt.hash('chef123',     salt), role: 'chef',     is_active: true },
     { name: 'Sanjay Kumar',   email: 'chef2@biryanibox.com',    password_hash: await bcrypt.hash('chef123',     salt), role: 'chef',     is_active: true },

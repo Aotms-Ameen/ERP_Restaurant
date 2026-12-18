@@ -161,16 +161,32 @@ const DeliveryMap = ({ address, label = 'Delivery Location', onDistanceCalc }) =
 };
 
 // ── Notification Bell ──────────────────────────────────────────────────────
-const NotifBell = () => {
+const NotifBell = ({ onOpen }) => {
   const [open, setOpen] = useState(false);
   const [notifs, setNotifs] = useState([]);
   const [unread, setUnread] = useState(0);
+  // Delivery alerts (order placed / prepared at counter / dispatched) also pop
+  // up as a card once per notification per session, like the staff dashboard.
+  const [popupQueue, setPopupQueue] = useState([]);
+  const seenPopupIds = useRef(new Set());
   const ref = useRef(null);
   const load = useCallback(async () => {
-    try { const r = await notificationsAPI.getAll(); setNotifs(r.data || []); setUnread(r.unreadCount || 0); } catch {}
+    try {
+      const r = await notificationsAPI.getAll();
+      const items = r.data || [];
+      setNotifs(items);
+      setUnread(r.unreadCount || 0);
+      const fresh = items
+        .filter(n => n && !n.is_read && n.type === 'delivery' && !seenPopupIds.current.has(n._id))
+        .sort((a, b) => new Date(a.created_at) - new Date(b.created_at));
+      if (fresh.length) {
+        fresh.forEach(n => seenPopupIds.current.add(n._id));
+        setPopupQueue(q => [...q, ...fresh]);
+      }
+    } catch {}
   }, []);
   useEffect(() => { load(); }, [load]);
-  useAutoRefresh(load, 15000);
+  useAutoRefresh(load, 5000);
   useEffect(() => {
     const h = (e) => { if (ref.current && !ref.current.contains(e.target)) setOpen(false); };
     document.addEventListener('mousedown', h);
@@ -181,6 +197,7 @@ const NotifBell = () => {
       await notificationsAPI.markAllRead();
       setUnread(0);
       setNotifs(prev => prev.map(n => ({ ...n, is_read: true })));
+      setPopupQueue([]);
     } catch {}
   };
   const clearAll = async () => {
@@ -193,6 +210,8 @@ const NotifBell = () => {
     }
     setNotifs([]);
     setUnread(0);
+    seenPopupIds.current.clear();
+    setPopupQueue([]);
   };
   const deleteOne = async (e, n) => {
     e?.stopPropagation?.();
@@ -203,8 +222,23 @@ const NotifBell = () => {
     }
     setNotifs(prev => prev.filter(x => x._id !== n._id));
     if (!n.is_read) setUnread(p => Math.max(0, p - 1));
+    setPopupQueue(q => q.filter(x => x._id !== n._id));
+  };
+  const popup = popupQueue[0] || null;
+  const dismissPopup = () => setPopupQueue(q => q.slice(1));
+  const openAlertFromPopup = async () => {
+    const target = popup;
+    if (!target) return;
+    try {
+      await notificationsAPI.markRead(target._id);
+      setNotifs(prev => prev.map(n => n._id === target._id ? { ...n, is_read: true } : n));
+      setUnread(p => Math.max(0, p - 1));
+    } catch {}
+    setPopupQueue([]);
+    onOpen?.();
   };
   return (
+    <>
     <div className="relative" ref={ref}>
       <button onClick={() => { setOpen(o => !o); load(); }}
         className="relative w-10 h-10 rounded-full bg-white/10 border border-white/15 flex items-center justify-center text-white/60 hover:text-orange-400 hover:bg-orange-500/10 transition-all">
@@ -243,6 +277,44 @@ const NotifBell = () => {
         )}
       </AnimatePresence>
     </div>
+    {/* Delivery alert popup — order placed, prepared at counter or dispatched.
+        Stays until opened or dismissed; the notification remains in the bell. */}
+    <AnimatePresence>
+      {popup && (
+        <motion.div key={popup._id}
+          initial={{ opacity: 0, y: -12, scale: 0.96 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: -12, scale: 0.96 }}
+          role="alert"
+          className="fixed right-4 top-20 sm:right-6 sm:top-24 w-[calc(100vw-2rem)] max-w-sm bg-[#181818] border-2 border-orange-500/40 rounded-3xl shadow-2xl z-[10000] overflow-hidden">
+          <div className="h-1.5 bg-gradient-to-r from-orange-500 via-amber-500 to-orange-500" />
+          <div className="p-5">
+            <div className="flex items-start gap-3">
+              <div className="w-11 h-11 rounded-2xl border bg-orange-500/10 border-orange-500/25 flex items-center justify-center text-xl shrink-0">🛵</div>
+              <div className="flex-1 min-w-0">
+                <p className="text-[10px] font-black uppercase tracking-widest text-orange-400">Delivery Alert</p>
+                <p className="text-sm font-black text-white mt-0.5">{popup.title}</p>
+                <p className="text-xs text-white/60 mt-1 leading-relaxed">{popup.message}</p>
+                <p className="text-[10px] text-white/30 mt-1.5">{new Date(popup.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</p>
+              </div>
+              <button onClick={dismissPopup} aria-label="Dismiss notification"
+                className="w-7 h-7 rounded-lg text-white/40 hover:text-white hover:bg-white/10 flex items-center justify-center shrink-0">
+                <XCircle size={15} />
+              </button>
+            </div>
+            <div className="flex items-center gap-2 mt-4">
+              <button onClick={openAlertFromPopup}
+                className="flex-1 h-10 rounded-xl bg-gradient-to-r from-orange-500 to-amber-600 text-white text-xs font-black uppercase tracking-wider flex items-center justify-center gap-1.5 shadow-md shadow-orange-500/25 transition-all">
+                <Bell size={15} /> View Orders
+              </button>
+              <button onClick={dismissPopup}
+                className="h-10 px-4 rounded-xl bg-white/10 text-white/70 text-xs font-bold hover:bg-white/15 transition-all">
+                Later
+              </button>
+            </div>
+          </div>
+        </motion.div>
+      )}
+    </AnimatePresence>
+    </>
   );
 };
 
@@ -843,7 +915,7 @@ export default function DeliveryDashboard() {
               className="w-9 h-9 rounded-full bg-white/8 border border-white/10 flex items-center justify-center text-white/50 hover:text-orange-400 transition-all">
               <RefreshCw size={14} className={refreshing ? 'animate-spin' : ''} />
             </button>
-            <NotifBell />
+            <NotifBell onOpen={loadAll} />
             <button onClick={() => { logout(); navigate('/login'); }}
               className="w-9 h-9 rounded-full bg-red-500/10 border border-red-500/20 flex items-center justify-center text-red-400 hover:bg-red-500 hover:text-white transition-all">
               <LogOut size={14} />

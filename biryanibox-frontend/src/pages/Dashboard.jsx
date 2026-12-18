@@ -474,7 +474,7 @@ const NotificationBell = ({ userId, role, onOpenKitchen, onOpenOrders }) => {
     else onOpenKitchen?.(orderNumber);
   };
 
-  const NOTIF_ICON = { new_order: '🛒', order_cancelled: '🚫', order_changing: '🔄', order_ready: '✅', cooking: '🔥', delivery: '🚴', reservation: '📅', catering: '🍽️', info: '🔔' };
+  const NOTIF_ICON = { new_order: '🛒', order_cancelled: '🚫', order_changing: '🔄', order_ready: '✅', cooking: '🔥', delivery: '🚴', reservation: '📅', catering: '🍽️', bill_paid: '💰', info: '🔔' };
 
   return (
     <>

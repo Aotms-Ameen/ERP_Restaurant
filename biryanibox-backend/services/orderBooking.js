@@ -28,6 +28,7 @@
 const crypto = require('crypto');
 const prisma = require('../config/prisma');
 const inboxBus = require('../utils/inboxBus');
+const { notifyMany } = require('../utils/notify');
 const wa = require('./whatsappService');
 const botFlowService = require('./whatsappBotFlow');
 const templateSend = require('./whatsappTemplateSend');
@@ -1137,9 +1138,109 @@ const sendOrderBill = async ({ order, items = null } = {}) => {
   return delivery;
 };
 
+/** The label and payment method behind each of the bill's three buttons. */
+const BILL_OPTION = {
+  cash: { label: 'CASH', method: 'cash' },
+  upi:  { label: 'UPI ID', method: 'upi' },
+  qr:   { label: 'QR', method: 'upi' },
+};
+
 /**
- * A tap on one of the three payment buttons sent under the bill. Answers the
- * guest right away and returns true so the bot/assistant does not also answer.
+ * Settles the order the moment the guest picks a payment option — the same
+ * outcome as the waiter's "Bill Paid": paid_at, payment_status, loyalty
+ * points, the table freed and the staff told. Conditional on the order still
+ * being "served", so a tap and the waiter's button can never both settle the
+ * same bill. Returns the updated order, or null when the order was already
+ * settled a moment earlier.
+ */
+const settleBillPaid = async ({ order, option }) => {
+  const paidAt = new Date();
+  const method = BILL_OPTION[option]?.method || 'cash';
+  const { count } = await prisma.order.updateMany({
+    where: { id: order.id, status: 'served' },
+    data: { status: 'paid', paid_at: paidAt, payment_status: 'paid', payment_method: method },
+  });
+  if (count === 0) return null;
+
+  const updated = { ...order, status: 'paid', paid_at: paidAt, payment_status: 'paid', payment_method: method };
+  const total = money(updated.total);
+
+  // Same loyalty award the waiter's "Bill Paid" grants.
+  if (updated.customer_id) {
+    try {
+      const points = 10 + (total > 500 ? 25 : 0);
+      await prisma.user.update({
+        where: { id: updated.customer_id },
+        data: { loyalty_points: { increment: points } },
+      });
+      await prisma.loyaltyTransaction.create({
+        data: { user_id: updated.customer_id, order_id: updated.id, type: 'earn', points, description: `Points for order #${updated.order_number}` },
+      });
+    } catch (err) {
+      console.error('[Leads] Loyalty points for the WhatsApp bill were not awarded:', err.message);
+    }
+  }
+
+  // Free the table once nothing else is active on it.
+  if (updated.order_type === 'dine-in' && updated.table_number) {
+    try {
+      let tableNumber = parseInt(updated.table_number, 10);
+      if (Number.isNaN(tableNumber)) {
+        const match = String(updated.table_number).match(/\d+/);
+        if (match) tableNumber = parseInt(match[0], 10);
+      }
+      if (!Number.isNaN(tableNumber)) {
+        const activeOnTable = await prisma.order.findFirst({
+          where: {
+            table_number: updated.table_number,
+            status: { notIn: ['paid', 'cancelled', 'served'] },
+            id: { not: updated.id },
+          },
+          select: { id: true },
+        });
+        if (!activeOnTable) {
+          await prisma.restaurantTable.update({
+            where: { table_number: tableNumber },
+            data: { status: 'available' },
+          }).catch((err) => { if (err?.code !== 'P2025') throw err; });
+        }
+      }
+    } catch (err) {
+      console.error('[Leads] The table was not released after the WhatsApp bill:', err.message);
+    }
+  }
+
+  // Tell the serving waiter — for CASH this is the signal to collect — and the
+  // floor managers that the guest settled the bill on WhatsApp.
+  try {
+    const table = tableLabelOf(updated.table_number);
+    const label = BILL_OPTION[option]?.label || 'WhatsApp';
+    const where = `Order #${updated.order_number || updated.id}${table ? ` (${table})` : ''}`;
+    const message = option === 'cash'
+      ? `${where} — guest chose CASH on WhatsApp. Collect ${RUPEES.format(total)}; bill is marked paid.`
+      : `${where} — guest chose ${label} on WhatsApp. Bill (${RUPEES.format(total)}) is marked paid.`;
+    const title = '💰 Bill Paid via WhatsApp';
+    const rows = [];
+    if (updated.waiter_id) rows.push({ user_id: updated.waiter_id, type: 'bill_paid', title, message });
+    const managers = await prisma.user.findMany({ where: { role: { in: ['owner', 'manager'] }, is_active: true }, select: { id: true } });
+    for (const manager of managers) {
+      if (String(manager.id) === String(updated.waiter_id || '')) continue;
+      rows.push({ user_id: manager.id, type: 'bill_paid', title, message });
+    }
+    await notifyMany(rows);
+  } catch (err) {
+    console.error('[Leads] The bill-paid notification was not stored:', err.message);
+  }
+
+  return updated;
+};
+
+/**
+ * A tap on one of the three payment buttons sent under the bill. Choosing an
+ * option settles the bill on the spot (order → paid) and sends the thank-you;
+ * any tap after that — or after the waiter's own "Bill Paid" — gets only a
+ * short "already paid" note, so the remaining payment options are inactive.
+ * Returns true so the bot/assistant does not also answer.
  */
 const handleBillTap = async ({ account, contact, conversation, row } = {}) => {
   const tapId = String(row?.payload?.tap?.id || '');
@@ -1151,12 +1252,12 @@ const handleBillTap = async ({ account, contact, conversation, row } = {}) => {
   const acct = account || await wa.getAccount();
   if (!wa.canSend(acct)) return true; // nothing we can send — swallow the tap
 
-  const sendText = (text) => botFlowService.sendLine({
+  const sendText = (text, extra = {}) => botFlowService.sendLine({
     account: acct,
     contact,
     conversation,
     text,
-    payload: { source: 'order-bill-tap', order_id: orderId, option },
+    payload: { source: 'order-bill-tap', order_id: orderId, option, ...extra },
   });
 
   let order = null;
@@ -1168,13 +1269,35 @@ const handleBillTap = async ({ account, contact, conversation, row } = {}) => {
   } catch { order = null; }
 
   if (!order) {
-    await sendText('Sorry, we could not find that bill. Please ask your server for help.');
+    await sendText('Sorry, we could not find that bill. Please ask your waiter for help.');
     return true;
   }
 
-  const total = money(order.total)
-    || pricedLines(order.items || []).reduce((sum, item) => sum + item.line_total, 0);
-  const orderNumber = order.order_number || order.id;
+  // Settled already (the waiter's "Bill Paid", or an earlier tap): the
+  // payment options are dead — acknowledge, never take a second payment.
+  if (order.status === 'paid' || order.payment_status === 'paid') {
+    await sendText('✅ This bill is already paid — no further payment is needed. Thank you!', { settled: true });
+    return true;
+  }
+  if (order.status === 'cancelled') {
+    await sendText('This order was cancelled — please ask your waiter for help.');
+    return true;
+  }
+  if (order.status !== 'served') {
+    await sendText('This bill is not ready to pay yet — please ask your waiter for help.');
+    return true;
+  }
+
+  // The choice itself settles the bill: paid first, then the details below.
+  const updated = await settleBillPaid({ order, option });
+  if (!updated) {
+    await sendText('✅ This bill is already paid — no further payment is needed. Thank you!', { settled: true });
+    return true;
+  }
+
+  const total = money(updated.total)
+    || pricedLines(updated.items || []).reduce((sum, item) => sum + item.line_total, 0);
+  const orderNumber = updated.order_number || updated.id;
   const { id: upiId, name: upiName } = billUpi();
 
   if (option === 'cash') {
@@ -1183,12 +1306,9 @@ const handleBillTap = async ({ account, contact, conversation, row } = {}) => {
       `Order #${orderNumber}`,
       `Amount: ${RUPEES.format(total)}`,
       '',
-      `Please hand ${RUPEES.format(total)} in cash to your server. Thank you!`,
-    ].join('\n'));
-    return true;
-  }
-
-  if (option === 'upi') {
+      `Please hand ${RUPEES.format(total)} in cash to your waiter. Thank you!`,
+    ].join('\n'), { paid: true });
+  } else if (option === 'upi') {
     await sendText([
       '💳 *UPI payment*',
       `Order #${orderNumber}`,
@@ -1197,41 +1317,48 @@ const handleBillTap = async ({ account, contact, conversation, row } = {}) => {
       `UPI ID: *${upiId}*`,
       `Pay to: ${upiName}`,
       '',
-      'After paying, please show the payment confirmation to your server. Thank you!',
-    ].join('\n'));
-    return true;
+      'After paying, please show the payment confirmation to your waiter. Thank you!',
+    ].join('\n'), { paid: true });
+  } else {
+    // QR: a scannable UPI code for this exact amount and order.
+    const upiUri = `upi://pay?pa=${encodeURIComponent(upiId)}&pn=${encodeURIComponent(upiName)}&am=${Number(total) || 0}&cu=INR&tn=${encodeURIComponent(`Order ${orderNumber}`)}`;
+    const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=500x500&margin=10&data=${encodeURIComponent(upiUri)}`;
+    const caption = `📱 *Scan to pay ${RUPEES.format(total)}* for Order #${orderNumber}\nUPI ID: ${upiId}\n\nAfter paying, please show the payment confirmation to your waiter.`;
+
+    let outcome;
+    try {
+      outcome = await botFlowService.sendLinkedFile({
+        account: acct,
+        contact,
+        conversation,
+        type: 'image',
+        link: qrUrl,
+        caption,
+        payload: { source: 'order-bill-tap', order_id: orderId, option, paid: true, upi: upiUri },
+      });
+    } catch (err) {
+      outcome = { status: 'failed', error: String(err?.message || 'Could not send') };
+    }
+
+    if (outcome?.status !== 'sent') {
+      // Fall back to a text message when the image cannot be fetched/delivered.
+      await sendText([
+        `📱 *UPI QR / link* — Order #${orderNumber}`,
+        `Amount: ${RUPEES.format(total)}`,
+        `UPI ID: *${upiId}*`,
+        `UPI link: ${upiUri}`,
+        '',
+        'After paying, please show the payment confirmation to your waiter.',
+      ].join('\n'), { paid: true });
+    }
   }
 
-  // QR: a scannable UPI code for this exact amount and order.
-  const upiUri = `upi://pay?pa=${encodeURIComponent(upiId)}&pn=${encodeURIComponent(upiName)}&am=${Number(total) || 0}&cu=INR&tn=${encodeURIComponent(`Order ${orderNumber}`)}`;
-  const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=500x500&margin=10&data=${encodeURIComponent(upiUri)}`;
-  const caption = `📱 *Scan to pay ${RUPEES.format(total)}* for Order #${orderNumber}\nUPI ID: ${upiId}\n\nAfter paying, please show the payment confirmation to your server.`;
-
-  let outcome;
+  // The bill is settled — the guest gets the thank-you. Any later tap on the
+  // remaining payment buttons only gets the "already paid" note above.
   try {
-    outcome = await botFlowService.sendLinkedFile({
-      account: acct,
-      contact,
-      conversation,
-      type: 'image',
-      link: qrUrl,
-      caption,
-      payload: { source: 'order-bill-tap', order_id: orderId, option, upi: upiUri },
-    });
+    await sendThankYouToCustomer({ order: updated });
   } catch (err) {
-    outcome = { status: 'failed', error: String(err?.message || 'Could not send') };
-  }
-
-  if (outcome?.status !== 'sent') {
-    // Fall back to a text message when the image cannot be fetched/delivered.
-    await sendText([
-      `📱 *UPI QR / link* — Order #${orderNumber}`,
-      `Amount: ${RUPEES.format(total)}`,
-      `UPI ID: *${upiId}*`,
-      `UPI link: ${upiUri}`,
-      '',
-      'After paying, please show the payment confirmation to your server.',
-    ].join('\n'));
+    console.error('[Leads] The thank-you after the WhatsApp bill was not sent:', err.message);
   }
   return true;
 };

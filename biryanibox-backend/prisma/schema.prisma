@@ -260,6 +260,9 @@ model Order {
   cooking_duration_minutes   Int?
   served_at                  DateTime?
   paid_at                    DateTime?
+  // Stamped when the waiter generates the guest's bill (sent on WhatsApp with
+  // CASH / UPI ID / QR options). Once set, the ticket's next action is Bill Paid.
+  bill_sent_at               DateTime?
 
   // Mongoose timestamps: { createdAt: 'created_at', updatedAt: 'updated_at' }
   created_at DateTime @default(now())

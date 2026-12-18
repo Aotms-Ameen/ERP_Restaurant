@@ -209,6 +209,35 @@ export const OrderProvider = ({ children }) => {
     }
   };
 
+  // Waiters generate the guest's bill on WhatsApp after serving — the response
+  // stamps bill_sent_at so the ticket flips from "Generate Bill" to "Bill Paid".
+  const generateOrderBill = async (orderId) => {
+    try {
+      const res = await ordersAPI.generateBill(orderId);
+      const updated = res?.data ? normalizeOrder(res.data) : null;
+      if (updated) {
+        setOrders(prev => prev.map(o => {
+          if (o.id !== orderId) return o;
+          return {
+            ...o,
+            ...updated,
+            items: updated.items?.length ? updated.items : o.items,
+          };
+        }));
+      }
+      const delivery = res?.data?.delivery;
+      const sent = delivery ? Boolean(delivery.sent) : true;
+      return {
+        ok: sent,
+        sent,
+        message: res?.message || (sent ? 'Bill sent on WhatsApp' : 'Bill generated, but WhatsApp delivery failed'),
+        delivery: delivery || null,
+      };
+    } catch (err) {
+      return { ok: false, sent: false, message: err.message || 'Could not generate bill' };
+    }
+  };
+
   const acknowledgeOrder = (orderId) => {
     setOrders(prev => prev.map(o => o.id === orderId ? { ...o, isNew: false } : o));
   };
@@ -294,7 +323,7 @@ export const OrderProvider = ({ children }) => {
     <OrderContext.Provider value={{
       orders, ingredients, menu, coupons,
       availableCoupons, usedCoupons, customerNotification,
-      createOrder, updateOrderStatus, acknowledgeOrder, deleteOrder, updateOrderEstimate,
+      createOrder, updateOrderStatus, generateOrderBill, acknowledgeOrder, deleteOrder, updateOrderEstimate,
       deleteUsedCoupons, applyCoupon, dismissCustomerNotification,
       updateMenuStock, toggleMenuAvailability, updateIngredientStock,
       importIngredientsCSV, exportIngredientsCSV,

@@ -1181,7 +1181,7 @@ const ConfirmDialog = ({ open, title, message, confirmText = 'Confirm', cancelTe
 };
 
 
-const OrderTable = ({ orders, user, onStatusUpdate, onConfirmOrder, onDelete, statusColors, waiterTableNumbers, focusOrder }) => {
+const OrderTable = ({ orders, user, onStatusUpdate, onConfirmOrder, onDelete, statusColors, waiterTableNumbers, focusOrder, onGenerateBill }) => {
   const chefStatuses     = ['start_cooking', 'completed_cooking'];
   const waiterStatuses  = ['served', 'paid'];
   // Manager/owner cannot start or complete cooking — that's chef/waiter only
@@ -1192,6 +1192,10 @@ const OrderTable = ({ orders, user, onStatusUpdate, onConfirmOrder, onDelete, st
   const [highlightOrderId, setHighlightOrderId] = useState(null);
   const handledFocusRef = useRef(null);
   const highlightTimerRef = useRef(null);
+  // Bill hand-off after Serve: which row is sending, and the latest WhatsApp verdict
+  const [billBusyId, setBillBusyId] = useState(null);
+  const [billMsg, setBillMsg] = useState(null); // { id, ok, text }
+  const billMsgTimerRef = useRef(null);
 
   // Opening a ready alert lands on that order: scroll it into view and
   // highlight the row briefly so the waiter can serve / dispatch at once.
@@ -1212,7 +1216,10 @@ const OrderTable = ({ orders, user, onStatusUpdate, onConfirmOrder, onDelete, st
     highlightTimerRef.current = setTimeout(() => setHighlightOrderId(null), 6000);
   }, [focusOrder, orders]);
 
-  useEffect(() => () => clearTimeout(highlightTimerRef.current), []);
+  useEffect(() => () => {
+    clearTimeout(highlightTimerRef.current);
+    clearTimeout(billMsgTimerRef.current);
+  }, []);
 
   // Delivery waiter = waiter with no assigned tables
   const isDeliveryWaiter = user.role === 'waiter' && (!waiterTableNumbers || waiterTableNumbers.length === 0);
@@ -1322,6 +1329,25 @@ const OrderTable = ({ orders, user, onStatusUpdate, onConfirmOrder, onDelete, st
     return labels[next] || next;
   };
 
+  // After Serve: send the itemised bill on WhatsApp (CASH / UPI ID / QR)
+  const handleGenerateBill = async (ord) => {
+    const id = ord._id || ord.id;
+    if (!onGenerateBill || billBusyId) return;
+    setBillBusyId(id);
+    setBillMsg(null);
+    try {
+      const res = await onGenerateBill(id);
+      const ok = !!res?.ok;
+      setBillMsg({ id, ok, text: res?.message || (ok ? 'Bill sent on WhatsApp' : 'Could not generate bill') });
+    } catch (err) {
+      setBillMsg({ id, ok: false, text: err?.message || 'Could not generate bill' });
+    } finally {
+      setBillBusyId(null);
+      clearTimeout(billMsgTimerRef.current);
+      billMsgTimerRef.current = setTimeout(() => setBillMsg(null), 8000);
+    }
+  };
+
   return (
     <div className="overflow-x-auto">
       <table className="gl-table gl-table--sticky-actions min-w-[1100px]">
@@ -1425,6 +1451,11 @@ const OrderTable = ({ orders, user, onStatusUpdate, onConfirmOrder, onDelete, st
                     <p className="mt-1 text-[9px] font-bold text-rose-700 leading-tight" style={{ maxWidth: 140 }} title={cancelReasonText(ord)}>
                       🚫 {cancelReasonShort(ord)}
                       {orderCancelledTime(ord) ? ` · ${new Date(orderCancelledTime(ord)).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : ''}
+                    </p>
+                  )}
+                  {ord.status === 'served' && ord.bill_sent_at && (
+                    <p className="mt-1 text-[8px] font-black uppercase tracking-widest text-emerald-600" title="Bill sent on WhatsApp">
+                      🧾 Bill sent · {new Date(ord.bill_sent_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                     </p>
                   )}
                 </td>
@@ -1532,6 +1563,38 @@ const OrderTable = ({ orders, user, onStatusUpdate, onConfirmOrder, onDelete, st
                       const nextSt = getNextStatus(ord);
                       const isDelivery = ord.order_type === 'delivery';
                       const isPickup   = ['pickup', 'takeaway'].includes(ord.order_type);
+                      // Dine-in after Serve: first send the WhatsApp bill (CASH /
+                      // UPI ID / QR buttons), then settle the ticket as Bill Paid.
+                      if (ord.status === 'served' && nextSt === 'paid' && !isDelivery && !isPickup) {
+                        const billSent = Boolean(ord.bill_sent_at);
+                        const busy = billBusyId === id;
+                        return (
+                          <div className="flex flex-col items-end gap-1">
+                            {!billSent ? (
+                              <button onClick={() => handleGenerateBill(ord)} disabled={busy}
+                                className="px-2.5 py-1 rounded-lg text-[9px] font-black uppercase transition-all whitespace-nowrap bg-amber-50 text-amber-700 border border-amber-200 hover:bg-amber-500 hover:text-white disabled:opacity-60">
+                                {busy ? 'Sending…' : '🧾 Generate Bill'}
+                              </button>
+                            ) : (
+                              <>
+                                <button onClick={() => onStatusUpdate(id, 'paid')}
+                                  className="px-2.5 py-1 rounded-lg text-[9px] font-black uppercase transition-all whitespace-nowrap bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-600 hover:text-white">
+                                  💰 Bill Paid ✓
+                                </button>
+                                <button onClick={() => handleGenerateBill(ord)} disabled={busy}
+                                  className="text-[8px] font-bold uppercase tracking-widest text-slate-500 hover:text-slate-800 disabled:opacity-50">
+                                  {busy ? 'Sending…' : '↻ Resend bill'}
+                                </button>
+                              </>
+                            )}
+                            {billMsg?.id === id && (
+                              <span className={`text-[8px] font-bold text-right leading-tight max-w-[180px] ${billMsg.ok ? 'text-emerald-600' : 'text-amber-600'}`}>
+                                {billMsg.text}
+                              </span>
+                            )}
+                          </div>
+                        );
+                      }
                       // Dispatch gate: ONLY for delivery orders (pickup customers come themselves)
                       const isDispatchAction = nextSt === 'dispatched' && isDelivery;
                       const deliveryRec = ord.delivery || null;
@@ -8051,7 +8114,7 @@ const IngredientManager = ({ ingredients, updateIngredientStock }) => {
 };
 
 // ─── ORDER BOOKING (live orders panel + POS) ─────────────────────────────────
-const OrderBookingPanel = ({ orders, user, updateOrderStatus, confirmOrder, deleteOrder, waiterTableNumbers, liveDeliveries = [], focusOrder }) => {
+const OrderBookingPanel = ({ orders, user, updateOrderStatus, confirmOrder, deleteOrder, waiterTableNumbers, liveDeliveries = [], focusOrder, generateOrderBill }) => {
   // Augment each delivery order with its live delivery record for dispatch gating
   const ordersWithDelivery = React.useMemo(() => {
     if (!liveDeliveries.length) return orders;
@@ -8134,7 +8197,7 @@ const OrderBookingPanel = ({ orders, user, updateOrderStatus, confirmOrder, dele
             <p className="gl-muted" style={{ fontSize: 10, marginTop: 2 }}>
               {isDeliveryWaiter
                 ? 'Delivery orders: Start → Done → Dispatch → Paid. Pickup/Takeaway orders: Start → Done → Collected.'
-                : `You see and manage orders for your assigned tables only. Buttons on other-zone tables are locked.`}
+                : `You see and manage orders for your assigned tables only. Flow: Serve → Generate Bill → Bill Paid. Buttons on other-zone tables are locked.`}
             </p>
           </div>
           <div className={`ml-auto px-3 py-1.5 rounded-xl text-[10px] font-black uppercase border ${isDeliveryWaiter ? 'bg-blue-100 border-blue-200 text-blue-700' : 'bg-emerald-100 border-emerald-200 text-emerald-700'}`}>
@@ -8144,7 +8207,7 @@ const OrderBookingPanel = ({ orders, user, updateOrderStatus, confirmOrder, dele
       )}
 
       <div className="gl-panel" style={{ padding: 0, overflow: 'hidden' }}>
-        <OrderTable orders={filtered} user={user} onStatusUpdate={updateOrderStatus} onConfirmOrder={confirmOrder} onDelete={deleteOrder} statusColors={STATUS_COLORS} waiterTableNumbers={waiterTableNumbers} focusOrder={focusOrder} />
+        <OrderTable orders={filtered} user={user} onStatusUpdate={updateOrderStatus} onConfirmOrder={confirmOrder} onDelete={deleteOrder} statusColors={STATUS_COLORS} waiterTableNumbers={waiterTableNumbers} focusOrder={focusOrder} onGenerateBill={generateOrderBill} />
       </div>
     </div>
   );
@@ -11362,6 +11425,7 @@ const navigate = useNavigate();
     orders, menu, ingredients,
     updateOrderStatus: ctxUpdateStatus, deleteOrder,
     updateOrderEstimate: ctxUpdateEstimate,
+    generateOrderBill: ctxGenerateOrderBill,
     updateMenuStock, toggleMenuAvailability, updateIngredientStock,
     getFinancialMetrics, loadOrders,
   } = useOrders();
@@ -11505,6 +11569,14 @@ const navigate = useNavigate();
   // (state is patched optimistically by the orders context, no full refetch)
   const updateOrderEstimate = useCallback((id, delta) => ctxUpdateEstimate?.(id, delta), [ctxUpdateEstimate]);
 
+  // Generate the guest's bill on WhatsApp (CASH / UPI ID / QR buttons) after Serve
+  const generateOrderBill = useCallback(async (id) => {
+    if (!['owner', 'manager', 'waiter'].includes(user.role)) {
+      return { ok: false, sent: false, message: 'Only waiters, managers or owners can generate the bill.' };
+    }
+    return await ctxGenerateOrderBill(id);
+  }, [user.role, ctxGenerateOrderBill]);
+
   const isAdmin = ['owner', 'manager'].includes(user.role);
 
   // Wrap tab change to also clear staff profile view
@@ -11622,7 +11694,7 @@ const navigate = useNavigate();
             {activeTab === 'orders' && (
               <MotionDiv key="orders" initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0 }}>
                 <KitchenFlowBar orders={orders} />
-                <OrderBookingPanel orders={orders} user={user} updateOrderStatus={updateOrderStatus} confirmOrder={confirmOrder} deleteOrder={deleteOrder} waiterTableNumbers={waiterTableNumbers} liveDeliveries={liveDeliveries} focusOrder={orderFocus} />
+                <OrderBookingPanel orders={orders} user={user} updateOrderStatus={updateOrderStatus} confirmOrder={confirmOrder} deleteOrder={deleteOrder} waiterTableNumbers={waiterTableNumbers} liveDeliveries={liveDeliveries} focusOrder={orderFocus} generateOrderBill={generateOrderBill} />
               </MotionDiv>
             )}
 

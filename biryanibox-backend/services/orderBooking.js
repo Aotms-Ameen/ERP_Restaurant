@@ -968,6 +968,331 @@ const sendKitchenConfirmation = async ({ order, items = [], removedItems = [], e
   };
 };
 
+// ── Bill hand-off ───────────────────────────────────────────────────────────
+// Once the waiter has served the table, the guest gets the itemised bill on
+// WhatsApp with three reply buttons underneath it — CASH, UPI ID and QR. Tap
+// answers come back through the webhook (handleBillTap) and never need the bot
+// flow: the button id carries both the payment option and the order.
+
+const RESTAURANT_NAME = process.env.BILL_RESTAURANT_NAME || 'Biryani Box';
+
+const billUpi = () => ({
+  id: String(process.env.BILL_UPI_ID || process.env.UPI_ID || 'biryanibox@upi').trim(),
+  name: String(process.env.BILL_UPI_NAME || RESTAURANT_NAME).trim(),
+});
+
+/** The bill the guest reads on WhatsApp: itemised lines and the final total. */
+const composeBillText = ({ order, items = [] }) => {
+  const priced = pricedLines(items);
+  const orderNumber = String(order?.order_number || '').trim();
+  const orderType = String(order?.order_type || '').trim();
+  const where = [ORDER_LABEL[orderType] ?? orderType, tableLabelOf(order?.table_number)]
+    .filter(Boolean)
+    .join(' · ');
+
+  const parts = [`🧾 *${RESTAURANT_NAME}* — BILL`];
+  if (orderNumber) parts.push(`Order #${orderNumber}`);
+  if (where) parts.push(where);
+  parts.push('────────────────');
+
+  for (const item of priced) {
+    parts.push(`${item.name} × ${item.quantity} — ${RUPEES.format(item.line_total)}`);
+  }
+
+  const subtotal = Number(order?.subtotal) || priced.reduce((sum, item) => sum + item.line_total, 0);
+  const coupon = money(order?.coupon_discount);
+  const gift = money(order?.gift_card_discount);
+  const tier = money(order?.tier_discount);
+  const deliveryFee = money(order?.delivery_fee);
+  const total = money(order?.total) || Math.max(0, subtotal - coupon - gift - tier + deliveryFee);
+
+  parts.push('────────────────');
+  if (coupon > 0 || gift > 0 || tier > 0 || deliveryFee > 0) {
+    parts.push(`Subtotal: ${RUPEES.format(subtotal)}`);
+    if (coupon > 0) parts.push(`Coupon discount: -${RUPEES.format(coupon)}`);
+    if (gift > 0) parts.push(`Gift card: -${RUPEES.format(gift)}`);
+    if (tier > 0) parts.push(`Discount: -${RUPEES.format(tier)}`);
+    if (deliveryFee > 0) parts.push(`Delivery fee: ${RUPEES.format(deliveryFee)}`);
+  }
+  parts.push(`*TOTAL: ${RUPEES.format(total)}*`);
+  parts.push('', 'Choose a payment option below 👇');
+
+  return clipBody(parts.join('\n'));
+};
+
+/**
+ * Sends the guest their bill on WhatsApp as an interactive message with three
+ * payment buttons under it: CASH, UPI ID and QR. Returns the same delivery
+ * verdict shape as the confirmation copy.
+ */
+const sendOrderBill = async ({ order, items = null } = {}) => {
+  if (!order) return { sent: false, reason: 'no-order' };
+
+  const contactInfo = await resolveOrderContact(order);
+  const phone = withCountry(normaliseWaId(contactInfo.phone));
+  if (!phone) return { sent: false, reason: 'no-phone' };
+
+  const billItems = Array.isArray(items) && items.length ? items : (order.items || []);
+  const body = composeBillText({ order, items: billItems });
+  const priced = pricedLines(billItems);
+  const total = money(order.total);
+
+  const contact = await upsertContact({ phone, name: contactInfo.name, email: contactInfo.email });
+  if (!contact) return { sent: false, reason: 'error', error: 'The lead could not be stored' };
+
+  let conversation = await prisma.whatsAppConversation.findFirst({
+    where: { contact_id: contact.id, status: 'open' },
+    orderBy: { last_message_at: 'desc' },
+  });
+  if (!conversation) conversation = await prisma.whatsAppConversation.create({ data: { contact_id: contact.id } });
+
+  const payload = {
+    source: 'order-bill',
+    order_id: String(order.id),
+    order_number: order.order_number || null,
+    table_number: order.table_number || null,
+    order_type: order.order_type || null,
+    items: priced,
+    total,
+    customer_name: contactInfo.name || null,
+  };
+
+  // A team copy in the thread so the inbox shows the bill even when the
+  // free-form window is closed and Meta refuses the send.
+  const note = await prisma.whatsAppMessage.create({
+    data: {
+      conversation_id: conversation.id,
+      direction: 'out',
+      message_type: 'note',
+      kind: 'note',
+      status: 'sent',
+      meta_id: null,
+      body,
+      payload,
+    },
+  });
+  await prisma.whatsAppConversation.update({
+    where: { id: conversation.id },
+    data: { last_message_at: note.created_at, status: 'open' },
+  });
+
+  const lastInbound = await prisma.whatsAppMessage.findFirst({
+    where: { direction: 'in', conversation: { is: { contact_id: contact.id } } },
+    orderBy: { created_at: 'desc' },
+    select: { created_at: true },
+  });
+  if (!lastInbound || Date.now() - lastInbound.created_at.getTime() > WINDOW_MS) {
+    const delivery = { sent: false, reason: 'outside-24h' };
+    await prisma.whatsAppMessage.update({
+      where: { id: note.id },
+      data: { payload: { ...payload, delivery } },
+    }).catch(() => {});
+    return delivery;
+  }
+
+  const account = await wa.getAccount();
+  if (!wa.canSend(account)) return { sent: false, reason: 'cannot-send' };
+
+  const interactive = {
+    type: 'button',
+    body: { text: body },
+    action: {
+      buttons: [
+        { type: 'reply', reply: { id: `bill_cash_${order.id}`, title: 'CASH' } },
+        { type: 'reply', reply: { id: `bill_upi_${order.id}`, title: 'UPI ID' } },
+        { type: 'reply', reply: { id: `bill_qr_${order.id}`, title: 'QR' } },
+      ],
+    },
+  };
+
+  let outcome;
+  try {
+    outcome = await botFlowService.sendInteractiveMessage({
+      account,
+      contact,
+      conversation,
+      body,
+      interactive,
+      payload: { ...payload, note_id: note.id, bill: true },
+    });
+  } catch (err) {
+    outcome = { status: 'failed', error: String(err?.message || 'Could not send') };
+  }
+
+  const delivery = outcome.status === 'sent'
+    ? { sent: true, meta_id: outcome.metaId }
+    : { sent: false, reason: 'refused', error: outcome.error ?? null };
+
+  try {
+    await prisma.whatsAppMessage.update({
+      where: { id: note.id },
+      data: { payload: { ...payload, delivery } },
+    });
+  } catch (err) {
+    console.error('[Leads] the bill stamp was not written:', err.message);
+  }
+
+  try { inboxBus.publish(conversation.id); } catch { /* nobody listening */ }
+
+  return delivery;
+};
+
+/**
+ * A tap on one of the three payment buttons sent under the bill. Answers the
+ * guest right away and returns true so the bot/assistant does not also answer.
+ */
+const handleBillTap = async ({ account, contact, conversation, row } = {}) => {
+  const tapId = String(row?.payload?.tap?.id || '');
+  const match = tapId.match(/^bill_(cash|upi|qr)_(.+)$/);
+  if (!match) return false;
+  if (!contact || !conversation) return false;
+
+  const [, option, orderId] = match;
+  const acct = account || await wa.getAccount();
+  if (!wa.canSend(acct)) return true; // nothing we can send — swallow the tap
+
+  const sendText = (text) => botFlowService.sendLine({
+    account: acct,
+    contact,
+    conversation,
+    text,
+    payload: { source: 'order-bill-tap', order_id: orderId, option },
+  });
+
+  let order = null;
+  try {
+    order = await prisma.order.findUnique({
+      where: { id: orderId },
+      include: { items: true },
+    });
+  } catch { order = null; }
+
+  if (!order) {
+    await sendText('Sorry, we could not find that bill. Please ask your server for help.');
+    return true;
+  }
+
+  const total = money(order.total)
+    || pricedLines(order.items || []).reduce((sum, item) => sum + item.line_total, 0);
+  const orderNumber = order.order_number || order.id;
+  const { id: upiId, name: upiName } = billUpi();
+
+  if (option === 'cash') {
+    await sendText([
+      '💵 *CASH payment*',
+      `Order #${orderNumber}`,
+      `Amount: ${RUPEES.format(total)}`,
+      '',
+      `Please hand ${RUPEES.format(total)} in cash to your server. Thank you!`,
+    ].join('\n'));
+    return true;
+  }
+
+  if (option === 'upi') {
+    await sendText([
+      '💳 *UPI payment*',
+      `Order #${orderNumber}`,
+      `Amount: ${RUPEES.format(total)}`,
+      '',
+      `UPI ID: *${upiId}*`,
+      `Pay to: ${upiName}`,
+      '',
+      'After paying, please show the payment confirmation to your server. Thank you!',
+    ].join('\n'));
+    return true;
+  }
+
+  // QR: a scannable UPI code for this exact amount and order.
+  const upiUri = `upi://pay?pa=${encodeURIComponent(upiId)}&pn=${encodeURIComponent(upiName)}&am=${Number(total) || 0}&cu=INR&tn=${encodeURIComponent(`Order ${orderNumber}`)}`;
+  const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=500x500&margin=10&data=${encodeURIComponent(upiUri)}`;
+  const caption = `📱 *Scan to pay ${RUPEES.format(total)}* for Order #${orderNumber}\nUPI ID: ${upiId}\n\nAfter paying, please show the payment confirmation to your server.`;
+
+  let outcome;
+  try {
+    outcome = await botFlowService.sendLinkedFile({
+      account: acct,
+      contact,
+      conversation,
+      type: 'image',
+      link: qrUrl,
+      caption,
+      payload: { source: 'order-bill-tap', order_id: orderId, option, upi: upiUri },
+    });
+  } catch (err) {
+    outcome = { status: 'failed', error: String(err?.message || 'Could not send') };
+  }
+
+  if (outcome?.status !== 'sent') {
+    // Fall back to a text message when the image cannot be fetched/delivered.
+    await sendText([
+      `📱 *UPI QR / link* — Order #${orderNumber}`,
+      `Amount: ${RUPEES.format(total)}`,
+      `UPI ID: *${upiId}*`,
+      `UPI link: ${upiUri}`,
+      '',
+      'After paying, please show the payment confirmation to your server.',
+    ].join('\n'));
+  }
+  return true;
+};
+
+/**
+ * The thank-you after the bill is settled (status "paid"). Goes out on
+ * WhatsApp while the 24-hour window is open; skipped (not failed loudly) when
+ * it has closed, because Meta refuses free-form copy after that.
+ */
+const sendThankYouToCustomer = async ({ order } = {}) => {
+  if (!order) return { sent: false, reason: 'no-order' };
+
+  const contactInfo = await resolveOrderContact(order);
+  const phone = withCountry(normaliseWaId(contactInfo.phone));
+  if (!phone) return { sent: false, reason: 'no-phone' };
+
+  const contact = await upsertContact({ phone, name: contactInfo.name, email: contactInfo.email });
+  if (!contact) return { sent: false, reason: 'error', error: 'The lead could not be stored' };
+
+  let conversation = await prisma.whatsAppConversation.findFirst({
+    where: { contact_id: contact.id, status: 'open' },
+    orderBy: { last_message_at: 'desc' },
+  });
+  if (!conversation) conversation = await prisma.whatsAppConversation.create({ data: { contact_id: contact.id } });
+
+  const lastInbound = await prisma.whatsAppMessage.findFirst({
+    where: { direction: 'in', conversation: { is: { contact_id: contact.id } } },
+    orderBy: { created_at: 'desc' },
+    select: { created_at: true },
+  });
+  if (!lastInbound || Date.now() - lastInbound.created_at.getTime() > WINDOW_MS) {
+    return { sent: false, reason: 'outside-24h' };
+  }
+
+  const account = await wa.getAccount();
+  if (!wa.canSend(account)) return { sent: false, reason: 'cannot-send' };
+
+  const name = contactInfo.name ? `, ${contactInfo.name}` : '';
+  const total = money(order.total);
+  const text = [
+    `🙏 *Thank you for visiting ${RESTAURANT_NAME}${name}!*`,
+    '',
+    `Your bill${order.order_number ? ` for Order #${order.order_number}` : ''} of ${RUPEES.format(total)} is settled.`,
+    'We hope you enjoyed your meal — please visit us again soon! 🍛',
+  ].join('\n');
+
+  const outcome = await botFlowService.sendLine({
+    account,
+    contact,
+    conversation,
+    text,
+    payload: { source: 'order-thankyou', order_id: String(order.id), order_number: order.order_number || null },
+  });
+
+  try { inboxBus.publish(conversation.id); } catch { /* nobody listening */ }
+
+  return outcome.status === 'sent'
+    ? { sent: true, meta_id: outcome.metaId }
+    : { sent: false, reason: 'refused', error: outcome.error ?? null };
+};
+
 /**
  * Records an order on the Leads side: the lead, the chat session and the
  * priced note the team sees. The customer's WhatsApp update is not sent here —
@@ -1109,9 +1434,13 @@ module.exports = {
   BookingError,
   recordOrderBooking,
   sendKitchenConfirmation,
+  sendOrderBill,
+  handleBillTap,
+  sendThankYouToCustomer,
   composeNote,
   composeAddonNote,
   composeConfirmNote,
+  composeBillText,
   addItemsMenuUrl,
   pricedLines,
   withCountry,

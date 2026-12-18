@@ -24,6 +24,7 @@ const leadService = require('../services/whatsappLeads');
 const botFlow = require('../services/botFlow');
 const botFlowService = require('../services/whatsappBotFlow');
 const aiAgent = require('../services/aiAgent');
+const orderBooking = require('../services/orderBooking');
 const templateLibrary = require('../services/whatsappTemplateLibrary');
 const templateMedia = require('../services/whatsappTemplateMedia');
 const templateSend = require('../services/whatsappTemplateSend');
@@ -710,6 +711,10 @@ router.post('/webhook', async (req, res) => {
           announce(recorded.conversation.id);
 
           try {
+            // The bill's CASH / UPI ID / QR buttons are answered here so the
+            // generic bot/assistant never talks over the payment choice.
+            const handledBillTap = await orderBooking.handleBillTap({ account, ...recorded });
+            if (handledBillTap) continue;
             await autoReply(recorded);
           } catch (err) {
             // A reply failure must not make Meta retry a message already stored.

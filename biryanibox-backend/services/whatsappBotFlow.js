@@ -195,19 +195,21 @@ const sendInteractiveMessage = async ({ account, contact, conversation, interact
   return outcome;
 };
 
-const sendLinkedFile = async ({ account, contact, conversation, type, link, name }) => {
+const sendLinkedFile = async ({ account, contact, conversation, type, link, name, caption = '', payload = null }) => {
   const outcome = await attempt(() => wa.sendLinkMedia(account, contact.phone, {
     type,
     link,
     filename: name,
+    caption,
   }));
   await record(conversation.id, {
-    body: name || '',
+    body: caption || name || '',
     message_type: 'media',
     kind: type,
     status: outcome.status,
     error: outcome.error,
     meta_id: outcome.metaId,
+    ...(payload ? { payload } : {}),
   });
   return outcome;
 };
@@ -310,5 +312,6 @@ module.exports = {
   perform,
   sendLine,
   sendInteractiveMessage,
+  sendLinkedFile,
   sendCard,
 };

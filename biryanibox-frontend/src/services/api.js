@@ -182,6 +182,8 @@ export const ordersAPI = {
   }),
   // Chef prep-time nudge while cooking — body: { delta: -10|10 } or { minutes }
   setEstimate:   (id, body)          => request(`/orders/${id}/estimate`, { method: 'PATCH', body: JSON.stringify(body) }),
+  // After serving: send the itemised bill on WhatsApp with CASH / UPI ID / QR buttons
+  generateBill:  (id)                => request(`/orders/${id}/bill`,     { method: 'POST' }),
   confirmOrder:  (id, action)        => request(`/orders/${id}/confirm`, { method: 'PATCH', body: JSON.stringify({ action }) }),
   rate:          (id, body)          => request(`/orders/${id}/rating`,  { method: 'PATCH', body: JSON.stringify(body) }),
   delete:        (id)                => request(`/orders/${id}`,         { method: 'DELETE' }),
@@ -495,6 +497,7 @@ export const normalizeOrder = (order) => ({
   estimated_cooking_minutes: order.estimated_cooking_minutes || 20,
   served_at:                 order.served_at,
   paid_at:                   order.paid_at,
+  bill_sent_at:              order.bill_sent_at || null,
   rating:                    order.rating || 0,
   feedback:                  order.feedback || '',
   // Money breakdown for the order detail card

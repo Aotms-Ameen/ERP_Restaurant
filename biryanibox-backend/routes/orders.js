@@ -1439,6 +1439,89 @@ router.post('/:id/cancel', optionalProtect, async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+// ── POST /api/orders/:id/bill — Generate the guest's bill on WhatsApp ─────
+// After the waiter marks the order SERVED, the next step is the bill: the
+// itemised bill goes to the guest's WhatsApp with three payment buttons under
+// it (CASH · UPI ID · QR). The order gets bill_sent_at so the ticket's next
+// action becomes "Bill Paid".
+router.post('/:id/bill', protect, requireCheckIn, authorize('owner', 'manager', 'waiter'), async (req, res, next) => {
+  try {
+    const order = await prisma.order.findUnique({
+      where: { id: req.params.id },
+      include: { items: true },
+    });
+    if (!order) return res.status(404).json({ success: false, message: 'Order not found' });
+
+    if (order.status === 'cancelled') {
+      return res.status(409).json({ success: false, message: 'This order was cancelled — no bill to generate.' });
+    }
+    if (order.status === 'paid') {
+      return res.status(409).json({ success: false, message: 'This order is already paid.' });
+    }
+    if (order.status !== 'served') {
+      return res.status(400).json({ success: false, message: 'The bill can be generated once the order is served.' });
+    }
+
+    // Waiters may only bill tables in their own zone (same rule as status changes).
+    if (req.user.role === 'waiter') {
+      const waiterTables = await prisma.restaurantTable.findMany({
+        where: { waiter_id: req.user.id, is_active: true },
+        select: { table_number: true },
+      });
+      const waiterTableNums = waiterTables.map(t => t.table_number);
+      const rawTable = String(order.table_number || '');
+      const match = rawTable.match(/\d+/);
+      const orderTableNum = match ? parseInt(match[0]) : NaN;
+      if (waiterTableNums.length > 0 && (isNaN(orderTableNum) || !waiterTableNums.includes(orderTableNum))) {
+        return res.status(403).json({
+          success: false,
+          message: `Table ${order.table_number} is not in your zone. You manage: ${waiterTableNums.map(n => `Table ${n}`).join(', ')}.`,
+        });
+      }
+    }
+
+    const items = (order.items || []).map((item) => ({
+      ...item,
+      line_total: round2((Number(item.unit_price) || 0) * (Number(item.quantity) || 1)),
+    }));
+
+    let delivery;
+    try {
+      delivery = await orderBooking.sendOrderBill({ order: { ...order, items }, items });
+    } catch (err) {
+      console.error('[Orders] Bill WhatsApp failed:', err?.message || err);
+      delivery = { sent: false, reason: 'error', error: String(err?.message || 'Could not send') };
+    }
+
+    const billAt = new Date();
+    const updated = await prisma.order.update({
+      where: { id: order.id },
+      data: { bill_sent_at: billAt },
+      include: { waiter: STAFF_NAME, chef: STAFF_NAME, servedBy: STAFF_NAME, items: true },
+    });
+
+    const sent = Boolean(delivery?.sent);
+    const message = sent
+      ? 'Bill sent on WhatsApp — CASH · UPI ID · QR buttons included.'
+      : delivery?.reason === 'no-phone'
+        ? 'Bill generated, but this order has no customer phone number for WhatsApp.'
+        : delivery?.reason === 'outside-24h'
+          ? 'Bill generated, but WhatsApp can only message a guest who has messaged in the last 24 hours.'
+          : `Bill generated, but WhatsApp delivery failed${delivery?.error ? `: ${delivery.error}` : ''}`;
+
+    res.json({
+      success: true,
+      message,
+      data: {
+        ...foldRelations(updated, ORDER_STAFF_RELATIONS),
+        items: withIds(updated.items || []),
+        bill_sent_at: billAt,
+        delivery,
+      },
+    });
+  } catch (err) { next(err); }
+});
+
 // ── PATCH /api/orders/:id/confirm — Accept or Reject a dine-in order ──────
 router.patch('/:id/confirm', protect, requireCheckIn, authorize('owner', 'manager', 'waiter'), async (req, res, next) => {
   try {
@@ -1814,6 +1897,13 @@ router.patch('/:id/status', protect, requireCheckIn, async (req, res, next) => {
         data: { loyalty_points: { increment: totalPts } },
       });
       await prisma.loyaltyTransaction.create({ data: { user_id: updated.customer_id, order_id: updated.id, type: 'earn', points: totalPts, description: `Points for order #${updated.order_number}` } });
+    }
+
+    // ── Customer WhatsApp: bill settled — thank-you & please visit again ────
+    if (status === 'paid') {
+      orderBooking.sendThankYouToCustomer({ order: updated }).catch((err) => {
+        console.error('[Orders] The thank-you message was not sent:', err?.message || err);
+      });
     }
 
     // ── Create Delivery record when chef starts COOKING (new flow) ──────────

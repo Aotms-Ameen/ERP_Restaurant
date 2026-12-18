@@ -159,6 +159,23 @@ router.post('/', protect, async (req, res, next) => {
     // ── 5. Final total ─────────────────────────────────────────────────────
     const finalTotal = +Math.max(0, subtotal - giftCardUsed - couponDiscount + deliveryFee).toFixed(2);
 
+    // Delivery is prepaid online only: no Cash on delivery, and the order stays
+    // awaiting_payment until the gateway confirms it. payments/verify then calls
+    // promotePaidDeliveryOrder, which deducts stock, notifies the kitchen and
+    // records the booking — only then is the order actually placed.
+    const isDeliveryOrder = order_type === 'delivery';
+    const deliveryNeedsPayment = isDeliveryOrder && finalTotal > 0;
+    if (deliveryNeedsPayment) {
+      const requested = String(payment_method || '').trim().toLowerCase();
+      if (!requested || requested === 'cash') {
+        return res.status(400).json({
+          success: false,
+          code: 'DELIVERY_PAYMENT_REQUIRED',
+          message: 'Online payment is required to place a delivery order. Please pay by Card or UPI.',
+        });
+      }
+    }
+
     // ── 6. Stock check ─────────────────────────────────────────────────────
     for (const ci of cartItems) {
       const recipes = await prisma.menuRecipe.findMany({
@@ -173,7 +190,7 @@ router.post('/', protect, async (req, res, next) => {
     }
 
     // ── 7. Determine payment method ────────────────────────────────────────
-    let finalPaymentMethod = payment_method || 'cash';
+    let finalPaymentMethod = String(payment_method || '').trim().toLowerCase() || 'cash';
     if (giftCardUsed > 0 && couponDiscount > 0) finalPaymentMethod = 'mixed';
     else if (giftCardUsed > 0) finalPaymentMethod = 'gift_card';
 
@@ -183,7 +200,10 @@ router.post('/', protect, async (req, res, next) => {
     // and ingredients are all Prisma models now, so they share one transaction.
     // Gift cards and loyalty transactions stay outside it because they are still
     // Mongoose and cannot enlist.
-    const points = Math.floor(finalTotal);
+    // A delivery order is only placed after its online payment is confirmed, so
+    // stock, loyalty points and the order_count bump happen in
+    // promotePaidDeliveryOrder when /api/payments/verify succeeds.
+    const points = deliveryNeedsPayment ? 0 : Math.floor(finalTotal);
 
     let order;
     try {
@@ -212,12 +232,15 @@ router.post('/', protect, async (req, res, next) => {
             total:              finalTotal,               // ← CORRECT final amount
             coupon_code:        couponDiscount > 0 ? (coupon_code || null) : null,
             gift_card_code:     giftCardUsed > 0 ? gift_card_code : null,
-            status:             'pending',
+            status:             deliveryNeedsPayment ? 'awaiting_payment' : 'pending',
             order_type:         order_type || 'dine-in',
             payment_method:     finalPaymentMethod,
             // Cash settles at the counter; card/UPI stay unpaid until the
             // gateway signature is confirmed by /api/payments/verify.
-            payment_status:     finalPaymentMethod === 'cash' ? 'cod' : 'unpaid',
+            // Delivery is always prepaid online (no COD).
+            payment_status:     isDeliveryOrder
+                                  ? (deliveryNeedsPayment ? 'unpaid' : 'paid')
+                                  : (finalPaymentMethod === 'cash' ? 'cod' : 'unpaid'),
             delivery_address:   order_type === 'delivery' ? delivery_address : null,
             delivery_notes:     order_type === 'delivery' ? (delivery_notes || '') : null,
             knock_bell:         order_type === 'delivery' ? (knock_bell !== false) : undefined,
@@ -240,25 +263,30 @@ router.post('/', protect, async (req, res, next) => {
 
         // ── Deduct ingredient stock ─────────────────────────────────────────
         // Inside the transaction: Mongo used a separate $inc, so a failure could
-        // save the order without ever touching stock.
-        for (const ci of cartItems) {
-          const recipes = await tx.menuRecipe.findMany({ where: { menu_item_id: ci.menuItem.id } });
-          for (const r of recipes) {
-            await tx.ingredient.update({
-              where: { id: r.ingredient_id },
-              data: { stock: { decrement: r.qty_per_serving * ci.quantity } },
-            });
+        // save the order without ever touching stock. A prepaid delivery order
+        // deducts stock when its payment is confirmed instead.
+        if (!deliveryNeedsPayment) {
+          for (const ci of cartItems) {
+            const recipes = await tx.menuRecipe.findMany({ where: { menu_item_id: ci.menuItem.id } });
+            for (const r of recipes) {
+              await tx.ingredient.update({
+                where: { id: r.ingredient_id },
+                data: { stock: { decrement: r.qty_per_serving * ci.quantity } },
+              });
+            }
           }
         }
 
         // ── 11. Award loyalty points (based on final amount paid, not subtotal) ─
-        await tx.user.update({
-          where: { id: req.user.id },
-          data: {
-            loyalty_points: { increment: points },
-            order_count:    { increment: 1 },
-          },
-        });
+        if (points > 0) {
+          await tx.user.update({
+            where: { id: req.user.id },
+            data: {
+              loyalty_points: { increment: points },
+              order_count:    { increment: 1 },
+            },
+          });
+        }
 
         return created;
       });
@@ -291,19 +319,23 @@ router.post('/', protect, async (req, res, next) => {
       });
     }
 
-    await prisma.loyaltyTransaction.create({
-      data: {
-        user_id:     req.user.id,
-        order_id:    order.id,
-        type:        'earn',
-        points,
-        description: `Points for order #${order.order_number}`,
-      },
-    });
+    if (points > 0) {
+      await prisma.loyaltyTransaction.create({
+        data: {
+          user_id:     req.user.id,
+          order_id:    order.id,
+          type:        'earn',
+          points,
+          description: `Points for order #${order.order_number}`,
+        },
+      });
+    }
 
     // ── 12. Auto-create delivery record ────────────────────────────────────
+    // A prepaid delivery order only gets its delivery row once the chef marks
+    // cooking done (orders.js), just like the main cart checkout.
     let deliveryRecord = null;
-    if (order_type === 'delivery') {
+    if (order_type === 'delivery' && !deliveryNeedsPayment) {
       const customer = await prisma.user.findUnique({
         where: { id: req.user.id },
         select: { name: true, phone: true },
@@ -331,7 +363,10 @@ router.post('/', protect, async (req, res, next) => {
       data: {
         order:                 withId(order),
         delivery:              deliveryRecord,
-        message:               'Order placed successfully',
+        message:               deliveryNeedsPayment
+                                 ? 'Order reserved — complete payment to confirm it'
+                                 : 'Order placed successfully',
+        awaiting_payment:      deliveryNeedsPayment,
         loyalty_points_earned: points,
         delivery_fee:          deliveryFee,
         // Discount summary for frontend confirmation screen

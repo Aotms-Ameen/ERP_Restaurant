@@ -1441,7 +1441,19 @@ const sendThankYouToCustomer = async ({ order } = {}) => {
 
   const name = contactInfo.name ? `, ${contactInfo.name}` : '';
   const total = money(order.total);
-  const text = isTakeawayType(order.order_type)
+  const isDelivery = String(order.order_type || '').toLowerCase() === 'delivery';
+  const text = isDelivery
+    ? [
+        `🙏 *Thank you for choosing ${RESTAURANT_NAME}${name}!*`,
+        '',
+        `Your delivery order${order.order_number ? ` #${order.order_number}` : ''} of ${RUPEES.format(total)} has been delivered.`,
+        'We hope you enjoyed your meal! 🍛',
+        '',
+        '⭐ *Share your review*',
+        'Please reply with your rating (1–5) and a short review — your feedback helps us serve you better.',
+        'We look forward to serving you again soon!',
+      ].join('\n')
+    : isTakeawayType(order.order_type)
     ? [
         `🙏 *Thank you for choosing ${RESTAURANT_NAME}${name}!*`,
         '',
@@ -1578,6 +1590,134 @@ const sendTakeawayReadyToCustomer = async ({ order, items = null } = {}) => {
   try { inboxBus.publish(conversation.id); } catch { /* nobody listening */ }
 
   return delivery;
+};
+
+/**
+ * Sent when the rider picks up a delivery order: the customer is told their
+ * order has started, who is bringing it and how to follow the rider's live
+ * location. Follows the same 24-hour window rule as the other customer updates
+ * (free-form only while the window is open); the team copy is still written to
+ * the thread so the inbox shows what the guest was sent.
+ */
+const sendOrderStartedToCustomer = async ({ order, delivery = null, rider = null } = {}) => {
+  if (!order) return { sent: false, reason: 'no-order' };
+
+  const contactInfo = await resolveOrderContact(order);
+  const phone = withCountry(normaliseWaId(contactInfo.phone));
+  if (!phone) return { sent: false, reason: 'no-phone' };
+
+  const contact = await upsertContact({ phone, name: contactInfo.name, email: contactInfo.email });
+  if (!contact) return { sent: false, reason: 'error', error: 'The lead could not be stored' };
+
+  let conversation = await prisma.whatsAppConversation.findFirst({
+    where: { contact_id: contact.id, status: 'open' },
+    orderBy: { last_message_at: 'desc' },
+  });
+  if (!conversation) conversation = await prisma.whatsAppConversation.create({ data: { contact_id: contact.id } });
+
+  const orderNumber = order.order_number || order.id;
+  const riderName = String(rider?.name || '').trim();
+  const riderPhone = String(rider?.phone || '').trim();
+
+  // Rider's live position: stored lat/lng first, else a "lat,lng" string.
+  const toCoordinate = (value) => {
+    if (value === null || value === undefined || value === '') return NaN;
+    const num = Number(value);
+    return Number.isFinite(num) ? num : NaN;
+  };
+  let lat = toCoordinate(delivery?.rider_lat);
+  let lng = toCoordinate(delivery?.rider_lng);
+  if (!(Number.isFinite(lat) && Number.isFinite(lng)) && typeof delivery?.current_location === 'string') {
+    const match = delivery.current_location.match(/^\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*$/);
+    if (match) { lat = Number(match[1]); lng = Number(match[2]); }
+  }
+  const liveLocationUrl = (Number.isFinite(lat) && Number.isFinite(lng))
+    ? `https://www.google.com/maps?q=${lat},${lng}`
+    : null;
+
+  const parts = [
+    contactInfo.name
+      ? `🛵 *${contactInfo.name}, your order has started!*`
+      : '🛵 *Your order has started!*',
+    `Order #${orderNumber} is picked up and on the way to you.`,
+  ];
+  if (riderName || riderPhone) {
+    parts.push('', `Rider: ${[riderName, riderPhone].filter(Boolean).join(' · ')}`);
+  }
+  if (liveLocationUrl) {
+    parts.push(`📍 Live location: ${liveLocationUrl}`);
+  } else {
+    parts.push('📍 Live location: your rider will share it shortly.');
+  }
+  parts.push('', `Thank you for ordering from ${RESTAURANT_NAME}!`);
+
+  const text = parts.join('\n');
+  const payload = {
+    source: 'delivery-started',
+    order_id: String(order.id),
+    order_number: order.order_number || null,
+    customer_name: contactInfo.name || null,
+    rider_name: riderName || null,
+    live_location: liveLocationUrl,
+  };
+
+  const note = await prisma.whatsAppMessage.create({
+    data: {
+      conversation_id: conversation.id,
+      direction: 'out',
+      message_type: 'note',
+      kind: 'note',
+      status: 'sent',
+      meta_id: null,
+      body: text,
+      payload,
+    },
+  });
+  await prisma.whatsAppConversation.update({
+    where: { id: conversation.id },
+    data: { last_message_at: note.created_at, status: 'open' },
+  }).catch(() => {});
+
+  const lastInbound = await prisma.whatsAppMessage.findFirst({
+    where: { direction: 'in', conversation: { is: { contact_id: contact.id } } },
+    orderBy: { created_at: 'desc' },
+    select: { created_at: true },
+  });
+  if (!lastInbound || Date.now() - lastInbound.created_at.getTime() > WINDOW_MS) {
+    const result = { sent: false, reason: 'outside-24h' };
+    await prisma.whatsAppMessage.update({
+      where: { id: note.id },
+      data: { payload: { ...payload, delivery: result } },
+    }).catch(() => {});
+    try { inboxBus.publish(conversation.id); } catch { /* nobody listening */ }
+    return result;
+  }
+
+  const account = await wa.getAccount();
+  if (!wa.canSend(account)) return { sent: false, reason: 'cannot-send' };
+
+  const outcome = await botFlowService.sendLine({
+    account,
+    contact,
+    conversation,
+    text,
+    payload: { ...payload, note_id: note.id },
+  });
+
+  const result = outcome.status === 'sent'
+    ? { sent: true, meta_id: outcome.metaId }
+    : { sent: false, reason: 'refused', error: outcome.error ?? null };
+  try {
+    await prisma.whatsAppMessage.update({
+      where: { id: note.id },
+      data: { payload: { ...payload, delivery: result } },
+    });
+  } catch (err) {
+    console.error('[Leads] the delivery-started stamp was not written:', err.message);
+  }
+  try { inboxBus.publish(conversation.id); } catch { /* nobody listening */ }
+
+  return result;
 };
 
 /**
@@ -1722,6 +1862,7 @@ module.exports = {
   recordOrderBooking,
   sendKitchenConfirmation,
   sendTakeawayReadyToCustomer,
+  sendOrderStartedToCustomer,
   sendOrderBill,
   handleBillTap,
   sendThankYouToCustomer,

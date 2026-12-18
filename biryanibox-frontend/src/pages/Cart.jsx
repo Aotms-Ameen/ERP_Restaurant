@@ -787,16 +787,27 @@ const ORDER_TYPE_STYLES = {
   delivery: { label: '🚗 Delivery',  bg: 'bg-blue-500/20',   border: 'border-blue-500/40',   text: 'text-blue-300'   },
 };
 
-const OrderSuccessBanner = ({ orderNum, orderType = 'dinein', knockBell = true, order, onTrack, onAddItems, payment, paying, onPay, onOrderChanged }) => {
+const OrderSuccessBanner = ({ orderNum, orderType = 'dinein', knockBell = true, order, onTrack, onAddItems, payment, paying, onPay, onOrderChanged, awaitingPayment = false }) => {
   const typeStyle = ORDER_TYPE_STYLES[orderType] || ORDER_TYPE_STYLES.dinein;
   return (
   <motion.div initial={{ opacity: 0, y: -20 }} animate={{ opacity: 1, y: 0 }}
-    className="bg-green-500/10 border border-green-500/30 rounded-3xl p-8 text-center space-y-4">
+    className={`rounded-3xl p-8 text-center space-y-4 border ${awaitingPayment ? 'bg-amber-500/10 border-amber-500/30' : 'bg-green-500/10 border-green-500/30'}`}>
     <motion.div initial={{ scale: 0 }} animate={{ scale: 1 }} transition={{ type: 'spring', delay: 0.2 }}>
-      <CheckCircle size={56} className="mx-auto text-green-400" />
+      {awaitingPayment
+        ? <CreditCard size={56} className="mx-auto text-amber-400" />
+        : <CheckCircle size={56} className="mx-auto text-green-400" />}
     </motion.div>
-    <h2 className="text-2xl font-black text-white">Order Placed Successfully!</h2>
-    <p className="text-white/60">Your order <span className="text-primary font-black">#{orderNum}</span> is confirmed and is being processed.</p>
+    {awaitingPayment ? (
+      <>
+        <h2 className="text-2xl font-black text-white">Complete Payment to Place Your Order</h2>
+        <p className="text-white/60">Your delivery order <span className="text-primary font-black">#{orderNum}</span> is reserved. It will be sent to the kitchen only after your payment is confirmed.</p>
+      </>
+    ) : (
+      <>
+        <h2 className="text-2xl font-black text-white">Order Placed Successfully!</h2>
+        <p className="text-white/60">Your order <span className="text-primary font-black">#{orderNum}</span> is confirmed and is being processed.</p>
+      </>
+    )}
 
     {/* Order type color badge */}
     <div className="flex justify-center">
@@ -814,7 +825,7 @@ const OrderSuccessBanner = ({ orderNum, orderType = 'dinein', knockBell = true, 
 
     {/* No ETA clock on the just-placed banner — the live countdown lives on the
         tracker. Here only the 2-minute change / cancel window is shown. */}
-    {order && <CancelWindow order={order} onDone={onOrderChanged} className="text-left" />}
+    {order && !awaitingPayment && <CancelWindow order={order} onDone={onOrderChanged} className="text-left" />}
 
     {/* Online payment — the order is already with the kitchen, so this panel
         stays useful whether the modal was completed or dismissed. */}
@@ -841,15 +852,18 @@ const OrderSuccessBanner = ({ orderNum, orderType = 'dinein', knockBell = true, 
       </div>
     ))}
 
-    {/* Only the two next steps: add more items to this table's bill, or track it */}
-    <div className="flex gap-3 justify-center mt-4 flex-wrap">
-      <button onClick={onAddItems} className="px-8 py-3 whitespace-nowrap bg-white/5 border border-white/10 text-white font-black text-xs uppercase tracking-widest rounded-full hover:bg-white/10 transition-all flex items-center gap-1.5">
-        <Plus size={14} /> Add Items
-      </button>
-      <button onClick={onTrack} className="px-8 py-3 whitespace-nowrap bg-primary text-white font-black text-xs uppercase tracking-widest rounded-full hover:bg-primary-hover transition-all">
-        Track Order
-      </button>
-    </div>
+    {/* Only the two next steps: add more items to this table's bill, or track it.
+        Hidden while a delivery payment is pending — the order is not placed yet. */}
+    {!awaitingPayment && (
+      <div className="flex gap-3 justify-center mt-4 flex-wrap">
+        <button onClick={onAddItems} className="px-8 py-3 whitespace-nowrap bg-white/5 border border-white/10 text-white font-black text-xs uppercase tracking-widest rounded-full hover:bg-white/10 transition-all flex items-center gap-1.5">
+          <Plus size={14} /> Add Items
+        </button>
+        <button onClick={onTrack} className="px-8 py-3 whitespace-nowrap bg-primary text-white font-black text-xs uppercase tracking-widest rounded-full hover:bg-primary-hover transition-all">
+          Track Order
+        </button>
+      </div>
+    )}
   </motion.div>
   );
 };
@@ -1020,6 +1034,12 @@ const Cart = () => {
     if (orderMode !== 'delivery') { setPricingData(null); setPricingError(''); }
   }, [orderMode]);
 
+  // Delivery orders are prepaid online only — drop a saved Cash choice when
+  // delivery is selected so the customer picks Card or UPI.
+  useEffect(() => {
+    if (orderMode === 'delivery' && paymentMethod === 'cash') setPaymentMethod('');
+  }, [orderMode, paymentMethod]);
+
   // A scanned table QR fixes the table for the whole session — the floor-plan
   // list is never fetched, so the guest cannot land on someone else's table.
   useEffect(() => {
@@ -1075,6 +1095,8 @@ const Cart = () => {
   };
 
   const choosePaymentMethod = (id) => {
+    // Delivery is online-only — Cash is never selectable for home delivery.
+    if (orderMode === 'delivery' && id === 'cash') return;
     setPaymentMethod(id);
     setSavedPaymentMethod(id);
     setOrderError('');
@@ -1227,7 +1249,15 @@ const Cart = () => {
     if (!phone) { setContactError('Please enter your phone number.'); return; }
     if (phone.replace(/\D/g, '').length < 7) { setContactError('Please enter a valid phone number.'); return; }
     if (email && !/^\S+@\S+\.\S+$/.test(email)) { setContactError('Please enter a valid email address.'); return; }
-    if (needsPayment && !paymentMethod && !activeAddToOrder) { setContactError('Please select a payment method to continue.'); return; }
+    if (orderMode === 'delivery' && !activeAddToOrder) {
+      if (!['card', 'upi'].includes(paymentMethod)) {
+        setContactError('Online payment by Card or UPI is required to place a delivery order.');
+        return;
+      }
+    } else if (needsPayment && !paymentMethod && !activeAddToOrder) {
+      setContactError('Please select a payment method to continue.');
+      return;
+    }
 
     setContactError('');
     setShowContact(false);
@@ -1246,6 +1276,7 @@ const Cart = () => {
   // modal never loses the order — the banner keeps a retry until it is paid.
   const runPayment = async (orderId, { orderNumber, contact } = {}) => {
     if (!orderId) return;
+    const mandatoryPrepay = orderMode === 'delivery' || placedOrderType === 'delivery';
     const method = paymentMethod || 'card';
     let chargeAmount = null; // rupees — always the server's amount, never a client estimate
     let payMode = null;      // 'test' | 'live' — surfaced so a test charge is never a surprise
@@ -1272,7 +1303,9 @@ const Cart = () => {
           method,
           amount: chargeAmount,
           mode: payMode,
-          message: 'Payment was not completed. You can pay now, or settle at the counter.',
+          message: mandatoryPrepay
+            ? 'Payment was not completed. Your delivery order is not placed yet — complete payment to send it to the kitchen.'
+            : 'Payment was not completed. You can pay now, or settle at the counter.',
         });
         return;
       }
@@ -1296,7 +1329,9 @@ const Cart = () => {
         method,
         amount: chargeAmount,
         mode: payMode,
-        message: err?.message || 'Payment could not be completed. Please try again.',
+        message: err?.message || (mandatoryPrepay
+          ? 'Payment could not be completed. Your delivery order is not placed yet — please try again.'
+          : 'Payment could not be completed. Please try again.'),
       });
     } finally {
       setPaying(false);
@@ -1305,6 +1340,7 @@ const Cart = () => {
 
   const placeOrder = async (contact = {}) => {
     setPlacing(true);
+    setPlacedPayment(null);
     const wasAddOn = !!activeAddToOrder;
     try {
       const snapshot = cart.map(i => ({ name: i.name, quantity: i.quantity, unit_price: i.price }));
@@ -1331,7 +1367,10 @@ const Cart = () => {
         customer_email:  contact.email || undefined,
         total:           grandTotal,
         // Dine-in is paid at the table, so no method is collected up front.
-        payment_method:  needsPayment ? (paymentMethod || undefined) : undefined,
+        // Delivery is always online (Card/UPI) — the backend rejects Cash.
+        payment_method:  needsPayment
+          ? (orderMode === 'delivery' ? (['card', 'upi'].includes(paymentMethod) ? paymentMethod : 'card') : (paymentMethod || undefined))
+          : undefined,
         // ── Discount fields so backend saves correct final total ──────────
         coupon_discount:    couponDiscAmt  > 0 ? couponDiscAmt  : undefined,
         gift_card_discount: giftDiscAmt    > 0 ? giftDiscAmt    : undefined,
@@ -1398,8 +1437,10 @@ const Cart = () => {
       setShowSuccess(true);
 
       // Card / UPI opens the gateway right away. Cash is settled at the counter.
+      // Delivery is always prepaid: the order stays awaiting_payment until the
+      // gateway confirms, and only then does it reach the kitchen.
       // An add-on rides on the existing order's bill, so nothing is charged here.
-      if (orderId && needsPayment && paymentMethod && !wasAddOn && paymentMethod !== 'cash') {
+      if (orderId && needsPayment && !wasAddOn && (orderMode === 'delivery' || (paymentMethod && paymentMethod !== 'cash'))) {
         await runPayment(orderId, { orderNumber: orderNum, contact });
       }
     } catch (err) {
@@ -1528,8 +1569,11 @@ const Cart = () => {
     );
   }
 
-  // Show success banner immediately after placing order
+  // Show success banner immediately after placing order. For delivery the order
+  // is only reserved until the prepaid Razorpay payment succeeds, so the banner
+  // waits for payment before calling it placed.
   if (showSuccess && placedOrderNum) {
+    const awaitingDeliveryPayment = placedOrderType === 'delivery' && placedPayment?.status !== 'paid';
     return (
       <div className="cart-page min-h-screen flex items-center justify-center p-6">
         <div className="max-w-md w-full">
@@ -1537,6 +1581,7 @@ const Cart = () => {
             orderNum={placedOrderNum}
             orderType={placedOrderType}
             knockBell={placedKnockBell}
+            awaitingPayment={awaitingDeliveryPayment}
             order={{
               _id: placedOrderId,
               order_number: placedOrderNum,
@@ -1544,13 +1589,18 @@ const Cart = () => {
               order_type: placedOrderType === 'dinein' ? 'dine-in' : placedOrderType,
               estimated_cooking_minutes: placedEtaMinutes,
               distance_km: placedDistanceKm,
-              status: 'pending',
-              payment_status: placedPayment?.status === 'paid' ? 'paid' : 'cod',
+              status: awaitingDeliveryPayment ? 'awaiting_payment' : 'pending',
+              payment_status: placedPayment?.status === 'paid' ? 'paid' : (placedOrderType === 'delivery' ? 'unpaid' : 'cod'),
             }}
             onTrack={() => { setShowSuccess(false); setShowTracker(true); }}
             onAddItems={handleAddItems}
             onOrderChanged={handleOrderChanged}
-            payment={placedPayment}
+            payment={placedPayment || (awaitingDeliveryPayment ? {
+              status: 'pending',
+              method: ['card', 'upi'].includes(paymentMethod) ? paymentMethod : 'card',
+              amount: placedTotal,
+              message: 'Complete the payment to place your order and send it to the kitchen.',
+            } : null)}
             paying={paying}
             onPay={() => runPayment(placedOrderId, { orderNumber: placedOrderNum })}
           />
@@ -2237,16 +2287,17 @@ const Cart = () => {
                 </label>
               </div>
 
-              {/* Payment — take away and delivery only; settled after the order
-                  is placed (Cash at the counter, Card/UPI via Razorpay). */}
+              {/* Payment — take away and delivery only. Delivery is prepaid online
+                  (Card/UPI via Razorpay) and placed only after payment; take away
+                  can also pay Cash at the counter after placing. */}
               {needsPayment && !activeAddToOrder && (
                 <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-3.5 space-y-3">
                   <p className="text-[10px] font-black uppercase tracking-widest text-text-muted flex items-center gap-2">
                     <CreditCard size={13} className="text-primary" /> Payment Method <span className="text-red-400">*</span>
                   </p>
-                  <div className="grid grid-cols-3 gap-2">
+                  <div className={`grid ${orderMode === 'delivery' ? 'grid-cols-2' : 'grid-cols-3'} gap-2`}>
                     {[
-                      { id: 'cash', label: 'Cash',  emoji: '💵' },
+                      ...(orderMode === 'delivery' ? [] : [{ id: 'cash', label: 'Cash', emoji: '💵' }]),
                       { id: 'card', label: 'Card',  emoji: '💳' },
                       { id: 'upi',  label: 'UPI',   emoji: '📱' },
                     ].map(({ id, label, emoji }) => (
@@ -2263,15 +2314,18 @@ const Cart = () => {
                     ))}
                   </div>
                   <p className="text-[11px] leading-relaxed text-white/60">
-                    {paymentMethod === 'cash'
-                      ? (orderMode === 'delivery'
-                          ? 'Pay in cash when your order is delivered.'
-                          : 'Pay in cash at the counter when you collect your order.')
-                      : paymentMethod === 'card' || paymentMethod === 'upi'
-                        ? `You will be taken to the secure Razorpay page to pay ₹${grandTotal.toFixed(2)} by ${PAYMENT_LABELS[paymentMethod] || paymentMethod} right after the order is placed.`
-                        : 'Choose how you want to pay, then continue to payment.'}
+                    {orderMode === 'delivery'
+                      ? `Online payment is mandatory for delivery. You will be taken to the secure Razorpay page to pay ₹${grandTotal.toFixed(2)}${paymentMethod === 'card' || paymentMethod === 'upi' ? ` by ${PAYMENT_LABELS[paymentMethod] || paymentMethod}` : ' by Card or UPI'}. Your order is sent to the kitchen only after payment is confirmed.`
+                      : paymentMethod === 'cash'
+                        ? 'Pay in cash at the counter when you collect your order.'
+                        : paymentMethod === 'card' || paymentMethod === 'upi'
+                          ? `You will be taken to the secure Razorpay page to pay ₹${grandTotal.toFixed(2)} by ${PAYMENT_LABELS[paymentMethod] || paymentMethod} right after the order is placed.`
+                          : 'Choose how you want to pay, then continue to payment.'}
                   </p>
-                  {!paymentMethod && (
+                  {orderMode === 'delivery' && !['card', 'upi'].includes(paymentMethod) && (
+                    <p className="text-[10px] text-yellow-400 font-bold">⚠ Select Card or UPI to continue — online payment is required for delivery</p>
+                  )}
+                  {orderMode !== 'delivery' && !paymentMethod && (
                     <p className="text-[10px] text-yellow-400 font-bold">⚠ Select a payment method to continue</p>
                   )}
                 </div>
@@ -2311,7 +2365,7 @@ const Cart = () => {
                   </button>
                   <button type="submit"
                     className="px-5 py-3 rounded-xl bg-primary hover:bg-primary-hover text-white text-[10px] font-black uppercase tracking-widest flex items-center gap-2 transition-all">
-                    {needsPayment && !activeAddToOrder && (paymentMethod === 'card' || paymentMethod === 'upi')
+                    {needsPayment && !activeAddToOrder && (orderMode === 'delivery' || paymentMethod === 'card' || paymentMethod === 'upi')
                       ? <><CreditCard size={13} /> Proceed to Pay</>
                       : <><ShoppingBag size={13} /> Place Order</>}
                   </button>

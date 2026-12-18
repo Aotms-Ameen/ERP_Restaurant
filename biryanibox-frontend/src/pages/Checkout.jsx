@@ -77,6 +77,11 @@ const Checkout = () => {
     return () => window.removeEventListener('bb_order_mode_change', handler);
   }, []);
 
+  // Delivery is prepaid online only — Cash is never available for delivery.
+  useEffect(() => {
+    if (orderType === 'delivery' && paymentMethod === 'cash') setPaymentMethod('card');
+  }, [orderType, paymentMethod]);
+
   // ── Auto-calculate delivery fee when address changes ─────────────────────
   useEffect(() => {
     if (orderType !== 'delivery') { setPricingData(null); setPricingError(''); return; }
@@ -110,6 +115,7 @@ const Checkout = () => {
   // order intact and the success screen offers a retry, so nothing is lost.
   const payForOrder = async ({ orderId: id, orderNumber: num }) => {
     if (!id) return;
+    const mandatoryPrepay = orderType === 'delivery';
     let chargeAmount = null; // rupees — the server decides the amount
     let payMode = null;      // 'test' | 'live' — surfaced so a test charge is never a surprise
     setPaying(true);
@@ -131,7 +137,9 @@ const Checkout = () => {
           method: paymentMethod,
           amount: chargeAmount,
           mode: payMode,
-          message: 'Payment was not completed. You can pay now, or settle at the counter.',
+          message: mandatoryPrepay
+            ? 'Payment was not completed. Your delivery order is not placed yet — complete payment to send it to the kitchen.'
+            : 'Payment was not completed. You can pay now, or settle at the counter.',
         });
         return;
       }
@@ -155,7 +163,9 @@ const Checkout = () => {
         method: paymentMethod,
         amount: chargeAmount,
         mode: payMode,
-        message: err?.message || 'Payment could not be completed. Please try again.',
+        message: err?.message || (mandatoryPrepay
+          ? 'Payment could not be completed. Your delivery order is not placed yet — please try again.'
+          : 'Payment could not be completed. Please try again.'),
       });
     } finally {
       setPaying(false);
@@ -166,6 +176,10 @@ const Checkout = () => {
     e.preventDefault();
     if (orderType === 'delivery' && !deliveryAddress.trim()) {
       setError('Please enter your delivery address.');
+      return;
+    }
+    if (orderType === 'delivery' && !['card', 'upi'].includes(paymentMethod)) {
+      setError('Online payment by Card or UPI is required to place a delivery order.');
       return;
     }
     setLoading(true);
@@ -193,7 +207,11 @@ const Checkout = () => {
       clearCart();
       setStep(2);
 
-      if (paymentMethod === 'cash') {
+      if (orderType === 'delivery') {
+        // Delivery is only placed after payment succeeds — stay on the success
+        // screen so a dismissed payment can be retried.
+        await payForOrder({ orderId: createdId, orderNumber: createdNum });
+      } else if (paymentMethod === 'cash') {
         // Nothing to collect online — cash settles at the counter.
         setTimeout(() => navigate('/'), 5000);
       } else {
@@ -421,8 +439,8 @@ const Checkout = () => {
                     <div className="flex items-center gap-4 text-primary font-bold uppercase tracking-widest text-xs">
                       <CreditCard size={18} /> Payment Method
                     </div>
-                    <div className="grid grid-cols-3 gap-3">
-                      {['card', 'upi', 'cash'].map(p => (
+                    <div className={`grid ${orderType === 'delivery' ? 'grid-cols-2' : 'grid-cols-3'} gap-3`}>
+                      {(orderType === 'delivery' ? ['card', 'upi'] : ['card', 'upi', 'cash']).map(p => (
                         <button key={p} type="button" onClick={() => setPaymentMethod(p)}
                           className={`py-6 rounded-2xl border transition-all flex flex-col items-center gap-3 ${paymentMethod === p ? 'bg-primary/10 border-primary text-primary' : 'bg-white/5 border-white/5 text-text-muted hover:border-white/20'}`}>
                           <div className="text-xs font-bold uppercase tracking-widest">{p === 'upi' ? 'UPI' : p === 'card' ? 'Card' : 'Cash'}</div>
@@ -431,7 +449,11 @@ const Checkout = () => {
                       ))}
                     </div>
                     <div className="bg-black/20 p-4 rounded-2xl border border-white/5 border-dashed">
-                      <p className="text-[10px] text-text-muted font-bold uppercase tracking-widest text-center">Secured by Razorpay · PCI-DSS compliant</p>
+                      <p className="text-[10px] text-text-muted font-bold uppercase tracking-widest text-center">
+                        {orderType === 'delivery'
+                          ? 'Online payment is mandatory for delivery — your order is placed only after payment is confirmed'
+                          : 'Secured by Razorpay · PCI-DSS compliant'}
+                      </p>
                     </div>
                   </div>
 
@@ -487,10 +509,16 @@ const Checkout = () => {
                 <div className="absolute inset-x-0 bottom-0 top-0 bg-primary/20 blur-[60px] rounded-full animate-pulse" />
               </div>
               <div>
-                <h2 className="text-4xl font-bold font-heading mb-3">Order Confirmed!</h2>
+                <h2 className="text-4xl font-bold font-heading mb-3">
+                  {orderType === 'delivery' && payment?.status !== 'paid'
+                    ? 'Complete Payment to Place Your Order'
+                    : 'Order Confirmed!'}
+                </h2>
                 <p className="text-text-muted text-sm font-medium">
                   {orderType === 'delivery'
-                    ? '🚴 Your order is in the queue — a rider will pick it up shortly.'
+                    ? (payment?.status === 'paid'
+                        ? '🚴 Payment received — your order is with the kitchen.'
+                        : '💳 Your delivery order is reserved — it goes to the kitchen only after payment is confirmed.')
                     : orderType === 'pickup'
                       ? '⏱ Your order is being prepared. Ready for pickup in ~15 min.'
                       : '🍽 Your order is with the kitchen — it will be served at your table.'}
@@ -518,7 +546,9 @@ const Checkout = () => {
                       )}
                     </p>
                     <p className="text-[11px] font-medium text-white/60 leading-relaxed">
-                      {payment.message || 'Complete the payment to settle this order, or pay at the counter.'}
+                      {payment.message || (orderType === 'delivery'
+                        ? 'Complete the payment to place your order and send it to the kitchen.'
+                        : 'Complete the payment to settle this order, or pay at the counter.')}
                     </p>
                     <button onClick={() => payForOrder({ orderId, orderNumber })}
                       disabled={paying}
@@ -547,7 +577,9 @@ const Checkout = () => {
                     Back to Home
                   </button>
                 </div>
-                <p className="text-[10px] text-text-muted italic">Returning to home in 5 seconds…</p>
+                {orderType !== 'delivery' && (
+                  <p className="text-[10px] text-text-muted italic">Returning to home in 5 seconds…</p>
+                )}
               </div>
             </MotionDiv>
           )}

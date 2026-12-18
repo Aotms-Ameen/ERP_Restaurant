@@ -45,8 +45,11 @@ const useAutoRefresh = (callback, intervalMs = 30000) => {
 const STATUS_COLORS = {
   pending_confirmation: 'bg-amber-50 text-amber-800 border-amber-200',
   pending:           'bg-amber-50 text-amber-700 border-amber-200',
+  awaiting_payment:  'bg-slate-100 text-slate-700 border-slate-300',
   start_cooking:     'bg-orange-50 text-orange-700 border-orange-200',
   completed_cooking: 'bg-blue-50 text-blue-700 border-blue-200',
+  dispatched:        'bg-indigo-50 text-indigo-700 border-indigo-200',
+  delivered:         'bg-teal-50 text-teal-700 border-teal-200',
   served:            'bg-emerald-50 text-emerald-700 border-emerald-200',
   paid:              'bg-amber-100/80 text-amber-800 border-amber-300',
   cancelled:         'bg-rose-50 text-rose-700 border-rose-200',
@@ -55,8 +58,11 @@ const STATUS_COLORS = {
 const STATUS_LABELS = {
   pending_confirmation: '⏰ Awaiting Confirm',
   pending:           'Pending',
+  awaiting_payment:  '💳 Awaiting Payment',
   start_cooking:     'Cooking',
   completed_cooking: 'Ready',
+  dispatched:        '🚗 Dispatched',
+  delivered:         '🏠 Delivered',
   served:            'Served',
   paid:              'Paid',
   cancelled:         'Cancelled',
@@ -1245,19 +1251,19 @@ const OrderTable = ({ orders, user, onStatusUpdate, onConfirmOrder, onDelete, st
 
   // Order-type-aware transitions:
   // Dine-in:  pending → cooking → ready → served → paid
-  // Delivery: pending → cooking → ready → dispatched → paid  (rider delivers)
+  // Delivery: (paid online) pending → cooking → ready → manager dispatch → rider delivers & completes
   // Pickup:   pending → cooking → ready → paid               (customer picks up, no dispatch)
   const getNextStatus = (order) => {
     const isDelivery = order.order_type === 'delivery';
     const isPickup   = ['pickup', 'takeaway'].includes(order.order_type);
 
     if (isDelivery) {
+      // After cooking done the manager dispatches from the counter; the rider
+      // accepts, picks up, delivers and completes the order in Rider Hub.
       const map = {
         pending:           'start_cooking',
         start_cooking:     'completed_cooking',
         completed_cooking: 'dispatched',
-        dispatched:        'paid',
-        delivered:         'paid',
       };
       return map[order.status] || null;
     }
@@ -1308,8 +1314,9 @@ const OrderTable = ({ orders, user, onStatusUpdate, onConfirmOrder, onDelete, st
       return waiterStatuses.includes(next);
     }
     if (['manager', 'owner'].includes(user.role)) {
-      // For delivery orders: managers/owners can dispatch; rider handles paid
-      if (isDelivery) return ['dispatched', 'served', 'cancelled'].includes(next);
+      // For delivery orders: managers/owners only dispatch; the rider delivers
+      // and completes the order in Rider Hub.
+      if (isDelivery) return ['dispatched'].includes(next);
       return managerStatuses.includes(next);
     }
     return false;
@@ -1595,11 +1602,12 @@ const OrderTable = ({ orders, user, onStatusUpdate, onConfirmOrder, onDelete, st
                           </div>
                         );
                       }
-                      // Dispatch gate: ONLY for delivery orders (pickup customers come themselves)
+                      // Dispatch gate: ONLY for delivery orders (pickup customers come themselves).
+                      // The delivery record is created when the chef marks cooking done — no
+                      // rider needs to be assigned first; riders accept after dispatch.
                       const isDispatchAction = nextSt === 'dispatched' && isDelivery;
                       const deliveryRec = ord.delivery || null;
-                      const riderAssigned = deliveryRec?.driver_id && deliveryRec?.status === 'assigned';
-                      const dispatchBlocked = isDispatchAction && !riderAssigned;
+                      const dispatchBlocked = isDispatchAction && !deliveryRec;
 
                       if (dispatchBlocked) {
                         return (
@@ -1609,7 +1617,7 @@ const OrderTable = ({ orders, user, onStatusUpdate, onConfirmOrder, onDelete, st
                               🚗 Dispatch
                             </button>
                             <span className="text-[8px] text-amber-600 font-bold uppercase tracking-widest">
-                              ⏳ Awaiting rider
+                              ⏳ Kitchen finishing
                             </span>
                           </div>
                         );
@@ -9738,12 +9746,23 @@ const RidersPanel = ({ currentUserRole }) => {
   // Shared column-header type so the five roster columns stay in step
   const riderTh = { fontSize: 10, fontWeight: 800, letterSpacing: '.08em', textTransform: 'uppercase', color: 'var(--gl-ink-faint)' };
 
-  const pendingDeliveries = deliveries.filter(d => d.status === 'pending' && d.order_id?.order_type === 'delivery');
+  // Pending pickup orders — takeaway orders waiting at the counter (no rider needed).
   const pendingPickups    = deliveries.filter(d => d.status === 'pending' && ['pickup','takeaway'].includes(d.order_id?.order_type));
   const activeDeliveries  = deliveries.filter(d => ['assigned','picked_up','in_transit'].includes(d.status));
   const totalEarnings     = deliveries.filter(d => d.status === 'delivered').reduce((s, d) => s + (d.delivery_fee || 0), 0);
-  // Only delivery orders need dispatch (rider assigned but not yet dispatched)
-  const awaitingDispatch  = deliveries.filter(d => d.status === 'assigned' && !d.waiter_dispatched && d.order_id?.order_type === 'delivery');
+  // Delivery orders the chef marked done at the counter and the manager hasn't
+  // dispatched yet. The delivery row is created at cooking-done (may be unassigned)
+  // — dispatch opens it to riders, who then accept and pick up.
+  const awaitingDispatch  = deliveries.filter(d =>
+    !d.waiter_dispatched &&
+    ['pending', 'assigned'].includes(d.status) &&
+    d.order_id?.order_type === 'delivery' &&
+    d.order_id?.status === 'completed_cooking'
+  );
+  // Dispatched by the manager, now waiting for a rider to accept.
+  const pendingDeliveries = deliveries.filter(d =>
+    d.status === 'pending' && d.waiter_dispatched && d.order_id?.order_type === 'delivery'
+  );
 
   return (
     <div className="space-y-8">
@@ -9792,7 +9811,7 @@ const RidersPanel = ({ currentUserRole }) => {
         ))}
       </div>
 
-      {/* Delivery orders awaiting dispatch — rider assigned but waiter hasn't dispatched yet */}
+      {/* Delivery orders awaiting dispatch — chef marked cooking done, manager to dispatch */}
       {awaitingDispatch.length > 0 && (
         <div className="gl-panel" style={{ background: 'var(--gl-info-soft)', borderColor: 'rgba(37,99,235,.24)' }}>
           <div className="gl-panel-head">
@@ -9826,13 +9845,13 @@ const RidersPanel = ({ currentUserRole }) => {
                     )}
                   </div>
                   <p className="gl-muted truncate" style={{ fontSize: 11 }}>{d.delivery_address || d.order_id?.delivery_address}</p>
-                  <p style={{ fontSize: 10, fontWeight: 700, color: '#1d4ed8' }}>Rider: {d.driver_id?.name || '—'} · Waiting for dispatch</p>
+                  <p style={{ fontSize: 10, fontWeight: 700, color: '#1d4ed8' }}>Rider: {d.driver_id?.name || 'Unassigned'} · Ready at counter — dispatch to riders</p>
                   {isCod && (
                     <p style={{ fontSize: 10, fontWeight: 800, color: '#b45309', marginTop: 2 }}>⚠ Rider must collect ₹{(d.order_id?.total || 0).toFixed(2)} cash on delivery</p>
                   )}
                 </div>
                 <button onClick={async () => {
-                  try { await deliveryAPI.dispatch(d._id); flash('Order dispatched! Rider can now pickup.'); load(); await loadOrders(); }
+                  try { await deliveryAPI.dispatch(d._id); flash('Order dispatched! Riders can now accept and pick up.'); load(); await loadOrders(); }
                   catch (err) { flash(err.message || 'Failed to dispatch', 'error'); }
                 }} className="gl-btn gl-btn-sm" style={{ background: '#2563eb', borderColor: '#2563eb', color: '#fff' }}>
                   <Truck size={12} /> Dispatch order
@@ -9844,14 +9863,14 @@ const RidersPanel = ({ currentUserRole }) => {
         </div>
       )}
 
-      {/* Pending delivery orders — waiting for a rider to accept */}
+      {/* Dispatched delivery orders — waiting for a rider to accept */}
       {pendingDeliveries.length > 0 && (
         <div className="gl-panel" style={{ background: 'var(--gl-warning-soft)', borderColor: 'rgba(217,119,6,.24)' }}>
           <div className="gl-panel-head">
             <h3 className="gl-h3" style={{ display: 'flex', alignItems: 'center', gap: 8, color: '#b45309' }}>
-              <AlertTriangle size={15} />{pendingDeliveries.length} delivery order{pendingDeliveries.length !== 1 ? 's' : ''} waiting for a rider
+              <AlertTriangle size={15} />{pendingDeliveries.length} dispatched order{pendingDeliveries.length !== 1 ? 's' : ''} waiting for a rider to accept
             </h3>
-            <span className="gl-badge gl-badge--warning">Unassigned</span>
+            <span className="gl-badge gl-badge--warning">Awaiting rider</span>
           </div>
           <div className="space-y-2">
             {pendingDeliveries.slice(0, 5).map(d => (
@@ -11538,32 +11557,35 @@ const navigate = useNavigate();
     if (user.role === 'chef'    && !CHEF_OK.includes(status))    return;
     if (user.role === 'waiter' && !WAITER_OK.includes(status)) return;
 
-    // When dispatching a delivery order, also call deliveryAPI.dispatch()
-    // on the linked delivery record so waiter_dispatched=true and rider pickup unlocks
+    // When dispatching a delivery order, dispatch its linked delivery record so
+    // waiter_dispatched=true and riders can accept & pick up. The delivery row is
+    // created when the chef marks cooking done, so it may be unassigned here.
     if (status === 'dispatched') {
-      try {
-        const orderObj = orders.find(o => o._id === id);
-        if (orderObj && ['delivery', 'pickup'].includes(orderObj.order_type)) {
-          // Find the delivery record for this order
+      const orderObj = orders.find(o => o._id === id);
+      if (orderObj && orderObj.order_type === 'delivery') {
+        try {
           const allDeliveries = await deliveryAPI.getAll();
           const linked = (allDeliveries.data || []).find(
-            d => (d.order_id?._id || d.order_id) === id && d.status === 'assigned'
+            d => (d.order_id?._id || d.order_id) === id
+              && ['pending', 'assigned'].includes(d.status)
+              && !d.waiter_dispatched
           );
           if (linked) {
             await deliveryAPI.dispatch(linked._id);
-            // deliveryAPI.dispatch already updates order status to dispatched in backend
-            // so just refresh and skip ctxUpdateStatus to avoid double-update
-            await ctxUpdateStatus(id, status, extra);
+            // deliveryAPI.dispatch already sets the order to 'dispatched' in the
+            // backend, so refresh the list instead of patching the order again.
+            handleRefresh();
             return true;
           }
+        } catch (err) {
+          console.error('Delivery dispatch error:', err.message);
+          return false;
         }
-      } catch (err) {
-        console.error('Delivery dispatch error:', err.message);
       }
     }
 
     return await ctxUpdateStatus(id, status, extra);
-  }, [user.role, ctxUpdateStatus, orders]);
+  }, [user.role, ctxUpdateStatus, orders, handleRefresh]);
 
   // Chef prep-time adjuster — nudge the ETA up/down in 10-minute steps
   // (state is patched optimistically by the orders context, no full refetch)

@@ -2,6 +2,7 @@ const express = require('express');
 const prisma = require('../config/prisma');
 const { optionalProtect } = require('../middleware/auth');
 const razorpay = require('../services/razorpayService');
+const { promotePaidDeliveryOrder } = require('../services/orderPlacement');
 
 const router = express.Router();
 
@@ -195,6 +196,15 @@ router.post('/verify', optionalProtect, async (req, res, next) => {
       }),
     ]);
 
+    // A delivery order is only placed once its payment is confirmed — hand it
+    // to the kitchen now that the money is in. Never fail the payment response
+    // because of a downstream booking hiccup; the webhook retries the same call.
+    try {
+      await promotePaidDeliveryOrder(order.id);
+    } catch (placeErr) {
+      console.error('[Payments] The paid delivery order was not placed:', placeErr.message);
+    }
+
     res.json({
       success: true,
       data: {
@@ -304,6 +314,15 @@ router.post('/webhook', async (req, res) => {
             data: { payment_status: 'paid' },
           }),
         ]);
+      }
+      // The webhook and /verify race safely: only the first promotion places
+      // the delivery order with the kitchen.
+      if (payment) {
+        try {
+          await promotePaidDeliveryOrder(payment.order_id);
+        } catch (placeErr) {
+          console.error('[Payments] The paid delivery order was not placed:', placeErr.message);
+        }
       }
     } else if (type === 'payment.failed' && entity) {
       const payment = await prisma.payment.findFirst({ where: { provider_order_id: entity.order_id } });

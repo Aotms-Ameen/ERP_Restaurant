@@ -129,7 +129,7 @@ const cancelReasonText = (o) => {
 // about which sections exist. Listing them here — under the module, not as a
 // second nav inside the page — is what keeps the sidebar the single place that
 // says where you are, and leaves the pane its full width.
-const Sidebar = React.memo(({ activeTab, setActiveTab, waSub, onWaSub, user, unreadAnnouncements, onLogout, waiterTableNumbers, open, onClose }) => {
+const Sidebar = React.memo(({ activeTab, setActiveTab, waSub, onWaSub, user, roleLabel, unreadAnnouncements, onLogout, waiterTableNumbers, open, onClose }) => {
   // No hooks that subscribe to external contexts — keeps memo effective
   // logout and navigate are passed in as a stable callback from Dashboard
 
@@ -283,7 +283,7 @@ const Sidebar = React.memo(({ activeTab, setActiveTab, waSub, onWaSub, user, unr
         <div className="p-3 border-t border-slate-200/70">
           <div className="rounded-xl p-3 mb-2 border border-slate-200/80 bg-white/70">
             <p className="font-medium text-slate-900 text-[13px] truncate">{user.name}</p>
-            <p className="text-[color:var(--gl-accent)] font-semibold uppercase tracking-wider text-[10px] mt-0.5">{user.role}</p>
+            <p className="text-[color:var(--gl-accent)] font-semibold uppercase tracking-wider text-[10px] mt-0.5">{roleLabel || user.role}</p>
           </div>
           <button
             onClick={onLogout}
@@ -584,7 +584,7 @@ const NotificationBell = ({ userId, role, onOpenKitchen, onOpenOrders }) => {
   );
 };
 
-const Header = ({ title, onRefresh, loading, onMenuToggle, onOpenKitchen, onOpenOrders }) => {
+const Header = ({ title, roleLabel, onRefresh, loading, onMenuToggle, onOpenKitchen, onOpenOrders }) => {
   const { user } = useAuth();
   return (
     <header className="h-16 flex items-center justify-between px-4 md:px-8 border-b border-slate-200/80 bg-white/95 backdrop-blur-md sticky top-0 z-40 shrink-0">
@@ -615,7 +615,7 @@ const Header = ({ title, onRefresh, loading, onMenuToggle, onOpenKitchen, onOpen
         <div className="flex items-center gap-2.5 pl-2.5 md:pl-3.5 border-l border-slate-200">
           <div className="text-right hidden sm:block">
             <p className="text-xs font-extrabold text-slate-900 leading-tight">{user.name}</p>
-            <p className="text-[10px] text-amber-700 font-bold uppercase tracking-wider leading-none mt-1">{user.role}</p>
+            <p className="text-[10px] text-amber-700 font-bold uppercase tracking-wider leading-none mt-1">{roleLabel || user.role}</p>
           </div>
           <div className="w-9 h-9 rounded-xl overflow-hidden border border-amber-300 bg-amber-50 shrink-0 shadow-sm">
             <img src={`https://api.dicebear.com/7.x/avataaars/svg?seed=${user.role}`} alt="Profile" className="w-full h-full" />
@@ -11477,6 +11477,7 @@ const navigate = useNavigate();
   const [unreadAnnouncements, setUnreadAnnouncements] = useState(0);
   const [profileViewUser, setProfileViewUser] = useState(null);
   const [waiterTableNumbers, setWaiterTableNumbers] = useState([]);
+  const [waiterTablesReady, setWaiterTablesReady] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [kitchenFocus, setKitchenFocus] = useState(null);
   const [orderFocus, setOrderFocus] = useState(null);
@@ -11508,9 +11509,16 @@ const navigate = useNavigate();
     if (user.role === 'waiter') {
       tablesAPI.getMyTables()
         .then(res => setWaiterTableNumbers((res.data || []).map(t => parseInt(t.table_number)).filter(n => !isNaN(n))))
-        .catch(() => setWaiterTableNumbers([]));
+        .catch(() => setWaiterTableNumbers([]))
+        .finally(() => setWaiterTablesReady(true));
     }
   }, [user.role]);
+
+  // The counter account is the waiter with no tables assigned (waiter 4) — the
+  // same rule the backend uses. Its role chip reads COUNTER; the name is untouched.
+  const roleLabel = user.role === 'waiter' && waiterTablesReady && waiterTableNumbers.length === 0
+    ? 'counter'
+    : user.role;
 
   const TITLE_MAP = {
     overview: 'Command Hub', pos: 'Order Booking', orders: 'Orders',
@@ -11659,9 +11667,9 @@ const navigate = useNavigate();
 
   return (
     <div className="min-h-screen bg-[#F8FAFC] text-slate-900 flex admin-shell">
-      <Sidebar activeTab={activeTab} setActiveTab={handleTabChange} waSub={searchParams.get('sub') || 'overview'} onWaSub={handleWaSub} user={user} unreadAnnouncements={unreadAnnouncements} onLogout={handleLogout} waiterTableNumbers={waiterTableNumbers} open={sidebarOpen} onClose={() => setSidebarOpen(false)} />
+      <Sidebar activeTab={activeTab} setActiveTab={handleTabChange} waSub={searchParams.get('sub') || 'overview'} onWaSub={handleWaSub} user={user} roleLabel={roleLabel} unreadAnnouncements={unreadAnnouncements} onLogout={handleLogout} waiterTableNumbers={waiterTableNumbers} open={sidebarOpen} onClose={() => setSidebarOpen(false)} />
       <div className="flex-1 md:ml-64 flex flex-col min-h-screen min-w-0 bg-[#F8FAFC]">
-        <Header title={profileViewUser ? `${profileViewUser.name || 'Staff'} — Profile` : (TITLE_MAP[activeTab] || '')} onRefresh={handleRefresh} loading={refreshing} onMenuToggle={() => setSidebarOpen(o => !o)} onOpenKitchen={openKitchen} onOpenOrders={openOrders} />
+        <Header title={profileViewUser ? `${profileViewUser.name || 'Staff'} — Profile` : (TITLE_MAP[activeTab] || '')} roleLabel={roleLabel} onRefresh={handleRefresh} loading={refreshing} onMenuToggle={() => setSidebarOpen(o => !o)} onOpenKitchen={openKitchen} onOpenOrders={openOrders} />
         <main className="flex-1 overflow-y-auto px-4 sm:px-6 lg:px-8 py-4 sm:py-6">
           {/* ── Shift Badge — hidden for owner ───────────────────────────── */}
           {user.role !== 'owner' && (

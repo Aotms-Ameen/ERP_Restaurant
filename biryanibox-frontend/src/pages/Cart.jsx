@@ -267,7 +267,8 @@ const LiveOrderTracker = ({ orderId, orderNumber, placedItems, grandTotal, newCo
   // Payment is settled either via Razorpay (payment_status) or when staff / the
   // rider close the order as paid at the counter or on delivery.
   // Dine-in is settled at the table — its tracker does not show payment status.
-  const trackPayment = ot !== 'dine-in';
+  const paymentMethodRaw = String(order?.payment_method || '').toLowerCase();
+  const trackPayment = ot !== 'dine-in' && (paymentMethodRaw === 'card' || paymentMethodRaw === 'upi');
   const paymentDone = order?.payment_status === 'paid' || order?.payment_status === 'refunded' || order?.status === 'paid';
   // Dine-in settles when the waiter / the WhatsApp bill marks the order paid.
   const isPaid      = order?.status === 'paid' || order?.payment_status === 'paid' || order?.payment_status === 'refunded';
@@ -352,7 +353,7 @@ const LiveOrderTracker = ({ orderId, orderNumber, placedItems, grandTotal, newCo
         description: `Order ${order?.order_number || orderNumber || ''}`.trim(),
       });
       if (gateway?.dismissed) {
-        setPayError('Payment was not completed. Tap “Go to Payment” to try again.');
+        setPayError('Payment was not completed. Tap “Proceed to Payment” to try again.');
         return;
       }
       await paymentsAPI.verify({
@@ -504,7 +505,7 @@ const LiveOrderTracker = ({ orderId, orderNumber, placedItems, grandTotal, newCo
                   <div className={`rounded-xl border px-3 py-2.5 space-y-2 ${paymentDone ? 'bg-green-500/10 border-green-500/30' : 'bg-yellow-500/10 border-yellow-500/30'}`}>
                     <div className="flex items-center justify-between gap-2 flex-wrap">
                       <span className={`flex items-center gap-1.5 text-[10px] font-black uppercase tracking-widest ${paymentDone ? 'text-green-400' : 'text-yellow-400'}`}>
-                        <CreditCard size={12} /> Payment Status: {paymentDone ? 'Completed' : 'Pending'}
+                        <CreditCard size={12} /> Payment Status: {paymentDone ? 'Completed' : 'Incomplete'}
                       </span>
                       {paymentDone ? (
                         <button onClick={() => setShowBill(true)}
@@ -514,7 +515,7 @@ const LiveOrderTracker = ({ orderId, orderNumber, placedItems, grandTotal, newCo
                       ) : (
                         <button onClick={handlePayNow} disabled={paying}
                           className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-2.5 py-1.5 text-[9px] font-black uppercase tracking-widest text-white hover:bg-primary/80 transition-all disabled:opacity-60">
-                          <CreditCard size={11} /> {paying ? 'Opening…' : 'Go to Payment'}
+                          <CreditCard size={11} /> {paying ? 'Opening…' : 'Proceed to Payment'}
                         </button>
                       )}
                     </div>
@@ -733,7 +734,7 @@ const LiveOrderTracker = ({ orderId, orderNumber, placedItems, grandTotal, newCo
                 <div>
                   <p className="text-[10px] font-black uppercase tracking-widest text-text-muted">Payment Status</p>
                   <p className={`text-base font-black ${paymentDone ? 'text-green-400' : 'text-yellow-400'}`}>
-                    {paymentDone ? 'Completed' : 'Pending'}
+                    {paymentDone ? 'Completed' : 'Incomplete'}
                   </p>
                 </div>
               </div>
@@ -756,7 +757,7 @@ const LiveOrderTracker = ({ orderId, orderNumber, placedItems, grandTotal, newCo
             ) : (
               <button onClick={handlePayNow} disabled={paying}
                 className="w-full py-3.5 rounded-2xl bg-primary text-white text-xs font-black uppercase tracking-widest hover:bg-primary/80 transition-all disabled:opacity-60 flex items-center justify-center gap-2">
-                <CreditCard size={14} /> {paying ? 'Opening payment…' : 'Go to Payment'}
+                <CreditCard size={14} /> {paying ? 'Opening payment…' : 'Proceed to Payment'}
               </button>
             )}
           </div>

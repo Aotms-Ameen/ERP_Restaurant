@@ -580,6 +580,28 @@
   animation: glShimmer 1.6s linear infinite;
 }
 
+/* Kitchen "Items Updated" card — the customer edited the order (add-on merged or
+   re-placed after "Change order"); the ring pulses until the kitchen accepts it. */
+@keyframes bbItemsUpdatedPulse {
+  0%, 100% { box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.38), 0 20px 45px -18px rgba(37, 99, 235, 0.60); }
+  50%      { box-shadow: 0 0 0 6px rgba(37, 99, 235, 0.16), 0 22px 50px -18px rgba(37, 99, 235, 0.80); }
+}
+
+.bb-items-updated {
+  animation: bbItemsUpdatedPulse 1.8s ease-in-out infinite;
+}
+
+/* Old ticket the guest is currently changing inside the 2-min window — amber
+   pulse so it reads as "in progress", not as a plain cancelled order. */
+@keyframes bbOrderChangingPulse {
+  0%, 100% { box-shadow: 0 0 0 3px rgba(217, 119, 6, 0.30), 0 18px 40px -18px rgba(217, 119, 6, 0.55); }
+  50%      { box-shadow: 0 0 0 6px rgba(217, 119, 6, 0.14), 0 20px 46px -18px rgba(217, 119, 6, 0.75); }
+}
+
+.bb-order-changing {
+  animation: bbOrderChangingPulse 1.8s ease-in-out infinite;
+}
+
 /* ─── 11. MODAL ─────────────────────────────────────────────────────────── */
 .gl-modal-backdrop {
   position: fixed;
@@ -695,6 +717,8 @@ html.gl-light-body ::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
     transition: none !important;
   }
   .gl-skeleton { animation: none; }
+  .bb-items-updated,
+  .bb-order-changing { animation: none !important; }
   .gl-card.is-hoverable:hover { transform: none; }
   .gl-sheet,
   .gl-sheet-backdrop { animation: none !important; }

@@ -1492,7 +1492,7 @@ const Cart = () => {
     setChangeNotice(
       dropped
         ? `${dropped} item${dropped === 1 ? ' is' : 's are'} no longer on the menu and could not be re-added — adjust the rest and place the order again.`
-        : 'Order cancelled — your items are back in the cart. Adjust them and place the order again.'
+        : 'Order is being changed — your items are back in the cart. Adjust them and place the order again.'
     );
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };

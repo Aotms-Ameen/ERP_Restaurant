@@ -1364,24 +1364,28 @@ router.post('/:id/cancel', optionalProtect, async (req, res, next) => {
         order.order_type && order.order_type !== 'dine-in' ? order.order_type : '',
       ].filter(Boolean).join(' \u00b7 ');
       const whereLabel = where ? ` (${where})` : '';
+      // A "Change order" tap is not a real cancellation: the guest is only
+      // editing the lines and will re-place. Keep it in its own type and say
+      // "order is changing" so the kitchen never reads it as a cancelled ticket.
+      const notifType = isChangeRequest ? 'order_changing' : 'order_cancelled';
       const summary = isChangeRequest
-        ? `Order #${order.order_number}${whereLabel} was CHANGED by the customer inside the 2-minute window \u2014 do not cook this order. Items returned to their cart: ${itemSummary}. A fresh order will arrive if they re-place it.`
+        ? `Order #${order.order_number}${whereLabel} is being CHANGED by the customer inside the 2-minute window \u2014 do not cook this order. Items returned to their cart: ${itemSummary}. The updated order will arrive as a new ticket.`
         : `Order #${order.order_number}${whereLabel} was CANCELLED ${requesterIsStaff ? 'by staff' : 'by the customer'} inside the 2-minute window \u2014 do not cook it. Items: ${itemSummary}.`;
-      const title = isChangeRequest ? '\u{1F504} Customer Changed Order' : '\u274c Order Cancelled';
+      const title = isChangeRequest ? '\u{1F504} Order is Changing \u2014 Customer Updating' : '\u274c Order Cancelled';
       // One lookup for everyone who needs to hear about it, one insert for them all.
       const staff = await prisma.user.findMany({
         where: { role: { in: ['chef', 'owner', 'manager'] }, is_active: true },
         select: { id: true },
       });
       await notifyMany(staff.map(u => ({
-        user_id: u.id, type: 'order_cancelled', title, message: summary,
+        user_id: u.id, type: notifType, title, message: summary,
       })));
       // The waiter serving that table also needs to know not to serve it.
       if (order.waiter_id) {
         await notify({
-          user_id: order.waiter_id, type: 'order_cancelled', title,
+          user_id: order.waiter_id, type: notifType, title,
           message: isChangeRequest
-            ? `Order #${order.order_number}${whereLabel} was CHANGED by the customer \u2014 do not serve it. Items: ${itemSummary}.`
+            ? `Order #${order.order_number}${whereLabel} is being CHANGED by the customer \u2014 do not serve it yet. Items: ${itemSummary}.`
             : `Order #${order.order_number}${whereLabel} was CANCELLED ${requesterIsStaff ? 'by staff' : 'by the customer'} \u2014 do not serve it. Items: ${itemSummary}.`,
         });
       }
@@ -1415,7 +1419,7 @@ router.post('/:id/cancel', optionalProtect, async (req, res, next) => {
     res.json({
       success: true,
       message: isChangeRequest
-        ? 'Order cancelled — your items are back in the cart. Adjust them and place again.'
+        ? 'Order is being changed — your items are back in the cart. Adjust them and place again.'
         : 'Order cancelled — your items were not cooked, nothing was charged.',
       data: {
         ...withId(order),

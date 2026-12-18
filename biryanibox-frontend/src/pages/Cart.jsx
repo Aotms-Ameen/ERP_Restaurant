@@ -2311,7 +2311,9 @@ const Cart = () => {
                           ? `Pay cash on delivery when your order arrives — our rider will collect ₹${grandTotal.toFixed(2)} at your door.`
                           : 'Pay in cash at the counter when you collect your order.')
                       : paymentMethod === 'card' || paymentMethod === 'upi'
-                        ? `You will be taken to the secure Razorpay page to pay ₹${grandTotal.toFixed(2)} by ${PAYMENT_LABELS[paymentMethod] || paymentMethod} right after the order is placed.`
+                        ? (orderMode === 'delivery'
+                            ? `You will be taken to the secure Razorpay page to pay ₹${grandTotal.toFixed(2)} by ${PAYMENT_LABELS[paymentMethod] || paymentMethod}. Your order is sent to the kitchen only after payment is confirmed.`
+                            : `You will be taken to the secure Razorpay page to pay ₹${grandTotal.toFixed(2)} by ${PAYMENT_LABELS[paymentMethod] || paymentMethod} right after the order is placed.`)
                         : 'Choose how you want to pay, then continue to payment.'}
                   </p>
                   {!paymentMethod && (
@@ -2354,8 +2356,8 @@ const Cart = () => {
                   </button>
                   <button type="submit"
                     className="px-5 py-3 rounded-xl bg-primary hover:bg-primary-hover text-white text-[10px] font-black uppercase tracking-widest flex items-center gap-2 transition-all">
-                    {needsPayment && !activeAddToOrder && (orderMode === 'delivery' || paymentMethod === 'card' || paymentMethod === 'upi')
-                      ? <><CreditCard size={13} /> Proceed to Pay</>
+                    {needsPayment && !activeAddToOrder && (paymentMethod === 'card' || paymentMethod === 'upi')
+                      ? <><CreditCard size={13} /> Proceed to Payment</>
                       : <><ShoppingBag size={13} /> Place Order</>}
                   </button>
                 </div>

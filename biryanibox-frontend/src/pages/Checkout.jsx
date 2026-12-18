@@ -490,7 +490,11 @@ const Checkout = () => {
                     onClick={() => document.getElementById('checkoutSubmit').click()}
                     disabled={loading}
                     className="btn-primary w-full py-5 flex items-center justify-center gap-3 text-[13px] shadow-xl shadow-primary/20 disabled:opacity-60">
-                    {loading ? 'Processing…' : 'Place Order'}
+                    {loading
+                      ? 'Processing…'
+                      : (orderType !== 'dine-in' && (paymentMethod === 'card' || paymentMethod === 'upi')
+                          ? 'Proceed to Payment'
+                          : 'Place Order')}
                   </button>
                 </div>
               </div>

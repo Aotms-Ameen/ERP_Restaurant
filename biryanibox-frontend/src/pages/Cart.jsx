@@ -266,6 +266,8 @@ const LiveOrderTracker = ({ orderId, orderNumber, placedItems, grandTotal, newCo
   const isTerminal  = isDone || isCancelled;
   // Payment is settled either via Razorpay (payment_status) or when staff / the
   // rider close the order as paid at the counter or on delivery.
+  // Dine-in is settled at the table — its tracker does not show payment status.
+  const trackPayment = ot !== 'dine-in';
   const paymentDone = order?.payment_status === 'paid' || order?.payment_status === 'refunded' || order?.status === 'paid';
   const paymentMethodLabel = (() => {
     const pm = String(order?.payment_method || '').toLowerCase();
@@ -291,9 +293,9 @@ const LiveOrderTracker = ({ orderId, orderNumber, placedItems, grandTotal, newCo
   // complete while the kitchen is still cooking.
   useEffect(() => {
     fetchOrder();
-    const id = setInterval(() => { if (!isCancelled && (!isDone || !paymentDone)) fetchOrder(); }, 12000);
+    const id = setInterval(() => { if (!isCancelled && (!isDone || (trackPayment && !paymentDone))) fetchOrder(); }, 12000);
     return () => clearInterval(id);
-  }, [fetchOrder, isCancelled, isDone, paymentDone]);
+  }, [fetchOrder, isCancelled, isDone, paymentDone, trackPayment]);
 
   useEffect(() => { if (isTerminal) clearActiveOrder(); }, [isTerminal]);
 
@@ -486,8 +488,8 @@ const LiveOrderTracker = ({ orderId, orderNumber, placedItems, grandTotal, newCo
                   );
                 })()}
 
-                {/* Payment status — completed opens the bill, pending goes to payment */}
-                {order && !isCancelled && (
+                {/* Payment status — completed opens the bill, pending goes to payment (not for dine-in) */}
+                {order && !isCancelled && trackPayment && (
                   <div className={`rounded-xl border px-3 py-2.5 space-y-2 ${paymentDone ? 'bg-green-500/10 border-green-500/30' : 'bg-yellow-500/10 border-yellow-500/30'}`}>
                     <div className="flex items-center justify-between gap-2 flex-wrap">
                       <span className={`flex items-center gap-1.5 text-[10px] font-black uppercase tracking-widest ${paymentDone ? 'text-green-400' : 'text-yellow-400'}`}>
@@ -709,8 +711,8 @@ const LiveOrderTracker = ({ orderId, orderNumber, placedItems, grandTotal, newCo
           </motion.div>
         )}
 
-        {/* Payment status — completed opens the bill, pending goes to payment */}
-        {order && !isCancelled && (
+        {/* Payment status — completed opens the bill, pending goes to payment (not for dine-in) */}
+        {order && !isCancelled && trackPayment && (
           <div className={`rounded-3xl border p-5 space-y-3 ${paymentDone ? 'bg-green-500/10 border-green-500/30' : 'bg-yellow-500/10 border-yellow-500/30'}`}>
             <div className="flex items-center justify-between gap-3">
               <div className="flex items-center gap-2.5">

@@ -850,8 +850,11 @@ const sendKitchenConfirmation = async ({ order, items = [], removedItems = [], e
   const eta = Number(etaMinutes) > 0 ? Math.round(Number(etaMinutes)) : (order.estimated_cooking_minutes || 20);
   const orderType = String(order.order_type || '').trim();
   const tableNumber = String(order.table_number || '').trim();
-  // Takeaway orders also carry their payment details in the accepted copy.
-  const paymentLines = isTakeawayType(orderType) ? composeTakeawayPaymentNote(order) : [];
+  // Takeaway orders carry their payment details in the accepted copy; delivery
+  // orders add a note only when cash is collected on delivery.
+  const paymentLines = isTakeawayType(orderType)
+    ? composeTakeawayPaymentNote(order)
+    : (orderType === 'delivery' ? composeDeliveryPaymentNote(order) : []);
 
   let url = '';
   try {
@@ -1039,6 +1042,27 @@ const composeTakeawayPaymentNote = (order) => {
     `Payment: ${RUPEES.format(total)} — Cash at the counter`,
     'Please pay in cash at the counter when you collect your order.',
   ];
+};
+
+/**
+ * Payment block for a delivery order: only Cash on Delivery needs a customer
+ * note here (card/UPI is already settled or skipped at checkout).
+ */
+const composeDeliveryPaymentNote = (order) => {
+  const total = money(order?.total);
+  const method = String(order?.payment_method || '').toLowerCase();
+  const status = String(order?.payment_status || '').toLowerCase();
+
+  if (status === 'paid' || status === 'refunded') {
+    return [`Payment: ✅ Paid ${RUPEES.format(total)}`];
+  }
+  if (method === 'cash' || status === 'cod') {
+    return [
+      `Payment: ${RUPEES.format(total)} — Cash on Delivery`,
+      'Please keep the cash ready for our delivery rider.',
+    ];
+  }
+  return [];
 };
 
 /** The bill the guest reads on WhatsApp: itemised lines and the final total. */
@@ -1865,6 +1889,7 @@ module.exports = {
   composeConfirmNote,
   composeBillText,
   composeTakeawayPaymentNote,
+  composeDeliveryPaymentNote,
   isTakeawayType,
   addItemsMenuUrl,
   pricedLines,

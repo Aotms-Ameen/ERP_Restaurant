@@ -1101,20 +1101,15 @@ const createOrder = async (req, res, next) => {
     if (needsAddress && (!delivery_address || !delivery_address.trim()))
       return res.status(400).json({ success: false, message: 'Delivery address is required for home delivery orders.' });
 
-    // Delivery is prepaid: the order is not shown to the kitchen until Razorpay
-    // confirms the payment. A fresh delivery order with an amount to pay is
+    // Cash on delivery is allowed for takeaway and delivery alike. A delivery
+    // order paid by Card/UPI stays prepaid: it is not shown to the kitchen until
+    // Razorpay confirms the payment. Such a fresh order with an amount to pay is
     // parked in `awaiting_payment` and promoted to `pending` by
     // services/orderPlacement.js from /payments/verify or the webhook. (This
     // sits after the add-on merge above, which already returned for a merge.)
     const requestedPaymentMethod = String(payment_method || '').trim().toLowerCase();
-    const needsOnlinePayment = isDelivery && total > 0;
-    if (needsOnlinePayment && (!requestedPaymentMethod || requestedPaymentMethod === 'cash')) {
-      return res.status(400).json({
-        success: false,
-        code: 'DELIVERY_PAYMENT_REQUIRED',
-        message: 'Online payment is required to place a delivery order. Please pay by Card or UPI.',
-      });
-    }
+    const isCashOrder = requestedPaymentMethod === 'cash' || (!requestedPaymentMethod && !isDelivery);
+    const needsOnlinePayment = isDelivery && total > 0 && !isCashOrder;
     if (isDelivery) initialStatus = needsOnlinePayment ? 'awaiting_payment' : 'pending';
 
     const order = await prisma.order.create({
@@ -1133,12 +1128,12 @@ const createOrder = async (req, res, next) => {
         payment_method: (couponDiscount > 0 && giftDiscount > 0) ? 'mixed'
                         : giftDiscount > 0 ? 'gift_card'
                         : (requestedPaymentMethod || (isDelivery ? 'card' : 'cash')),
-        // Cash is settled at the counter; card/UPI stay unpaid until
-        // POST /api/payments/verify confirms the gateway signature. A fully
-        // discounted delivery order has nothing left to pay.
-        payment_status: isDelivery
-          ? (total > 0 ? 'unpaid' : 'paid')
-          : ((requestedPaymentMethod || 'cash') === 'cash' ? 'cod' : 'unpaid'),
+        // Cash (counter or on delivery) is collected by staff/rider; card/UPI
+        // stay unpaid until POST /api/payments/verify confirms the gateway
+        // signature. A fully discounted order has nothing left to pay.
+        payment_status: total <= 0
+          ? 'paid'
+          : (isCashOrder ? 'cod' : 'unpaid'),
         status: initialStatus,
         spiceness: normalizeSpiceWord(spiceness),
         special_instructions: cleanInstructions(special_instructions),

@@ -988,6 +988,7 @@ const Cart = () => {
   // Online payment state for the just-placed order (card / UPI only)
   const [paying,           setPaying]           = useState(false);
   const [placedPayment,    setPlacedPayment]    = useState(null); // { status, method, amount, message }
+  const [placedPaymentMethod, setPlacedPaymentMethod] = useState(''); // 'cash' | 'card' | 'upi'
   // Cancelled order handed straight to the tracker so it opens in its cancelled
   // state instead of flashing the pending steps while the first poll answers.
   const [cancelledSeed,    setCancelledSeed]    = useState(null);
@@ -1033,12 +1034,6 @@ const Cart = () => {
   useEffect(() => {
     if (orderMode !== 'delivery') { setPricingData(null); setPricingError(''); }
   }, [orderMode]);
-
-  // Delivery orders are prepaid online only — drop a saved Cash choice when
-  // delivery is selected so the customer picks Card or UPI.
-  useEffect(() => {
-    if (orderMode === 'delivery' && paymentMethod === 'cash') setPaymentMethod('');
-  }, [orderMode, paymentMethod]);
 
   // A scanned table QR fixes the table for the whole session — the floor-plan
   // list is never fetched, so the guest cannot land on someone else's table.
@@ -1095,8 +1090,6 @@ const Cart = () => {
   };
 
   const choosePaymentMethod = (id) => {
-    // Delivery is online-only — Cash is never selectable for home delivery.
-    if (orderMode === 'delivery' && id === 'cash') return;
     setPaymentMethod(id);
     setSavedPaymentMethod(id);
     setOrderError('');
@@ -1249,12 +1242,7 @@ const Cart = () => {
     if (!phone) { setContactError('Please enter your phone number.'); return; }
     if (phone.replace(/\D/g, '').length < 7) { setContactError('Please enter a valid phone number.'); return; }
     if (email && !/^\S+@\S+\.\S+$/.test(email)) { setContactError('Please enter a valid email address.'); return; }
-    if (orderMode === 'delivery' && !activeAddToOrder) {
-      if (!['card', 'upi'].includes(paymentMethod)) {
-        setContactError('Online payment by Card or UPI is required to place a delivery order.');
-        return;
-      }
-    } else if (needsPayment && !paymentMethod && !activeAddToOrder) {
+    if (needsPayment && !paymentMethod && !activeAddToOrder) {
       setContactError('Please select a payment method to continue.');
       return;
     }
@@ -1367,10 +1355,8 @@ const Cart = () => {
         customer_email:  contact.email || undefined,
         total:           grandTotal,
         // Dine-in is paid at the table, so no method is collected up front.
-        // Delivery is always online (Card/UPI) — the backend rejects Cash.
-        payment_method:  needsPayment
-          ? (orderMode === 'delivery' ? (['card', 'upi'].includes(paymentMethod) ? paymentMethod : 'card') : (paymentMethod || undefined))
-          : undefined,
+        // Take away and delivery accept Cash on Delivery, Card or UPI.
+        payment_method:  needsPayment ? (paymentMethod || undefined) : undefined,
         // ── Discount fields so backend saves correct final total ──────────
         coupon_discount:    couponDiscAmt  > 0 ? couponDiscAmt  : undefined,
         gift_card_discount: giftDiscAmt    > 0 ? giftDiscAmt    : undefined,
@@ -1418,6 +1404,7 @@ const Cart = () => {
       setPlacedOrderNum(orderNum);
       setPlacedOrderId(orderId);
       setPlacedOrderType(orderMode);
+      setPlacedPaymentMethod(paymentMethod || '');
       setPlacedKnockBell(knockBell);
       setPlacedCreatedAt(createdIso);
       setPlacedEtaMinutes(Number.isFinite(etaFromApi) && etaFromApi > 0 ? etaFromApi : null);
@@ -1436,11 +1423,12 @@ const Cart = () => {
       // Show success banner first, then allow tracking
       setShowSuccess(true);
 
-      // Card / UPI opens the gateway right away. Cash is settled at the counter.
-      // Delivery is always prepaid: the order stays awaiting_payment until the
-      // gateway confirms, and only then does it reach the kitchen.
-      // An add-on rides on the existing order's bill, so nothing is charged here.
-      if (orderId && needsPayment && !wasAddOn && (orderMode === 'delivery' || (paymentMethod && paymentMethod !== 'cash'))) {
+      // Card / UPI opens the gateway right away. Cash (at the counter or on
+      // delivery) has nothing to collect online. A delivery order paid by
+      // Card/UPI stays awaiting_payment until the gateway confirms, and only
+      // then does it reach the kitchen. An add-on rides on the existing
+      // order's bill, so nothing is charged here.
+      if (orderId && needsPayment && !wasAddOn && paymentMethod && paymentMethod !== 'cash') {
         await runPayment(orderId, { orderNumber: orderNum, contact });
       }
     } catch (err) {
@@ -1467,6 +1455,7 @@ const Cart = () => {
     setPlacedOrderId(null); setPlacedOrderNum(''); setPlacedItemsSnap([]); setPlacedTotal(0);
     setNewCoupon(null); setShowTracker(false); setShowSuccess(false);
     setPlacedOrderType('dinein'); setPlacedKnockBell(true); setPickupExtraItems('');
+    setPlacedPaymentMethod('');
     setPlacedCreatedAt(null); setPlacedEtaMinutes(null); setPlacedDistanceKm(null);
     setPlacedPayment(null); setPaying(false);
     setCancelledSeed(null);
@@ -1569,11 +1558,14 @@ const Cart = () => {
     );
   }
 
-  // Show success banner immediately after placing order. For delivery the order
-  // is only reserved until the prepaid Razorpay payment succeeds, so the banner
-  // waits for payment before calling it placed.
+  // Show success banner immediately after placing order. For delivery paid by
+  // Card/UPI the order is only reserved until the prepaid Razorpay payment
+  // succeeds, so the banner waits for payment before calling it placed. Cash
+  // on delivery has nothing to pay online — it is placed straight away.
   if (showSuccess && placedOrderNum) {
-    const awaitingDeliveryPayment = placedOrderType === 'delivery' && placedPayment?.status !== 'paid';
+    const awaitingDeliveryPayment = placedOrderType === 'delivery'
+      && placedPaymentMethod !== 'cash'
+      && placedPayment?.status !== 'paid';
     return (
       <div className="cart-page min-h-screen flex items-center justify-center p-6">
         <div className="max-w-md w-full">
@@ -1590,7 +1582,7 @@ const Cart = () => {
               estimated_cooking_minutes: placedEtaMinutes,
               distance_km: placedDistanceKm,
               status: awaitingDeliveryPayment ? 'awaiting_payment' : 'pending',
-              payment_status: placedPayment?.status === 'paid' ? 'paid' : (placedOrderType === 'delivery' ? 'unpaid' : 'cod'),
+              payment_status: placedPayment?.status === 'paid' ? 'paid' : (placedPayment ? 'unpaid' : 'cod'),
             }}
             onTrack={() => { setShowSuccess(false); setShowTracker(true); }}
             onAddItems={handleAddItems}
@@ -2287,17 +2279,17 @@ const Cart = () => {
                 </label>
               </div>
 
-              {/* Payment — take away and delivery only. Delivery is prepaid online
-                  (Card/UPI via Razorpay) and placed only after payment; take away
-                  can also pay Cash at the counter after placing. */}
+              {/* Payment — take away and delivery only. Both accept Cash on
+                  Delivery (paid at the counter or to the rider), Card or UPI
+                  via Razorpay; delivery Card/UPI is placed only after payment. */}
               {needsPayment && !activeAddToOrder && (
                 <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-3.5 space-y-3">
                   <p className="text-[10px] font-black uppercase tracking-widest text-text-muted flex items-center gap-2">
                     <CreditCard size={13} className="text-primary" /> Payment Method <span className="text-red-400">*</span>
                   </p>
-                  <div className={`grid ${orderMode === 'delivery' ? 'grid-cols-2' : 'grid-cols-3'} gap-2`}>
+                  <div className="grid grid-cols-3 gap-2">
                     {[
-                      ...(orderMode === 'delivery' ? [] : [{ id: 'cash', label: 'Cash', emoji: '💵' }]),
+                      { id: 'cash', label: 'Cash', emoji: '💵' },
                       { id: 'card', label: 'Card',  emoji: '💳' },
                       { id: 'upi',  label: 'UPI',   emoji: '📱' },
                     ].map(({ id, label, emoji }) => (
@@ -2314,18 +2306,15 @@ const Cart = () => {
                     ))}
                   </div>
                   <p className="text-[11px] leading-relaxed text-white/60">
-                    {orderMode === 'delivery'
-                      ? `Online payment is mandatory for delivery. You will be taken to the secure Razorpay page to pay ₹${grandTotal.toFixed(2)}${paymentMethod === 'card' || paymentMethod === 'upi' ? ` by ${PAYMENT_LABELS[paymentMethod] || paymentMethod}` : ' by Card or UPI'}. Your order is sent to the kitchen only after payment is confirmed.`
-                      : paymentMethod === 'cash'
-                        ? 'Pay in cash at the counter when you collect your order.'
-                        : paymentMethod === 'card' || paymentMethod === 'upi'
-                          ? `You will be taken to the secure Razorpay page to pay ₹${grandTotal.toFixed(2)} by ${PAYMENT_LABELS[paymentMethod] || paymentMethod} right after the order is placed.`
-                          : 'Choose how you want to pay, then continue to payment.'}
+                    {paymentMethod === 'cash'
+                      ? (orderMode === 'delivery'
+                          ? `Pay cash on delivery when your order arrives — our rider will collect ₹${grandTotal.toFixed(2)} at your door.`
+                          : 'Pay in cash at the counter when you collect your order.')
+                      : paymentMethod === 'card' || paymentMethod === 'upi'
+                        ? `You will be taken to the secure Razorpay page to pay ₹${grandTotal.toFixed(2)} by ${PAYMENT_LABELS[paymentMethod] || paymentMethod} right after the order is placed.`
+                        : 'Choose how you want to pay, then continue to payment.'}
                   </p>
-                  {orderMode === 'delivery' && !['card', 'upi'].includes(paymentMethod) && (
-                    <p className="text-[10px] text-yellow-400 font-bold">⚠ Select Card or UPI to continue — online payment is required for delivery</p>
-                  )}
-                  {orderMode !== 'delivery' && !paymentMethod && (
+                  {!paymentMethod && (
                     <p className="text-[10px] text-yellow-400 font-bold">⚠ Select a payment method to continue</p>
                   )}
                 </div>

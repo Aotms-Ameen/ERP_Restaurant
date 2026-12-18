@@ -349,7 +349,7 @@ router.patch('/:id/status', protect, authorize('delivery', 'manager', 'owner', '
     const updated = await prisma.delivery.update({
       where: { id: delivery.id },
       data,
-      include: { order: { select: { id: true, order_number: true } } },
+      include: { order: { select: { id: true, order_number: true, total: true, delivery_fee: true, payment_method: true, payment_status: true } } },
     });
 
     // Sync order status so customer live tracking stays accurate
@@ -364,7 +364,11 @@ router.patch('/:id/status', protect, authorize('delivery', 'manager', 'owner', '
       // is no longer needed for the live-tracking window.
       await prisma.order.update({
         where: { id: delivery.order_id },
-        data: { status: orderStatusMap[status] },
+        data: {
+          status: orderStatusMap[status],
+          // Rider collected the cash — the order is settled now.
+          ...(status === 'paid' ? { payment_status: 'paid' } : {}),
+        },
       });
     }
 
@@ -380,7 +384,7 @@ router.patch('/:id/status', protect, authorize('delivery', 'manager', 'owner', '
         title: isPrepaid ? '🏠 Order Delivered' : '🏠 Order Delivered — Collect Payment',
         message: isPrepaid
           ? `${req.user.name} delivered order #${orderNum} (prepaid online — no cash to collect).`
-          : `${req.user.name} delivered order #${orderNum}. Please collect ₹${delivery.delivery_fee || 0} payment from the customer.`,
+          : `${req.user.name} delivered order #${orderNum}. Please collect ₹${delivery.order?.total || delivery.delivery_fee || 0} payment from the customer.`,
       });
     }
 

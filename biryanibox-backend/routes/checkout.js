@@ -159,22 +159,16 @@ router.post('/', protect, async (req, res, next) => {
     // ── 5. Final total ─────────────────────────────────────────────────────
     const finalTotal = +Math.max(0, subtotal - giftCardUsed - couponDiscount + deliveryFee).toFixed(2);
 
-    // Delivery is prepaid online only: no Cash on delivery, and the order stays
-    // awaiting_payment until the gateway confirms it. payments/verify then calls
+    // Cash on delivery is allowed for takeaway and delivery alike. A delivery
+    // order paid by Card/UPI stays prepaid: the order waits in `awaiting_payment`
+    // until the gateway confirms it, and payments/verify then calls
     // promotePaidDeliveryOrder, which deducts stock, notifies the kitchen and
-    // records the booking — only then is the order actually placed.
+    // records the booking — only then is the order actually placed. A Cash on
+    // delivery order is placed immediately like any counter order.
     const isDeliveryOrder = order_type === 'delivery';
-    const deliveryNeedsPayment = isDeliveryOrder && finalTotal > 0;
-    if (deliveryNeedsPayment) {
-      const requested = String(payment_method || '').trim().toLowerCase();
-      if (!requested || requested === 'cash') {
-        return res.status(400).json({
-          success: false,
-          code: 'DELIVERY_PAYMENT_REQUIRED',
-          message: 'Online payment is required to place a delivery order. Please pay by Card or UPI.',
-        });
-      }
-    }
+    const requestedMethod = String(payment_method || '').trim().toLowerCase() || 'cash';
+    const isCashOrder = requestedMethod === 'cash';
+    const deliveryNeedsPayment = isDeliveryOrder && finalTotal > 0 && !isCashOrder;
 
     // ── 6. Stock check ─────────────────────────────────────────────────────
     for (const ci of cartItems) {
@@ -190,7 +184,7 @@ router.post('/', protect, async (req, res, next) => {
     }
 
     // ── 7. Determine payment method ────────────────────────────────────────
-    let finalPaymentMethod = String(payment_method || '').trim().toLowerCase() || 'cash';
+    let finalPaymentMethod = requestedMethod;
     if (giftCardUsed > 0 && couponDiscount > 0) finalPaymentMethod = 'mixed';
     else if (giftCardUsed > 0) finalPaymentMethod = 'gift_card';
 
@@ -235,12 +229,12 @@ router.post('/', protect, async (req, res, next) => {
             status:             deliveryNeedsPayment ? 'awaiting_payment' : 'pending',
             order_type:         order_type || 'dine-in',
             payment_method:     finalPaymentMethod,
-            // Cash settles at the counter; card/UPI stay unpaid until the
-            // gateway signature is confirmed by /api/payments/verify.
-            // Delivery is always prepaid online (no COD).
-            payment_status:     isDeliveryOrder
-                                  ? (deliveryNeedsPayment ? 'unpaid' : 'paid')
-                                  : (finalPaymentMethod === 'cash' ? 'cod' : 'unpaid'),
+            // Cash (counter or on delivery) is collected by staff/rider;
+            // card/UPI stay unpaid until the gateway signature is confirmed
+            // by /api/payments/verify. A zero-total order is already settled.
+            payment_status:     finalTotal <= 0
+                                  ? 'paid'
+                                  : (isCashOrder ? 'cod' : 'unpaid'),
             delivery_address:   order_type === 'delivery' ? delivery_address : null,
             delivery_notes:     order_type === 'delivery' ? (delivery_notes || '') : null,
             knock_bell:         order_type === 'delivery' ? (knock_bell !== false) : undefined,
@@ -331,32 +325,11 @@ router.post('/', protect, async (req, res, next) => {
       });
     }
 
-    // ── 12. Auto-create delivery record ────────────────────────────────────
-    // A prepaid delivery order only gets its delivery row once the chef marks
-    // cooking done (orders.js), just like the main cart checkout.
-    let deliveryRecord = null;
-    if (order_type === 'delivery' && !deliveryNeedsPayment) {
-      const customer = await prisma.user.findUnique({
-        where: { id: req.user.id },
-        select: { name: true, phone: true },
-      });
-      deliveryRecord = await prisma.delivery.create({
-        data: {
-          order_id:         order.id,
-          customer_id:      req.user.id,
-          customer_name:    customer?.name || '',
-          phone:            customer?.phone || '',
-          delivery_address,
-          delivery_notes:   delivery_notes || '',
-          knock_bell:       knock_bell !== false,
-          delivery_fee:     deliveryFee,
-          distance_km:      deliveryDistanceKm || null,
-          status:           'pending',
-          order_placed_at:  new Date(),
-        },
-      });
-      deliveryRecord = withId(deliveryRecord);
-    }
+    // ── 12. Delivery record ────────────────────────────────────────────────
+    // Both cash-on-delivery and prepaid delivery orders get their delivery row
+    // when the chef marks cooking done (orders.js), just like the main cart
+    // checkout, so riders never see an order before it is packed.
+    const deliveryRecord = null;
 
     res.status(201).json({
       success: true,

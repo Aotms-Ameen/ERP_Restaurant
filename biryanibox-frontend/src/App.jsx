@@ -16,6 +16,7 @@ import ProtectedRoute    from './components/ProtectedRoute';
 // Staff screens, the profile hub, the games and the design reference are
 // downloaded only when their route is opened — a customer should not pay for
 // the ~395 kB dashboard before the menu paints (audit A-05).
+const TrackOrder        = lazy(() => import('./pages/TrackOrder'));
 const Dashboard         = lazy(() => import('./pages/Dashboard'));
 const DeliveryDashboard = lazy(() => import('./pages/DeliveryDashboard'));
 const ProfileHub        = lazy(() => import('./pages/ProfileHub'));
@@ -60,6 +61,7 @@ function App() {
           <Route path="/checkout"     element={<Checkout />} />
           <Route path="/auth"         element={<CustomerAuth />} />
           <Route path="/history"      element={<OrderHistory />} />
+          <Route path="/track/:orderId" element={<TrackOrder />} />
           <Route path="/gift-cards"   element={<GiftCards />} />
           <Route path="/catering"     element={<Catering />} />
           <Route path="/reservations" element={<Reservations />} />

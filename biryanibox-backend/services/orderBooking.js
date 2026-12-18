@@ -290,6 +290,7 @@ const composeConfirmNote = ({
   etaMinutes,
   paymentLines = [],
   canAddMore = false,
+  address = '',
 }) => {
   const parts = [name ? `Thank You For Ordering, ${name}!` : 'Thank You For Ordering!'];
 
@@ -335,6 +336,10 @@ const composeConfirmNote = ({
 
   if (where) parts.push(where);
 
+  if (String(orderType || '').trim().toLowerCase() === 'delivery' && address) {
+    parts.push(`Deliver to: ${address}`);
+  }
+
   if (paymentLines.length > 0) parts.push('', ...paymentLines);
 
   if (canAddMore) {
@@ -352,7 +357,7 @@ const composeConfirmNote = ({
  * without the greeting, the total or the cook time — those have their own
  * template variables.
  */
-const composeConfirmDetails = ({ items = [], removedItems = [], orderType, tableNumber, paymentLines = [] }) => {
+const composeConfirmDetails = ({ items = [], removedItems = [], orderType, tableNumber, paymentLines = [], address = '' }) => {
   const parts = [];
 
   if (removedItems.length > 0) {
@@ -384,6 +389,10 @@ const composeConfirmDetails = ({ items = [], removedItems = [], orderType, table
   const where = [ORDER_LABEL[orderType] ?? orderType, tableLabelOf(tableNumber)].filter(Boolean).join(' · ');
   if (where) parts.push('', where);
 
+  if (String(orderType || '').trim().toLowerCase() === 'delivery' && address) {
+    parts.push(`Deliver to: ${address}`);
+  }
+
   return parts.join('\n');
 };
 
@@ -397,14 +406,29 @@ const composeConfirmDetails = ({ items = [], removedItems = [], orderType, table
  */
 const ORDER_TEMPLATE_NAMES = ['order_confirmed_update', 'order_confirmation', 'order_update', 'order_confirmed'];
 
-const approvedTemplateNames = () => {
-  const configured = String(process.env.ORDER_WA_TEMPLATE || '')
+/** Any template name list: configured in the env first, then published defaults. */
+const templateNamesFor = (envKey, defaults) => {
+  const configured = String(process.env[envKey] || '')
     .split(',')
     .map((name) => name.trim())
     .filter(Boolean);
 
-  return [...new Set([...configured, ...ORDER_TEMPLATE_NAMES])];
+  return [...new Set([...configured, ...defaults])];
 };
+
+const approvedTemplateNames = () => templateNamesFor('ORDER_WA_TEMPLATE', ORDER_TEMPLATE_NAMES);
+
+// Staff-facing templates let riders/counter receive WhatsApp updates even when
+// their own 24-hour window is closed. Configure the Meta-approved names in env.
+const riderTemplateNames = () => templateNamesFor('RIDER_WA_TEMPLATE', [
+  'rider_order_alert', 'rider_alert', 'delivery_staff_alert', 'staff_alert',
+]);
+const startedTemplateNames = () => templateNamesFor('DELIVERY_STARTED_WA_TEMPLATE', [
+  'delivery_started', 'order_started', 'delivery_on_the_way', 'order_on_the_way',
+]);
+const thankYouTemplateNames = () => templateNamesFor('ORDER_THANKYOU_WA_TEMPLATE', [
+  'delivery_thankyou', 'order_thankyou', 'thank_you', 'order_feedback',
+]);
 
 /** The language preference: en_US, then en, then anything else English. */
 const languageRank = (language) => {
@@ -471,8 +495,8 @@ const refreshOrderTemplateRows = async (account, names) => {
   }
 };
 
-const findApprovedOrderTemplate = async (account) => {
-  const names = approvedTemplateNames();
+const findApprovedOrderTemplate = async (account, namesOverride = null) => {
+  const names = Array.isArray(namesOverride) && namesOverride.length ? namesOverride : approvedTemplateNames();
 
   const load = () => prisma.whatsAppTemplate.findMany({
     where: { name: { in: names }, status: 'APPROVED' },
@@ -538,9 +562,9 @@ const templateValue = (token, facts) => {
  * count all read. Answers null when no approved template exists, so the caller
  * keeps the `outside-24h` verdict.
  */
-const sendByApprovedTemplate = async ({ contact, conversation, noteId, source, guardKey, orderId, facts }) => {
+const sendByApprovedTemplate = async ({ contact, conversation, noteId, source, guardKey, orderId, facts, templateNames = null }) => {
   const account = await wa.getAccount();
-  const template = await findApprovedOrderTemplate(account);
+  const template = await findApprovedOrderTemplate(account, templateNames);
   if (!template) return null;
 
   if (!wa.canSend(account)) return { sent: false, reason: 'cannot-send' };
@@ -850,6 +874,7 @@ const sendKitchenConfirmation = async ({ order, items = [], removedItems = [], e
   const eta = Number(etaMinutes) > 0 ? Math.round(Number(etaMinutes)) : (order.estimated_cooking_minutes || 20);
   const orderType = String(order.order_type || '').trim();
   const tableNumber = String(order.table_number || '').trim();
+  const deliveryAddress = String(order.delivery_address || '').trim();
   // Takeaway orders carry their payment details in the accepted copy; delivery
   // orders add a note only when cash is collected on delivery.
   const paymentLines = isTakeawayType(orderType)
@@ -874,6 +899,7 @@ const sendKitchenConfirmation = async ({ order, items = [], removedItems = [], e
     etaMinutes: eta,
     paymentLines,
     canAddMore: Boolean(url),
+    address: deliveryAddress,
   });
 
   // What the approved template's variables say when the 24-hour window is
@@ -884,7 +910,7 @@ const sendKitchenConfirmation = async ({ order, items = [], removedItems = [], e
     order_type: [ORDER_LABEL[orderType] ?? orderType, tableLabelOf(tableNumber)]
       .filter(Boolean)
       .join(' · ') || 'Order',
-    details: composeConfirmDetails({ items: pricedItems, removedItems: pricedRemoved, orderType, tableNumber, paymentLines }),
+    details: composeConfirmDetails({ items: pricedItems, removedItems: pricedRemoved, orderType, tableNumber, paymentLines, address: deliveryAddress }),
     total: RUPEES.format(money(order.total)),
     eta: String(eta),
   };
@@ -1451,18 +1477,6 @@ const sendThankYouToCustomer = async ({ order } = {}) => {
   });
   if (!conversation) conversation = await prisma.whatsAppConversation.create({ data: { contact_id: contact.id } });
 
-  const lastInbound = await prisma.whatsAppMessage.findFirst({
-    where: { direction: 'in', conversation: { is: { contact_id: contact.id } } },
-    orderBy: { created_at: 'desc' },
-    select: { created_at: true },
-  });
-  if (!lastInbound || Date.now() - lastInbound.created_at.getTime() > WINDOW_MS) {
-    return { sent: false, reason: 'outside-24h' };
-  }
-
-  const account = await wa.getAccount();
-  if (!wa.canSend(account)) return { sent: false, reason: 'cannot-send' };
-
   const name = contactInfo.name ? `, ${contactInfo.name}` : '';
   const total = money(order.total);
   const isDelivery = String(order.order_type || '').toLowerCase() === 'delivery';
@@ -1490,6 +1504,39 @@ const sendThankYouToCustomer = async ({ order } = {}) => {
         `Your bill${order.order_number ? ` for Order #${order.order_number}` : ''} of ${RUPEES.format(total)} is settled.`,
         'We hope you enjoyed your meal — please visit us again soon! 🍛',
       ].join('\n');
+
+  const lastInbound = await prisma.whatsAppMessage.findFirst({
+    where: { direction: 'in', conversation: { is: { contact_id: contact.id } } },
+    orderBy: { created_at: 'desc' },
+    select: { created_at: true },
+  });
+  if (!lastInbound || Date.now() - lastInbound.created_at.getTime() > WINDOW_MS) {
+    // Outside the window only an approved template can reach the customer.
+    let byTemplate = null;
+    try {
+      byTemplate = await sendByApprovedTemplate({
+        contact,
+        conversation,
+        source: 'order-thankyou',
+        orderId: order.id,
+        facts: {
+          name: contactInfo.name || 'there',
+          order_number: String(order.order_number || ''),
+          details: text.replace(/\s*\n+\s*/g, ' · '),
+          total: RUPEES.format(total),
+          eta: '',
+          order_type: isDelivery ? 'Home delivery' : 'Order',
+        },
+        templateNames: thankYouTemplateNames(),
+      });
+    } catch (err) {
+      console.error('[Leads] The thank-you template was not sent:', err?.message || err);
+    }
+    return byTemplate ?? { sent: false, reason: 'outside-24h' };
+  }
+
+  const account = await wa.getAccount();
+  if (!wa.canSend(account)) return { sent: false, reason: 'cannot-send' };
 
   const outcome = await botFlowService.sendLine({
     account,
@@ -1611,11 +1658,198 @@ const sendTakeawayReadyToCustomer = async ({ order, items = null } = {}) => {
 };
 
 /**
+ * A WhatsApp update aimed at a staff member (rider, counter) rather than a
+ * customer. Written into the same lead thread so the inbox shows what was
+ * sent. Inside the 24-hour window the copy goes out free-form; outside it, an
+ * approved staff template (RIDER_WA_TEMPLATE / STAFF_WA_TEMPLATE or the
+ * published defaults) is tried, and the verdict is stamped on the note.
+ */
+const sendStaffWhatsApp = async ({
+  phone: rawPhone,
+  name = '',
+  text,
+  source = 'staff-alert',
+  facts = {},
+  templateNames = null,
+  payload = {},
+} = {}) => {
+  if (!text) return { sent: false, reason: 'no-text' };
+
+  const phone = withCountry(normaliseWaId(rawPhone));
+  if (!phone) return { sent: false, reason: 'no-phone' };
+
+  const contact = await upsertContact({ phone, name, email: null });
+  if (!contact) return { sent: false, reason: 'error', error: 'The contact could not be stored' };
+
+  let conversation = await prisma.whatsAppConversation.findFirst({
+    where: { contact_id: contact.id, status: 'open' },
+    orderBy: { last_message_at: 'desc' },
+  });
+  if (!conversation) conversation = await prisma.whatsAppConversation.create({ data: { contact_id: contact.id } });
+
+  const notePayload = { source, ...payload };
+  const note = await prisma.whatsAppMessage.create({
+    data: {
+      conversation_id: conversation.id,
+      direction: 'out',
+      message_type: 'note',
+      kind: 'note',
+      status: 'sent',
+      meta_id: null,
+      body: String(text).slice(0, 4000),
+      payload: notePayload,
+    },
+  });
+  await prisma.whatsAppConversation.update({
+    where: { id: conversation.id },
+    data: { last_message_at: note.created_at, status: 'open' },
+  }).catch(() => {});
+
+  const lastInbound = await prisma.whatsAppMessage.findFirst({
+    where: { direction: 'in', conversation: { is: { contact_id: contact.id } } },
+    orderBy: { created_at: 'desc' },
+    select: { created_at: true },
+  });
+  const windowOpen = lastInbound && Date.now() - lastInbound.created_at.getTime() <= WINDOW_MS;
+
+  let result;
+  if (windowOpen) {
+    const account = await wa.getAccount();
+    if (!wa.canSend(account)) {
+      result = { sent: false, reason: 'cannot-send' };
+    } else {
+      try {
+        const outcome = await botFlowService.sendLine({
+          account,
+          contact,
+          conversation,
+          text,
+          payload: { ...notePayload, note_id: note.id },
+        });
+        result = outcome.status === 'sent'
+          ? { sent: true, meta_id: outcome.metaId }
+          : { sent: false, reason: 'refused', error: outcome.error ?? null };
+      } catch (err) {
+        result = { sent: false, reason: 'error', error: String(err?.message || 'Could not send') };
+      }
+    }
+  } else {
+    let byTemplate = null;
+    try {
+      byTemplate = await sendByApprovedTemplate({
+        contact,
+        conversation,
+        noteId: note.id,
+        source,
+        facts: {
+          name: name || 'there',
+          details: String(text).replace(/\s*\n+\s*/g, ' · ').slice(0, 900),
+          ...facts,
+        },
+        templateNames,
+      });
+    } catch (err) {
+      console.error('[Leads] staff template send failed:', err?.message || err);
+    }
+    result = byTemplate ?? { sent: false, reason: 'outside-24h' };
+  }
+
+  try {
+    await prisma.whatsAppMessage.update({
+      where: { id: note.id },
+      data: { payload: { ...notePayload, delivery: result } },
+    });
+  } catch (err) {
+    console.error('[Leads] the staff alert stamp was not written:', err.message);
+  }
+  try { inboxBus.publish(conversation.id); } catch { /* nobody listening */ }
+
+  return result;
+};
+
+/**
+ * Tells every active rider on WhatsApp that a delivery order has just been
+ * accepted by the kitchen: the order is placed, come to the counter in about
+ * the cook time (20 minutes by default) to pick it up. Riders without a phone
+ * on file are skipped, and a template keeps the alert deliverable outside the
+ * 24-hour window.
+ */
+const notifyRidersOnAccept = async ({ order, etaMinutes } = {}) => {
+  if (!order || String(order.order_type || '').toLowerCase() !== 'delivery') {
+    return { notified: 0, results: [] };
+  }
+
+  const riders = await prisma.user.findMany({
+    where: {
+      role: { in: ['delivery', 'rider'] },
+      is_active: true,
+      phone: { not: null },
+    },
+    select: { id: true, name: true, phone: true },
+  });
+
+  const eta = Number(etaMinutes) > 0 ? Math.round(Number(etaMinutes)) : (order.estimated_cooking_minutes || 20);
+  const orderNumber = order.order_number || order.id;
+  const address = String(order.delivery_address || '').trim();
+  const total = money(order.total);
+  const method = String(order.payment_method || '').toLowerCase();
+  const status = String(order.payment_status || '').toLowerCase();
+  const collectCash = method === 'cash' || status === 'cod';
+
+  const lines = [
+    `🛵 *New delivery order #${orderNumber}*`,
+    `The order is placed. Please come to the counter in about ${eta} mins to pick it up.`,
+  ];
+  if (address) lines.push('', `Deliver to: ${address}`);
+  if (total > 0) {
+    lines.push(collectCash
+      ? `Payment: Collect ₹${total} cash on delivery.`
+      : 'Payment: Prepaid — no cash to collect.');
+  }
+  const text = lines.join('\n');
+
+  const facts = {
+    order_number: String(orderNumber),
+    total: RUPEES.format(total),
+    eta: String(eta),
+    order_type: 'Home delivery',
+  };
+  const payload = {
+    order_id: String(order.id),
+    order_number: order.order_number || null,
+    rider_alert: true,
+  };
+
+  const results = await Promise.all(riders.map(async (rider) => {
+    if (!withCountry(normaliseWaId(rider.phone))) {
+      return { rider_id: rider.id, sent: false, reason: 'no-phone' };
+    }
+    try {
+      const outcome = await sendStaffWhatsApp({
+        phone: rider.phone,
+        name: rider.name || '',
+        text,
+        source: 'rider-new-delivery',
+        facts,
+        templateNames: riderTemplateNames(),
+        payload,
+      });
+      return { rider_id: rider.id, ...outcome };
+    } catch (err) {
+      return { rider_id: rider.id, sent: false, reason: 'error', error: String(err?.message || err) };
+    }
+  }));
+
+  return { notified: results.filter((r) => r.sent).length, results };
+};
+
+/**
  * Sent when the rider picks up a delivery order: the customer is told their
  * order has started, who is bringing it and how to follow the rider's live
  * location. Follows the same 24-hour window rule as the other customer updates
- * (free-form only while the window is open); the team copy is still written to
- * the thread so the inbox shows what the guest was sent.
+ * (free-form only while the window is open, an approved template otherwise);
+ * the team copy is still written to the thread so the inbox shows what the
+ * guest was sent.
  */
 const sendOrderStartedToCustomer = async ({ order, delivery = null, rider = null } = {}) => {
   if (!order) return { sent: false, reason: 'no-order' };
@@ -1636,6 +1870,7 @@ const sendOrderStartedToCustomer = async ({ order, delivery = null, rider = null
   const orderNumber = order.order_number || order.id;
   const riderName = String(rider?.name || '').trim();
   const riderPhone = String(rider?.phone || '').trim();
+  const trackingUrl = order.id ? `${menuBaseUrl()}/track/${encodeURIComponent(String(order.id))}` : '';
 
   // Rider's live position: stored lat/lng first, else a "lat,lng" string.
   const toCoordinate = (value) => {
@@ -1662,7 +1897,12 @@ const sendOrderStartedToCustomer = async ({ order, delivery = null, rider = null
   if (riderName || riderPhone) {
     parts.push('', `Rider: ${[riderName, riderPhone].filter(Boolean).join(' · ')}`);
   }
-  if (liveLocationUrl) {
+  if (trackingUrl) {
+    parts.push('', `📍 *Track your order live:* ${trackingUrl}`);
+    parts.push(liveLocationUrl
+      ? `🗺️ Rider on map: ${liveLocationUrl}`
+      : 'Your rider will start sharing live location shortly.');
+  } else if (liveLocationUrl) {
     parts.push(`📍 Live location: ${liveLocationUrl}`);
   } else {
     parts.push('📍 Live location: your rider will share it shortly.');
@@ -1677,6 +1917,7 @@ const sendOrderStartedToCustomer = async ({ order, delivery = null, rider = null
     customer_name: contactInfo.name || null,
     rider_name: riderName || null,
     live_location: liveLocationUrl,
+    tracking_url: trackingUrl || null,
   };
 
   const note = await prisma.whatsAppMessage.create({
@@ -1702,7 +1943,29 @@ const sendOrderStartedToCustomer = async ({ order, delivery = null, rider = null
     select: { created_at: true },
   });
   if (!lastInbound || Date.now() - lastInbound.created_at.getTime() > WINDOW_MS) {
-    const result = { sent: false, reason: 'outside-24h' };
+    // Outside the window only an approved template can reach the customer.
+    let byTemplate = null;
+    try {
+      byTemplate = await sendByApprovedTemplate({
+        contact,
+        conversation,
+        noteId: note.id,
+        source: 'delivery-started',
+        orderId: order.id,
+        facts: {
+          name: contactInfo.name || 'there',
+          order_number: String(orderNumber),
+          details: text.replace(/\s*\n+\s*/g, ' · '),
+          total: RUPEES.format(money(order.total)),
+          eta: '',
+          order_type: 'Home delivery',
+        },
+        templateNames: startedTemplateNames(),
+      });
+    } catch (err) {
+      console.error('[Leads] The order-started template was not sent:', err?.message || err);
+    }
+    const result = byTemplate ?? { sent: false, reason: 'outside-24h' };
     await prisma.whatsAppMessage.update({
       where: { id: note.id },
       data: { payload: { ...payload, delivery: result } },
@@ -1884,6 +2147,8 @@ module.exports = {
   sendOrderBill,
   handleBillTap,
   sendThankYouToCustomer,
+  sendStaffWhatsApp,
+  notifyRidersOnAccept,
   composeNote,
   composeAddonNote,
   composeConfirmNote,

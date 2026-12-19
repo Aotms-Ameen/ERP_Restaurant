@@ -1702,6 +1702,11 @@ const ChefKitchenModule = ({ orders, updateOrderStatus, ingredients, onEstimate,
   const [removedByOrder, setRemovedByOrder] = useState({});
   const [confirmingId, setConfirmingId] = useState(null);
   const [confirmError, setConfirmError] = useState({});
+  // Orders whose "Mark Cooking Done" request is in flight (button shows a
+  // spinner + stays disabled so the chef doesn't tap it repeatedly while the
+  // server update is still pending and the card is about to leave the queue).
+  const [completingIds, setCompletingIds] = useState({});
+  const [completeError, setCompleteError] = useState({});
   // Card called out after opening a kitchen alert from the notification bell
   const [highlightOrderId, setHighlightOrderId] = useState(null);
   const handledFocusRef = useRef(null);
@@ -1901,6 +1906,22 @@ const ChefKitchenModule = ({ orders, updateOrderStatus, ingredients, onEstimate,
       setConfirmError(prev => { const next = { ...prev }; delete next[orderId]; return next; });
     } finally {
       setConfirmingId(null);
+    }
+  };
+
+  // Chef marks cooking done: the ticket disappears from the active queue once the
+  // server confirms, so lock the button with a loading state until then.
+  const completeCooking = async (orderId) => {
+    if (completingIds[orderId]) return;
+    setCompletingIds(prev => ({ ...prev, [orderId]: true }));
+    setCompleteError(prev => ({ ...prev, [orderId]: '' }));
+    try {
+      const result = await updateOrderStatus(orderId, 'completed_cooking');
+      if (!result) {
+        setCompleteError(prev => ({ ...prev, [orderId]: 'Could not mark cooking done. Please try again.' }));
+      }
+    } finally {
+      setCompletingIds(prev => { const next = { ...prev }; delete next[orderId]; return next; });
     }
   };
 
@@ -2365,15 +2386,34 @@ const ChefKitchenModule = ({ orders, updateOrderStatus, ingredients, onEstimate,
                       </div>
                     );
                   })()}
-                  {isCooking && (
-                    <div className="space-y-2">
-                      <button onClick={() => updateOrderStatus(id, 'completed_cooking')}
-                        className="gl-btn gl-btn-block"
-                        style={{ background: '#16a34a', color: '#ffffff', boxShadow: '0 10px 22px -14px rgba(22,163,74,.9)' }}>
-                        <CheckSquare size={14} /> Mark Cooking Done ✓
-                      </button>
-                    </div>
-                  )}
+                  {isCooking && (() => {
+                    const isCompleting = !!completingIds[id];
+                    return (
+                      <div className="space-y-2">
+                        <button
+                          type="button"
+                          onClick={() => completeCooking(id)}
+                          disabled={isCompleting}
+                          aria-busy={isCompleting}
+                          className="gl-btn gl-btn-block"
+                          style={{
+                            background: isCompleting ? '#86efac' : '#16a34a',
+                            color: isCompleting ? '#166534' : '#ffffff',
+                            boxShadow: isCompleting ? 'none' : '0 10px 22px -14px rgba(22,163,74,.9)',
+                            opacity: isCompleting ? 0.85 : 1,
+                            cursor: isCompleting ? 'wait' : 'pointer',
+                          }}
+                        >
+                          {isCompleting
+                            ? <><Loader size={14} className="animate-spin" /> Marking done…</>
+                            : <><CheckSquare size={14} /> Mark Cooking Done ✓</>}
+                        </button>
+                        {completeError[id] && (
+                          <p role="alert" style={{ fontSize: 11, fontWeight: 700, color: '#b91c1c' }}>{completeError[id]}</p>
+                        )}
+                      </div>
+                    );
+                  })()}
                   {!isPending && confirmError[id] && (
                     <p role="alert" style={{ fontSize: 11, fontWeight: 700, color: '#b91c1c', marginTop: 8 }}>{confirmError[id]}</p>
                   )}

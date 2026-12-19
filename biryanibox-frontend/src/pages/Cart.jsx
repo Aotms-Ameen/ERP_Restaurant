@@ -871,7 +871,7 @@ const OrderSuccessBanner = ({ orderNum, orderType = 'dinein', knockBell = true, 
 
 // ── Main Cart ─────────────────────────────────────────────────────────────────
 const Cart = () => {
-  const { cart, addToCart, removeFromCart, removeLines, clearCart, total, tableNumber, tableToken } = useCart();
+  const { cart, addToCart, removeFromCart, removeLines, clearCart, total, tableNumber, tableToken, releaseTableSession } = useCart();
   const { user }  = useAuth();
   const navigate  = useNavigate();
   const userId    = user?._id || user?.id || user?.email || null;
@@ -1083,6 +1083,33 @@ const Cart = () => {
       if (savedTable) setSelectedTable(savedTable);
     }
   };
+
+  // Leave the scanned-table session from the cart itself (e.g. the guest has
+  // finished their meal and left, or simply wants takeaway / delivery): the
+  // picked lines move into the regular cart and the device is freed from the
+  // table so the order type buttons become available.
+  const handleLeaveTableSession = () => {
+    releaseTableSession();
+    clearAddToOrder();
+    setAddToOrder(null);
+    setOrderMode('pickup');
+    setSavedOrderMode('pickup');
+    setOrderError('');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  // The scanned-table session ended while this cart was open (bill paid,
+  // expiry, or manual release): unpin the dining mode so takeaway / delivery
+  // can be chosen instead of staying stuck on dine-in.
+  const wasQrSessionRef = useRef(qrSession);
+  useEffect(() => {
+    if (wasQrSessionRef.current && !qrSession) {
+      const next = normalizeOrderMode(getSavedOrderMode()) || 'pickup';
+      setOrderMode(next);
+      setOrderError('');
+    }
+    wasQrSessionRef.current = qrSession;
+  }, [qrSession]);
 
   const selectTable = (value) => {
     setSelectedTable(value);
@@ -1413,7 +1440,15 @@ const Cart = () => {
       setPlacedDistanceKm(Number.isFinite(Number(pricingData?.distanceKm)) && Number(pricingData.distanceKm) > 0
         ? Number(pricingData.distanceKm)
         : null);
-      saveActiveOrder({ orderId, orderNum, items: snapshot, total: placedTotalNow, orderType: orderMode, placedAt: Date.now() });
+      saveActiveOrder({
+        orderId,
+        orderNum,
+        items: snapshot,
+        total: placedTotalNow,
+        orderType: orderMode,
+        table: orderMode === 'dinein' ? String(tableNumber || tableSession || '').trim() : '',
+        placedAt: Date.now(),
+      });
       setCancelledSeed(null);
       clearCart();
       // The add-on is done — stop merging future carts into that same bill.
@@ -1988,6 +2023,10 @@ const Cart = () => {
                       You scanned this table&rsquo;s QR code, so the order is served here — only dine-in is available.
                       Payment is settled at the table after your meal, so no payment method is needed now.
                     </p>
+                    <button type="button" onClick={handleLeaveTableSession}
+                      className="w-full py-2.5 rounded-xl bg-white/5 border border-white/10 text-[10px] font-black uppercase tracking-widest text-text-muted hover:text-white hover:bg-white/10 hover:border-white/25 transition-all">
+                      Order takeaway or delivery instead
+                    </button>
                   </>
                 ) : (
                   <>

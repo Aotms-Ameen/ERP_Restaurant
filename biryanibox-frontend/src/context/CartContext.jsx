@@ -9,6 +9,17 @@ const safeGet = (key, fallback = null) => {
 };
 const safeSet = (key, value) => { try { localStorage.setItem(key, value); } catch {} };
 const safeRemove = (key) => { try { localStorage.removeItem(key); } catch {} };
+const safeSessionGet = (key) => { try { return sessionStorage.getItem(key); } catch { return null; } };
+const safeSessionSet = (key, value) => { try { sessionStorage.setItem(key, value); } catch {} };
+const safeSessionRemove = (key) => { try { sessionStorage.removeItem(key); } catch {} };
+const sessionStorageAvailable = () => {
+  try {
+    const probe = "__bb_session_probe";
+    sessionStorage.setItem(probe, "1");
+    sessionStorage.removeItem(probe);
+    return true;
+  } catch { return false; }
+};
 const safeParseJSON = (str, fallback) => {
   try { return JSON.parse(str || "null") ?? fallback; }
   catch { return fallback; }
@@ -23,6 +34,15 @@ const isCustomerLoggedIn = () => {
 };
 
 const TABLE_CARTS_KEY = "biryani_box_table_carts";
+const TABLE_AT_KEY = "biryani_box_table_at";     // when the sitting started / last ordered
+const TABLE_TAB_KEY = "bb_table_tab";            // set only in the tab that scanned the QR
+// A scanned table binds this device to dine-in; that binding must not outlive
+// the sitting. Four hours matches the backend's "recent served" window.
+const TABLE_SESSION_TTL_MS = 4 * 60 * 60 * 1000;
+// Order states where the kitchen or the ride is still working on it.
+const LIVE_ORDER_STATUSES = new Set([
+  "pending", "pending_confirmation", "start_cooking", "completed_cooking", "dispatched",
+]);
 
 const getLocalCart = () => safeParseJSON(safeGet("biryani_box_cart"), []);
 
@@ -59,8 +79,14 @@ export const CartProvider = ({ children }) => {
   }, [tableKey]);
 
   useEffect(() => {
-    if (String(tableNumber || "").trim()) safeSet("biryani_box_table", tableNumber);
-    else safeRemove("biryani_box_table");
+    if (String(tableNumber || "").trim()) {
+      safeSet("biryani_box_table", tableNumber);
+      if (!safeGet(TABLE_AT_KEY)) safeSet(TABLE_AT_KEY, String(Date.now()));
+    } else {
+      safeRemove("biryani_box_table");
+      safeRemove(TABLE_AT_KEY);
+      safeSessionRemove(TABLE_TAB_KEY);
+    }
   }, [tableNumber]);
   useEffect(() => {
     if (String(tableToken || "").trim()) safeSet("biryani_box_table_token", tableToken);
@@ -178,6 +204,10 @@ export const CartProvider = ({ children }) => {
     });
     setTableNumber("");
     setTableToken("");
+    safeRemove(TABLE_AT_KEY);
+    safeSessionRemove(TABLE_TAB_KEY);
+    setSavedOrderMode("");
+    setSavedLandingTable("");
   }, [tableNumber]);
 
   // The bill is settled (or the order cancelled): leave the scanned table
@@ -196,6 +226,8 @@ export const CartProvider = ({ children }) => {
     setTableToken("");
     safeRemove("biryani_box_table");
     safeRemove("biryani_box_table_token");
+    safeRemove(TABLE_AT_KEY);
+    safeSessionRemove(TABLE_TAB_KEY);
     safeRemove("bb_active_order");
     safeRemove("bb_add_to_order");
     setSavedOrderMode("");
@@ -203,33 +235,105 @@ export const CartProvider = ({ children }) => {
     try { window.dispatchEvent(new CustomEvent("bb:table-released", { detail: { table: from } })); } catch {}
   }, [tableNumber]);
 
+  // A table QR scan (or the WhatsApp "Add Items" link) always opens with
+  // ?table= or ?qr= in the URL: that starts or resumes a sitting in this tab.
+  // Stamp the session clock, mark the tab as table-owned, and drop an active
+  // order left over from an earlier sitting so it cannot release this session.
+  useEffect(() => {
+    let params;
+    try { params = new URLSearchParams(window.location.search); } catch { return; }
+    if (!params.get("table") && !params.get("qr")) return;
+    safeSet(TABLE_AT_KEY, String(Date.now()));
+    safeSessionSet(TABLE_TAB_KEY, "1");
+    const addId = String(params.get("add") || "");
+    const active = safeParseJSON(safeGet("bb_active_order"), null);
+    if (active?.orderId && String(active.orderId) !== addId) {
+      safeRemove("bb_active_order");
+    }
+  }, []);
+
   // While this device is in a table session, watch its active order. When the
   // bill is paid (even from WhatsApp) or the order is cancelled, release the
   // session so the table's QR and this device both come back to free mode.
+  // A session also expires on its own, and a brand-new browser visit (not the
+  // tab that scanned the QR) only keeps the binding while the order is live.
   useEffect(() => {
     const table = String(tableNumber || "").trim();
     if (!table) return undefined;
     let stopped = false;
     let timer = null;
+    // Same tab that scanned the QR? If storage is blocked we cannot tell, so
+    // assume yes rather than releasing a legitimate sitting.
+    let tabOwned = !sessionStorageAvailable() || safeSessionGet(TABLE_TAB_KEY) === "1";
+
+    const release = () => {
+      if (stopped) return;
+      endTableSession();
+    };
 
     const checkActiveOrder = async () => {
       const active = safeParseJSON(safeGet("bb_active_order"), null);
       const orderId = active?.orderId || active?._id;
-      if (!orderId) return;
+
+      // Session ageing: a scanned table never stays bound forever. The clock
+      // starts at the scan (or the last order placed on it).
+      const stampedAt = Math.max(
+        Number(safeGet(TABLE_AT_KEY) || 0) || 0,
+        Number(active?.placedAt || 0) || 0,
+      );
+      if (stampedAt > 0 && Date.now() - stampedAt > TABLE_SESSION_TTL_MS) {
+        release();
+        return;
+      }
+
+      if (!orderId) {
+        // No active order and this tab never scanned the table: the previous
+        // sitting is over — free the device and keep whatever was picked as a
+        // regular cart so takeaway / delivery can be ordered right away.
+        if (!tabOwned && !stopped) {
+          tabOwned = true;
+          releaseTableSession();
+        }
+        return;
+      }
+
+      // An active order from another mode (takeaway / delivery) or another
+      // table must not release this table's session.
+      const activeOrderType = String(active?.orderType || "").trim();
+      if (activeOrderType && activeOrderType !== "dinein") return;
+      const activeTable = String(active?.table || "").trim();
+      if (activeTable && activeTable !== table) return;
+
       try {
         const res = await ordersAPI.track(orderId);
         const data = res?.data || {};
         if (stopped) return;
         if (data.status === "paid" || data.status === "cancelled") {
-          endTableSession();
+          release();
+          return;
         }
-      } catch { /* keep the session until the order can be read */ }
+        if (!tabOwned) {
+          // A fresh visit keeps the binding only while the kitchen / ride is
+          // still on the move; once the food is served the sitting is over.
+          if (!LIVE_ORDER_STATUSES.has(data.status)) {
+            release();
+            return;
+          }
+          tabOwned = true;
+          safeSessionSet(TABLE_TAB_KEY, "1");
+          if (!safeGet(TABLE_AT_KEY)) safeSet(TABLE_AT_KEY, String(Date.now()));
+        }
+      } catch (err) {
+        if (stopped) return;
+        // The order row is gone — the sitting cannot be live any more.
+        if (err?.status === 404) release();
+      }
     };
 
     checkActiveOrder();
     timer = setInterval(checkActiveOrder, 12000);
     return () => { stopped = true; clearInterval(timer); };
-  }, [tableNumber, endTableSession]);
+  }, [tableNumber, endTableSession, releaseTableSession]);
 
   const total = cart.reduce((sum, item) => sum + (item.price || 0) * item.quantity, 0);
 

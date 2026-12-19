@@ -92,6 +92,7 @@ const request = async (path, options = {}) => {
     // on message text.
     err.code = data.code;
     err.data = data;
+    err.status = res.status;
     throw err;
   }
   return data;

@@ -1478,6 +1478,13 @@ const Cart = () => {
           `${n} item${n === 1 ? '' : 's'} in your cart ${n === 1 ? 'is' : 'are'} no longer on the menu `
           + `and ${n === 1 ? 'was' : 'were'} removed. Please review your cart and place the order again.`
         );
+      } else if (err?.code === 'TABLE_ORDER_IN_PROGRESS') {
+        // The table already has an open, unpaid bill (e.g. it was placed from
+        // another phone): no second order is allowed until that bill is paid.
+        setOrderError(
+          err.message
+          || 'This table already has an order in progress. Please complete the current bill before placing a new order.'
+        );
       } else {
         setOrderError('Failed to place order: ' + (err.message || 'Please try again.'));
       }

@@ -79,8 +79,9 @@ function PreviousOrderPopup({ lastOrder, secondsLeft, onAccept, onDismiss }) {
 function TableMenuView({ tableParam, qrToken, addOrderId }) {
   const { tableNumber, setTableNumber, setTableToken } = useCart();
   const navigate = useNavigate();
-  // 'none' = plain ?table=N card, 'checking' | 'verified' | 'invalid' for a token
-  const [qrState, setQrState] = useState({ status: qrToken ? 'checking' : 'none', message: '', expiresAt: null });
+  // 'none' = plain ?table=N card, 'checking' | 'verified' | 'invalid' for a token,
+  // 'occupied' = the table already has an open, unpaid order (QR locked)
+  const [qrState, setQrState] = useState({ status: (qrToken || tableParam) ? 'checking' : 'none', message: '', expiresAt: null, orderNumber: null });
 
   useEffect(() => {
     if (tableParam && tableParam !== tableNumber) {
@@ -105,30 +106,98 @@ function TableMenuView({ tableParam, qrToken, addOrderId }) {
 
   // A scanned token is checked once on arrival. On failure the token is kept so
   // the order request is refused by the server with the same message, rather
-  // than silently falling back to an unverified table number.
+  // than silently falling back to an unverified table number. The add-on
+  // order id (when present) lets the "Add Items" link through while the
+  // table is mid-order; any other scan of an occupied table is refused.
   useEffect(() => {
     let cancelled = false;
     if (!qrToken) {
       setTableToken('');
-      setQrState({ status: 'none', message: '', expiresAt: null });
       return undefined;
     }
     setTableToken(qrToken);
-    setQrState({ status: 'checking', message: '', expiresAt: null });
-    tablesAPI.validateQrToken(qrToken)
+    setQrState({ status: 'checking', message: '', expiresAt: null, orderNumber: null });
+    tablesAPI.validateQrToken(qrToken, addOrderId || undefined)
       .then((res) => {
         if (cancelled) return;
         const table = res?.data || {};
         if (table.table_number != null) setTableNumber(String(table.table_number));
-        setQrState({ status: 'verified', message: '', expiresAt: table.qr_token_expires_at || null });
+        setQrState({ status: 'verified', message: '', expiresAt: table.qr_token_expires_at || null, orderNumber: null });
       })
       .catch((err) => {
         if (cancelled) return;
-        setQrState({ status: 'invalid', message: err?.message || 'This table QR code could not be verified.', expiresAt: null });
+        const busy = err?.code === 'TABLE_ORDER_IN_PROGRESS';
+        setQrState({
+          status: busy ? 'occupied' : 'invalid',
+          message: busy
+            ? (err?.message || 'This table already has an order in progress. This QR code can be used for a new order only after the current bill is paid.')
+            : (err?.message || 'This table QR code could not be verified.'),
+          expiresAt: null,
+          orderNumber: busy ? (err?.data?.data?.order_number || null) : null,
+        });
       });
     return () => { cancelled = true; };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [qrToken]);
+
+  // No QR token in the URL (legacy /?table=N card or the "Back to menu" button):
+  // the server still has to confirm the table has no open, unpaid order before
+  // the menu accepts a new one. The add-on marker lets "Add Items" through.
+  useEffect(() => {
+    let cancelled = false;
+    if (qrToken) return undefined;
+    const table = String(tableParam || '').trim();
+    if (!table) return undefined;
+    setQrState({ status: 'checking', message: '', expiresAt: null, orderNumber: null });
+    const localAdd = (() => {
+      try { return JSON.parse(localStorage.getItem('bb_add_to_order') || 'null'); } catch { return null; }
+    })();
+    const localTarget = localAdd?.orderId && String(localAdd.table || '').trim() === table
+      ? String(localAdd.orderId)
+      : '';
+    tablesAPI.occupancy(table, addOrderId || localTarget || undefined)
+      .then((res) => {
+        if (cancelled) return;
+        const info = res?.data || {};
+        if (info.occupied) {
+          setQrState({
+            status: 'occupied',
+            message: info.message || `Table ${info.table_number || table} already has an order in progress. This table can be ordered from again only after the current bill is paid.`,
+            expiresAt: null,
+            orderNumber: info.order_number || null,
+          });
+        } else {
+          setQrState({ status: 'none', message: '', expiresAt: null, orderNumber: null });
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setQrState({ status: 'none', message: '', expiresAt: null, orderNumber: null });
+      });
+    return () => { cancelled = true; };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [qrToken, tableParam, addOrderId]);
+
+  // Does this device hold the order that is currently running on this table?
+  // (Matters for "Back to menu" from the tracker, and to release the table
+  // binding when a different phone simply scans an occupied table's QR.)
+  const ownsActiveOrder = (() => {
+    try {
+      const active = JSON.parse(localStorage.getItem('bb_active_order') || 'null');
+      if (!active?.orderId) return false;
+      const mode = String(active.orderType || '').trim();
+      if (mode && mode !== 'dinein') return false;
+      const want = String(active.table || '').match(/\d+/)?.[0] || '';
+      const have = String(tableParam || tableNumber || '').match(/\d+/)?.[0] || '';
+      return !!have && (!want || want === have);
+    } catch { return false; }
+  })();
+
+  // A blocked phone must not stay bound to the occupied table's cart session.
+  useEffect(() => {
+    if (qrState.status !== 'occupied' || ownsActiveOrder) return;
+    if (String(tableNumber || '').trim()) setTableNumber('');
+    setTableToken('');
+  }, [qrState.status, ownsActiveOrder, tableNumber, setTableNumber, setTableToken]);
 
   useEffect(() => {
     window.scrollTo({ top: 0 });
@@ -165,10 +234,14 @@ function TableMenuView({ tableParam, qrToken, addOrderId }) {
       <div className="bb-table-banner">
         <div className="bb-table-banner-inner">
           <div className="bb-table-status">
-            <span className={`bb-table-dot${qrState.status === 'invalid' ? ' is-bad' : ''}`} />
+            <span className={`bb-table-dot${(qrState.status === 'invalid' || qrState.status === 'occupied') ? ' is-bad' : ''}`} />
             <span>{tableLabel}</span>
             <span className="bb-table-sub">
-              {addOrderId ? 'Adding items to your current order · same bill' : 'Dine-in · Scan & Order'}
+              {addOrderId
+                ? 'Adding items to your current order · same bill'
+                : qrState.status === 'occupied'
+                  ? 'Order in progress · table reserved'
+                  : 'Dine-in · Scan & Order'}
             </span>
           </div>
           <div className="flex flex-wrap items-center justify-end gap-3">
@@ -183,12 +256,51 @@ function TableMenuView({ tableParam, qrToken, addOrderId }) {
             {qrState.status === 'invalid' && (
               <span className="bb-table-qr-note is-bad" role="alert">{qrState.message}</span>
             )}
+            {qrState.status === 'occupied' && (
+              <span className="bb-table-qr-note is-bad" role="alert">
+                Unable to scan this QR · order in progress on {tableLabel}
+              </span>
+            )}
           </div>
         </div>
       </div>
 
       <main>
-        <MenuSection />
+        {qrState.status === 'occupied' ? (
+          <section className="bb-table-blocked" role="alert" aria-live="assertive">
+            <div className="bb-table-blocked-card">
+              <span className="bb-eyebrow">{tableLabel.toUpperCase()} · ORDER IN PROGRESS</span>
+              <h2 className="bb-section-title bb-table-blocked-title">
+                This table already has an order running.
+              </h2>
+              <p className="bb-table-blocked-msg">{qrState.message}</p>
+              {qrState.orderNumber && (
+                <p className="bb-table-blocked-ref">
+                  Running order reference: <strong>#{qrState.orderNumber}</strong>
+                </p>
+              )}
+              <ul className="bb-table-blocked-points">
+                <li>A new order cannot be placed on this table until the current bill is paid.</li>
+                <li>Once the bill is settled, scan the table QR again to order afresh.</li>
+                <li>To add more dishes to the running bill, use “Add Items” on your order tracker or WhatsApp receipt.</li>
+              </ul>
+              <div className="bb-table-blocked-actions">
+                {ownsActiveOrder ? (
+                  <button type="button" className="bb-btn-primary" onClick={() => navigate('/cart')}>
+                    <ShoppingBag size={15} strokeWidth={1.75} />
+                    <span>View my order</span>
+                  </button>
+                ) : (
+                  <button type="button" className="bb-btn-secondary" onClick={() => navigate('/')}>
+                    Back to home
+                  </button>
+                )}
+              </div>
+            </div>
+          </section>
+        ) : (
+          <MenuSection />
+        )}
       </main>
 
       <LandingFooter onScrollToSection={scrollToSection} />

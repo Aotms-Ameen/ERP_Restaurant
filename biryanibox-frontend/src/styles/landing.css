@@ -1651,6 +1651,77 @@ body.bb-landing-body {
   color: var(--ink-muted);
 }
 
+/* Table QR locked: the table already has an open, unpaid order. */
+.bb-table-blocked {
+  padding: 96px 24px 120px;
+  display: flex;
+  justify-content: center;
+}
+
+.bb-table-blocked-card {
+  width: min(720px, 100%);
+  background: var(--bg-elevated);
+  border: 1px solid rgba(180, 35, 24, 0.28);
+  border-radius: var(--bb-radius-md, 18px);
+  box-shadow: 0 24px 56px rgba(42, 31, 20, 0.14);
+  padding: 40px 36px;
+}
+
+.bb-table-blocked-title {
+  font-size: clamp(26px, 3vw, 38px);
+  margin-bottom: 14px;
+}
+
+.bb-table-blocked-msg {
+  font-size: 15px;
+  line-height: 1.65;
+  color: var(--ink-heading);
+  font-weight: 500;
+  margin-bottom: 8px;
+}
+
+.bb-table-blocked-ref {
+  font-size: 13px;
+  color: var(--ink-muted);
+  margin-bottom: 18px;
+}
+
+.bb-table-blocked-points {
+  list-style: none;
+  padding: 16px 18px;
+  margin: 0 0 24px;
+  display: grid;
+  gap: 8px;
+  border-radius: 14px;
+  background: rgba(180, 35, 24, 0.06);
+  border: 1px solid rgba(180, 35, 24, 0.16);
+}
+
+.bb-table-blocked-points li {
+  position: relative;
+  padding-left: 16px;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--ink-heading);
+}
+
+.bb-table-blocked-points li::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 7px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #b42318;
+}
+
+.bb-table-blocked-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
 .bb-prev-order-popup {
   position: fixed;
   top: 76px;

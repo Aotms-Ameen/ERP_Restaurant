@@ -10,7 +10,7 @@ const { notify, notifyMany } = require('../utils/notify');
 const { Resend } = require('resend');
 const { protect, optionalProtect, authorize, requireCheckIn } = require('../middleware/auth');
 const { normalizeSpiceWord, cleanInstructions } = require('../utils/spice');
-const { releaseTableAfterPayment } = require('../utils/tableSession');
+const { releaseTableAfterPayment, findActiveTableOrder } = require('../utils/tableSession');
 const orderBooking = require('../services/orderBooking');
 
 // ── Email (Resend) ─────────────────────────────────────────────────────────
@@ -1132,6 +1132,26 @@ const createOrder = async (req, res, next) => {
     // Not a merge: a delivery order needs its own address.
     if (needsAddress && (!delivery_address || !delivery_address.trim()))
       return res.status(400).json({ success: false, message: 'Delivery address is required for home delivery orders.' });
+
+    // A table with an open, unpaid dine-in ticket must not start a second
+    // order from a fresh QR scan. The guest is told to settle the running bill
+    // first; scanning the QR again after payment opens a new bill. Staff (POS)
+    // can still punch extra tickets for a table.
+    if (isDineIn && resolvedTableNum && (isGuest || isCustomerRole)) {
+      const activeTableOrder = await findActiveTableOrder(resolvedTableNum);
+      if (activeTableOrder) {
+        return res.status(409).json({
+          success: false,
+          code: 'TABLE_ORDER_IN_PROGRESS',
+          message: `Table ${resolvedTableNum} already has an order in progress${activeTableOrder.order_number ? ` (#${activeTableOrder.order_number})` : ''}. Please complete the current bill before placing a new order.`,
+          data: {
+            table_number: resolvedTableNum,
+            order_number: activeTableOrder.order_number || null,
+            order_status: activeTableOrder.status,
+          },
+        });
+      }
+    }
 
     // Cash on delivery is allowed for takeaway and delivery alike. A delivery
     // order paid by Card/UPI stays prepaid: it is not shown to the kitchen until

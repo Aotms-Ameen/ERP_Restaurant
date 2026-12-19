@@ -4,6 +4,7 @@ const router  = express.Router();
 const prisma = require('../config/prisma');
 const { withIds, foldRelations } = require('../utils/serialize');
 const { protect, authorize } = require('../middleware/auth');
+const { tableNumberOf, findActiveTableOrder } = require('../utils/tableSession');
 
 // Phase 6: restaurant_tables lives in Postgres. User was already there, so the
 // waiter validation and populate() fallbacks below had been crossing databases.
@@ -126,6 +127,27 @@ router.get('/qr/:token', async (req, res, next) => {
         data: { table_number: table.table_number, qr_token_expires_at: table.qr_token_expires_at },
       });
     }
+
+    // A table with an open, unpaid bill cannot start a second order. The only
+    // exception is the "Add Items" link, which names the running ticket in
+    // add_order_id and is meant to merge into that same bill.
+    const addOrderId = String(req.query.add_order_id || '').trim();
+    const activeOrder = await findActiveTableOrder(table.table_number);
+    if (activeOrder && activeOrder.id !== addOrderId) {
+      return res.status(409).json({
+        success: false,
+        code: 'TABLE_ORDER_IN_PROGRESS',
+        message: `Table ${table.table_number} already has an order in progress${activeOrder.order_number ? ` (#${activeOrder.order_number})` : ''}. This QR code can be used for a new order only after the current bill is paid.`,
+        data: {
+          table_number: table.table_number,
+          label: table.label,
+          status: 'occupied',
+          order_number: activeOrder.order_number || null,
+          order_status: activeOrder.status,
+        },
+      });
+    }
+
     res.json({
       success: true,
       data: {
@@ -133,9 +155,40 @@ router.get('/qr/:token', async (req, res, next) => {
         label:        table.label,
         capacity:     table.capacity,
         type:         table.type,
-        status:       table.status,
+        status:       activeOrder ? 'occupied' : table.status,
         qr_token_expires_at: table.qr_token_expires_at,
         expires_in_seconds: Math.max(0, Math.round((new Date(table.qr_token_expires_at).getTime() - Date.now()) / 1000)),
+      },
+    });
+  } catch (err) { next(err); }
+});
+
+// ── GET /api/tables/occupancy/:table — public: is this table mid-order? ────
+// The token check above only covers QR cards carrying a token. The plain
+// /?table=N link (and the "Back to menu" button) needs the same answer so a
+// table with an open, unpaid bill can never start a second order either.
+// ?add_order_id=<orderId> lets the "Add Items" flow point at the running
+// ticket and stay open so additions merge into that same bill.
+router.get('/occupancy/:table', async (req, res, next) => {
+  try {
+    const tableParam = String(req.params.table || '').trim();
+    const n = tableNumberOf(tableParam);
+    if (n == null) {
+      return res.json({ success: true, data: { table_number: null, occupied: false, message: '' } });
+    }
+    const addOrderId = String(req.query.add_order_id || '').trim();
+    const activeOrder = await findActiveTableOrder(tableParam);
+    const occupied = !!activeOrder && activeOrder.id !== addOrderId;
+    res.json({
+      success: true,
+      data: {
+        table_number: n,
+        occupied,
+        order_number: occupied ? (activeOrder.order_number || null) : null,
+        order_status: occupied ? activeOrder.status : null,
+        message: occupied
+          ? `Table ${n} already has an order in progress${activeOrder.order_number ? ` (#${activeOrder.order_number})` : ''}. This table can be ordered from again only after the current bill is paid.`
+          : '',
       },
     });
   } catch (err) { next(err); }

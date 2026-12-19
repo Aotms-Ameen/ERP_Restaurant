@@ -22,6 +22,57 @@ const tableNumberVariants = (raw, n) => [...new Set([
 const RECENT_SERVED_WINDOW_MS = 4 * 60 * 60 * 1000;
 
 /**
+ * The open, unpaid dine-in ticket currently holding this table, if any.
+ *
+ * While such a ticket exists the table is mid-sitting: its QR code must not
+ * start a second order. Scanning it again only reports that the table is
+ * occupied until the bill is paid (status `paid`) or the order is cancelled.
+ * As with the release check, tickets older than the fresh-sitting window are
+ * leftovers from an earlier sitting and must not hold the table hostage.
+ */
+const findActiveTableOrder = async (tableNumber, { excludeOrderId } = {}) => {
+  const n = tableNumberOf(tableNumber);
+  if (n == null) return null;
+
+  const variants = tableNumberVariants(tableNumber, n);
+  const since = new Date(Date.now() - RECENT_SERVED_WINDOW_MS);
+
+  const candidates = await prisma.order.findMany({
+    where: {
+      ...(excludeOrderId ? { id: { not: excludeOrderId } } : {}),
+      table_number: { in: variants },
+      status: { notIn: ['paid', 'cancelled'] },
+      OR: [
+        { created_at: { gte: since } },
+        { served_at: { gte: since } },
+      ],
+    },
+    orderBy: { created_at: 'desc' },
+    take: 5,
+    select: {
+      id: true,
+      order_number: true,
+      status: true,
+      payment_status: true,
+      total: true,
+      order_type: true,
+      table_number: true,
+      created_at: true,
+    },
+  });
+
+  return candidates.find((order) => {
+    if (!/^dine-?in$/i.test(String(order.order_type || '').trim())) return false;
+    // A paid bill frees the table even before staff flip the ticket to `paid`.
+    // A zero-total order is born `paid` (nothing to collect) — it still holds
+    // the table until its status leaves the kitchen flow.
+    const settledByPayment = ['paid', 'refunded'].includes(String(order.payment_status || '').toLowerCase())
+      && Number(order.total) > 0;
+    return !settledByPayment;
+  }) || null;
+};
+
+/**
  * Put a table back into free mode once its bill is paid (or the order is
  * cancelled): the table status returns to "available" so the dashboard shows
  * it free and the next guest can scan its QR.
@@ -70,4 +121,4 @@ const releaseTableAfterPayment = async ({ tableNumber, orderId, orderCreatedAt }
   }
 };
 
-module.exports = { tableNumberOf, releaseTableAfterPayment };
+module.exports = { tableNumberOf, releaseTableAfterPayment, findActiveTableOrder };

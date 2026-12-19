@@ -284,7 +284,11 @@ export const tablesAPI = {
   assignWaiterTables: (table_ids, waiter_id)  => request('/tables/assign-waiter-tables',  { method: 'PATCH', body: JSON.stringify({ table_ids, waiter_id }) }),
   // Table QR tokens — minted by staff, checked publicly by a scanning guest
   qrTokens:            ()                      => request('/tables/qr-tokens'),
-  validateQrToken:     (token)                 => request(`/tables/qr/${encodeURIComponent(token)}`),
+  // addOrderId lets the WhatsApp "Add Items" link through while the table is
+  // mid-order (it merges into that same bill); any other scan is refused.
+  validateQrToken:     (token, addOrderId = '') => request(`/tables/qr/${encodeURIComponent(token)}${addOrderId ? `?add_order_id=${encodeURIComponent(addOrderId)}` : ''}`),
+  // Plain /?table=N visits: does this table already have an open, unpaid bill?
+  occupancy:           (table, addOrderId = '') => request(`/tables/occupancy/${encodeURIComponent(table)}${addOrderId ? `?add_order_id=${encodeURIComponent(addOrderId)}` : ''}`),
   mintQrToken:         (id, body = {})         => request(`/tables/${id}/qr-token`,           { method: 'POST',   body: JSON.stringify(body) }),
   revokeQrToken:       (id)                    => request(`/tables/${id}/qr-token`,           { method: 'DELETE' }),
   delete:              (id)                     => request(`/tables/${id}`,                  { method: 'DELETE' }),

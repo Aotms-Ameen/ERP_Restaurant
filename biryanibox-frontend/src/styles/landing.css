@@ -1651,26 +1651,6 @@ body.bb-landing-body {
   color: var(--ink-muted);
 }
 
-.bb-table-float-cart {
-  position: fixed;
-  bottom: 24px;
-  right: 24px;
-  z-index: 60;
-  height: 54px;
-  padding: 0 22px;
-  border-radius: var(--bb-radius-pill);
-  border: 1px solid var(--gold-saffron);
-  background: var(--ink-heading);
-  color: var(--bg-primary);
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  font-size: 13px;
-  font-weight: 500;
-  box-shadow: 0 18px 40px rgba(42, 31, 20, 0.22);
-  cursor: pointer;
-}
-
 .bb-prev-order-popup {
   position: fixed;
   top: 76px;

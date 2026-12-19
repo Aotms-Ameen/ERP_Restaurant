@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowRight, ShoppingBag, X } from 'lucide-react';
+import { ShoppingBag, X } from 'lucide-react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth, useCart, useOrders } from '../context/useContextHooks';
 import LandingNavbar from '../components/landing/LandingNavbar';
@@ -77,7 +77,7 @@ function PreviousOrderPopup({ lastOrder, secondsLeft, onAccept, onDismiss }) {
 }
 
 function TableMenuView({ tableParam, qrToken, addOrderId }) {
-  const { cart, tableNumber, setTableNumber, setTableToken, total } = useCart();
+  const { tableNumber, setTableNumber, setTableToken } = useCart();
   const navigate = useNavigate();
   // 'none' = plain ?table=N card, 'checking' | 'verified' | 'invalid' for a token
   const [qrState, setQrState] = useState({ status: qrToken ? 'checking' : 'none', message: '', expiresAt: null });
@@ -142,7 +142,6 @@ function TableMenuView({ tableParam, qrToken, addOrderId }) {
     return () => window.removeEventListener('bb:table-released', onTableReleased);
   }, [navigate]);
 
-  const itemCount = cart.reduce((sum, item) => sum + (item.quantity || 1), 0);
   const tableLabel = (() => {
     // A token-only QR still has to name the table, so fall back to the number
     // the validated token resolved to.
@@ -193,20 +192,6 @@ function TableMenuView({ tableParam, qrToken, addOrderId }) {
       </main>
 
       <LandingFooter onScrollToSection={scrollToSection} />
-
-      {itemCount > 0 && (
-        <button
-          type="button"
-          className="bb-table-float-cart"
-          onClick={() => navigate('/cart')}
-        >
-          <ShoppingBag size={17} />
-          <span>
-            {itemCount} {itemCount === 1 ? 'item' : 'items'} · ₹{Number.isInteger(total) ? total : total.toFixed(2)}
-          </span>
-          <ArrowRight size={15} />
-        </button>
-      )}
     </div>
   );
 }

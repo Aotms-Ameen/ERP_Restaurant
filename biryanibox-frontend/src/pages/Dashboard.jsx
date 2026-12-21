@@ -1217,6 +1217,12 @@ const OrderTable = ({ orders, user, onStatusUpdate, onConfirmOrder, onDelete, st
   const [billBusyId, setBillBusyId] = useState(null);
   const [billMsg, setBillMsg] = useState(null); // { id, ok, text }
   const billMsgTimerRef = useRef(null);
+  // Per-order status update lock: the row shows a loading label on the button
+  // that was tapped (e.g. Serve → "Serving…") until the server confirms and
+  // the next action (Generate Bill) takes its place.
+  const [statusBusy, setStatusBusy] = useState({}); // { [orderId]: nextStatus }
+  const [statusErr, setStatusErr] = useState({});   // { [orderId]: message }
+  const statusBusyRef = useRef({});                 // synchronous lock against double taps
 
   // Opening a ready alert lands on that order: scroll it into view and
   // highlight the row briefly so the waiter can serve / dispatch at once.
@@ -1349,6 +1355,43 @@ const OrderTable = ({ orders, user, onStatusUpdate, onConfirmOrder, onDelete, st
     if (next === 'paid' && isPickup)         return '📦 Mark Collected';
     const labels = { start_cooking: '▶ Start', completed_cooking: '✓ Done', served: '🍽️ Serve', paid: 'Paid ✓' };
     return labels[next] || next;
+  };
+
+  const getBusyLabel = (nextSt) => {
+    if (nextSt === 'served') return 'Serving…';
+    if (nextSt === 'paid') return 'Marking Paid…';
+    if (nextSt === 'dispatched') return 'Updating…';
+    if (nextSt === 'start_cooking') return 'Starting…';
+    if (nextSt === 'completed_cooking') return 'Saving…';
+    return 'Updating…';
+  };
+
+  // Tap an action (Serve / Bill Paid / Dispatch …): lock that row's button with
+  // a spinner immediately, then release it once the server has answered.
+  const handleStatusUpdate = async (ord, nextSt) => {
+    const id = ord._id || ord.id;
+    if (statusBusyRef.current[id]) return;
+    statusBusyRef.current[id] = nextSt;
+    setStatusBusy(prev => ({ ...prev, [id]: nextSt }));
+    setStatusErr(prev => {
+      if (!prev[id]) return prev;
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+    try {
+      const result = await onStatusUpdate(id, nextSt);
+      if (!result) {
+        setStatusErr(prev => ({ ...prev, [id]: 'Could not update the order. Please try again.' }));
+      }
+    } finally {
+      delete statusBusyRef.current[id];
+      setStatusBusy(prev => {
+        const next = { ...prev };
+        delete next[id];
+        return next;
+      });
+    }
   };
 
   // After Serve: send the itemised bill on WhatsApp (CASH / UPI ID / QR)
@@ -1590,18 +1633,19 @@ const OrderTable = ({ orders, user, onStatusUpdate, onConfirmOrder, onDelete, st
                       if (ord.status === 'served' && nextSt === 'paid' && !isDelivery && !isPickup) {
                         const billSent = Boolean(ord.bill_sent_at);
                         const busy = billBusyId === id;
+                        const paidBusy = statusBusy[id] === 'paid';
                         return (
                           <div className="flex flex-col items-end gap-1">
                             {!billSent ? (
-                              <button onClick={() => handleGenerateBill(ord)} disabled={busy}
-                                className="px-2.5 py-1 rounded-lg text-[9px] font-black uppercase transition-all whitespace-nowrap bg-amber-50 text-amber-700 border border-amber-200 hover:bg-amber-500 hover:text-white disabled:opacity-60">
-                                {busy ? 'Sending…' : '🧾 Generate Bill'}
+                              <button onClick={() => handleGenerateBill(ord)} disabled={busy} aria-busy={busy}
+                                className="px-2.5 py-1 rounded-lg text-[9px] font-black uppercase transition-all whitespace-nowrap bg-amber-50 text-amber-700 border border-amber-200 hover:bg-amber-500 hover:text-white disabled:opacity-60 inline-flex items-center gap-1">
+                                {busy ? <><Loader size={11} className="animate-spin" /> Sending…</> : '🧾 Generate Bill'}
                               </button>
                             ) : (
                               <>
-                                <button onClick={() => onStatusUpdate(id, 'paid')}
-                                  className="px-2.5 py-1 rounded-lg text-[9px] font-black uppercase transition-all whitespace-nowrap bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-600 hover:text-white">
-                                  💰 Bill Paid ✓
+                                <button onClick={() => handleStatusUpdate(ord, 'paid')} disabled={paidBusy} aria-busy={paidBusy}
+                                  className="px-2.5 py-1 rounded-lg text-[9px] font-black uppercase transition-all whitespace-nowrap bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-600 hover:text-white disabled:opacity-70 disabled:cursor-wait inline-flex items-center gap-1">
+                                  {paidBusy ? <><Loader size={11} className="animate-spin" /> Marking Paid…</> : '💰 Bill Paid ✓'}
                                 </button>
                                 <button onClick={() => handleGenerateBill(ord)} disabled={busy}
                                   className="text-[8px] font-bold uppercase tracking-widest text-slate-500 hover:text-slate-800 disabled:opacity-50">
@@ -1612,6 +1656,11 @@ const OrderTable = ({ orders, user, onStatusUpdate, onConfirmOrder, onDelete, st
                             {billMsg?.id === id && (
                               <span className={`text-[8px] font-bold text-right leading-tight max-w-[180px] ${billMsg.ok ? 'text-emerald-600' : 'text-amber-600'}`}>
                                 {billMsg.text}
+                              </span>
+                            )}
+                            {statusErr[id] && (
+                              <span role="alert" className="text-[8px] font-bold text-right leading-tight max-w-[180px] text-red-600">
+                                {statusErr[id]}
                               </span>
                             )}
                           </div>
@@ -1646,11 +1695,20 @@ const OrderTable = ({ orders, user, onStatusUpdate, onConfirmOrder, onDelete, st
                         if (nextSt === 'paid') return 'bg-amber-50 text-amber-700 border border-amber-200 hover:bg-amber-500 hover:text-white';
                         return 'bg-primary text-white hover:bg-primary-hover';
                       })();
+                      const busyNext = statusBusy[id];
+                      const isBusy = Boolean(busyNext) && busyNext === nextSt;
                       return (
-                        <button onClick={() => onStatusUpdate(id, nextSt)}
-                          className={`px-2.5 py-1 rounded-lg text-[9px] font-black uppercase transition-all whitespace-nowrap ${btnClass}`}>
-                          {getActionLabel(ord)}
-                        </button>
+                        <div className="flex flex-col items-end gap-1">
+                          <button onClick={() => handleStatusUpdate(ord, nextSt)} disabled={Boolean(busyNext)} aria-busy={Boolean(busyNext)}
+                            className={`px-2.5 py-1 rounded-lg text-[9px] font-black uppercase transition-all whitespace-nowrap inline-flex items-center gap-1 ${btnClass} ${busyNext ? 'opacity-70 cursor-wait' : ''}`}>
+                            {isBusy ? <><Loader size={11} className="animate-spin" /> {getBusyLabel(nextSt)}</> : getActionLabel(ord)}
+                          </button>
+                          {statusErr[id] && (
+                            <span role="alert" className="text-[8px] font-bold text-right leading-tight max-w-[180px] text-red-600">
+                              {statusErr[id]}
+                            </span>
+                          )}
+                        </div>
                       );
                     })()}
                     {/* Out-of-zone indicator for dine-in waiters only */}

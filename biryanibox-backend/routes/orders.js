@@ -2049,12 +2049,20 @@ router.patch('/:id/status', protect, requireCheckIn, async (req, res, next) => {
     }
 
     // ── Customer WhatsApp: bill settled — thank-you & please visit again ────
+    // Sent only at the moment the bill is marked paid (the waiter's "Bill Paid"
+    // click); generating the bill itself sends the bill alone.
     // Delivery orders get their delivery-specific thank-you + review request
     // when the rider marks them delivered (routes/deliveries.js), not here.
     if (status === 'paid' && updated.order_type !== 'delivery') {
-      orderBooking.sendThankYouToCustomer({ order: updated }).catch((err) => {
-        console.error('[Orders] The thank-you message was not sent:', err?.message || err);
-      });
+      orderBooking.sendThankYouToCustomer({ order: updated })
+        .then((res) => {
+          if (res && res.sent === false) {
+            console.warn('[Orders] Thank-you WhatsApp not delivered:', res.reason || 'unknown', res.error || '');
+          }
+        })
+        .catch((err) => {
+          console.error('[Orders] The thank-you message was not sent:', err?.message || err);
+        });
     }
 
     // ── Notify when cooking starts ────────────────────────────────────────

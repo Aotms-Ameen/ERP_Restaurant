@@ -1768,23 +1768,30 @@ const sendStaffWhatsApp = async ({
 };
 
 /**
- * Tells every active rider on WhatsApp that a delivery order has just been
- * accepted by the kitchen: the order is placed, come to the counter in about
- * the cook time (20 minutes by default) to pick it up. Riders without a phone
- * on file are skipped, and a template keeps the alert deliverable outside the
- * 24-hour window.
+ * Opens the Rider Hub on the rider's phone. The optional delivery id lets the
+ * hub auto-accept that exact order straight from the WhatsApp notification.
  */
-const notifyRidersOnAccept = async ({ order, etaMinutes } = {}) => {
+const riderHubUrl = (deliveryId = null) => {
+  const base = `${menuBaseUrl()}/rider`;
+  return deliveryId
+    ? `${base}?tab=available&accept=${encodeURIComponent(String(deliveryId))}`
+    : `${base}?tab=available`;
+};
+
+/**
+ * Tells every active rider on WhatsApp that the kitchen has accepted a delivery
+ * order: the details, cook time and a Rider Hub link so they can accept it right
+ * from the notification. Riders without a phone on file are skipped (and logged
+ * so the missing number can be fixed), and a template keeps the alert
+ * deliverable outside the 24-hour window.
+ */
+const notifyRidersOnAccept = async ({ order, etaMinutes, deliveryId = null } = {}) => {
   if (!order || String(order.order_type || '').toLowerCase() !== 'delivery') {
     return { notified: 0, results: [] };
   }
 
   const riders = await prisma.user.findMany({
-    where: {
-      role: { in: ['delivery', 'rider'] },
-      is_active: true,
-      phone: { not: null },
-    },
+    where: { role: { in: ['delivery', 'rider'] }, is_active: true },
     select: { id: true, name: true, phone: true },
   });
 
@@ -1795,17 +1802,25 @@ const notifyRidersOnAccept = async ({ order, etaMinutes } = {}) => {
   const method = String(order.payment_method || '').toLowerCase();
   const status = String(order.payment_status || '').toLowerCase();
   const collectCash = method === 'cash' || status === 'cod';
+  const itemLines = (Array.isArray(order.items) ? order.items : [])
+    .map((item) => `${item.name} ×${item.quantity}`)
+    .join(', ');
+  const acceptUrl = riderHubUrl(deliveryId);
 
   const lines = [
-    `🛵 *New delivery order #${orderNumber}*`,
-    `The order is placed. Please come to the counter in about ${eta} mins to pick it up.`,
+    `🛵 *New delivery order #${orderNumber} — accept now*`,
+    `Chef accepted this order. Estimated cooking time: about ${eta} mins.`,
+    '',
+    `👉 *Accept in Rider Hub:* ${acceptUrl}`,
   ];
-  if (address) lines.push('', `Deliver to: ${address}`);
+  if (itemLines) lines.push('', `Items: ${itemLines}`);
+  if (address) lines.push(`Deliver to: ${address}`);
   if (total > 0) {
     lines.push(collectCash
       ? `Payment: Collect ₹${total} cash on delivery.`
       : 'Payment: Prepaid — no cash to collect.');
   }
+  lines.push('', 'Tap the link, accept the order, and collect it from the counter once it is handed over.');
   const text = lines.join('\n');
 
   const facts = {
@@ -1818,6 +1833,7 @@ const notifyRidersOnAccept = async ({ order, etaMinutes } = {}) => {
     order_id: String(order.id),
     order_number: order.order_number || null,
     rider_alert: true,
+    accept_url: acceptUrl,
   };
 
   const results = await Promise.all(riders.map(async (rider) => {
@@ -1839,6 +1855,91 @@ const notifyRidersOnAccept = async ({ order, etaMinutes } = {}) => {
       return { rider_id: rider.id, sent: false, reason: 'error', error: String(err?.message || err) };
     }
   }));
+
+  const missingPhone = results.filter((r) => r.reason === 'no-phone').length;
+  if (missingPhone > 0) {
+    console.warn(`[Riders] Rider WhatsApp skipped for ${missingPhone} rider(s) with no phone number on file.`);
+  }
+
+  return { notified: results.filter((r) => r.sent).length, results };
+};
+
+/**
+ * Tells the rider on WhatsApp that the packed order has been handed over at the
+ * counter (or is ready to collect): assigned rider when known, otherwise every
+ * active rider so one can accept and pick it up.
+ */
+const notifyRidersOnDispatch = async ({ order, delivery = null, rider = null } = {}) => {
+  if (!order) return { notified: 0, results: [] };
+
+  const recipients = rider
+    ? [{ id: rider.id, name: rider.name, phone: rider.phone }]
+    : await prisma.user.findMany({
+        where: { role: { in: ['delivery', 'rider'] }, is_active: true },
+        select: { id: true, name: true, phone: true },
+      });
+
+  const orderNumber = order.order_number || order.id;
+  const address = String(order.delivery_address || delivery?.delivery_address || '').trim();
+  const total = money(order.total);
+  const method = String(order.payment_method || '').toLowerCase();
+  const status = String(order.payment_status || '').toLowerCase();
+  const collectCash = method === 'cash' || status === 'cod';
+  const pickupUrl = riderHubUrl(rider ? null : delivery?.id || null);
+
+  const lines = [
+    `📦 *Order #${orderNumber} is ready at the counter*`,
+    rider
+      ? 'The packed order has been handed over at the counter. Collect it now and tap *Picked Up* in Rider Hub to start the delivery.'
+      : 'The packed order has been handed over at the counter. Accept it in Rider Hub and collect it now.',
+    '',
+    `👉 *Open Rider Hub:* ${pickupUrl}`,
+  ];
+  if (address) lines.push('', `Deliver to: ${address}`);
+  if (total > 0) {
+    lines.push(collectCash
+      ? `Payment: Collect ₹${total} cash on delivery.`
+      : 'Payment: Prepaid — no cash to collect.');
+  }
+  const text = lines.join('\n');
+
+  const facts = {
+    order_number: String(orderNumber),
+    total: RUPEES.format(total),
+    eta: '',
+    order_type: 'Home delivery',
+  };
+  const payload = {
+    order_id: String(order.id),
+    order_number: order.order_number || null,
+    rider_alert: true,
+    pickup_url: pickupUrl,
+  };
+
+  const results = await Promise.all(recipients.map(async (r) => {
+    if (!withCountry(normaliseWaId(r.phone))) {
+      return { rider_id: r.id, sent: false, reason: 'no-phone' };
+    }
+    try {
+      const outcome = await sendStaffWhatsApp({
+        phone: r.phone,
+        name: r.name || '',
+        text,
+        source: 'rider-pickup-ready',
+        facts,
+        templateNames: riderTemplateNames(),
+        payload,
+      });
+      return { rider_id: r.id, ...outcome };
+    } catch (err) {
+      return { rider_id: r.id, sent: false, reason: 'error', error: String(err?.message || err) };
+    }
+  }));
+
+  const missingPhone = results.filter((r) => r.reason === 'no-phone').length;
+  if (missingPhone > 0) {
+    console.warn(`[Riders] Handover WhatsApp skipped for ${missingPhone} rider(s) with no phone number on file.`);
+  }
 
   return { notified: results.filter((r) => r.sent).length, results };
 };
@@ -2149,6 +2250,8 @@ module.exports = {
   sendThankYouToCustomer,
   sendStaffWhatsApp,
   notifyRidersOnAccept,
+  notifyRidersOnDispatch,
+  riderHubUrl,
   composeNote,
   composeAddonNote,
   composeConfirmNote,

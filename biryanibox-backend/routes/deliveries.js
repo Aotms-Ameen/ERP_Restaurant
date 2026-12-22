@@ -15,7 +15,7 @@ const {
   ensureRiderDocumentBucket,
 } = require('../config/supabase');
 const {
-  restaurant, REQUEST_TTL_SECONDS, requestExpiry,
+  restaurant, REQUEST_TTL_SECONDS,
   haversineKm, round1, paymentSummary, parseCoord,
 } = require('../utils/restaurant');
 
@@ -172,9 +172,11 @@ const uploadProof = multer({
   },
 });
 
-// Orders open to riders once the counter dispatches them (AT Counter → Dispatch).
-// Until dispatch the request stays hidden from the rider app.
-const OPEN_ORDER_STATUSES = ['dispatched'];
+// Orders open to riders: a delivery order is offered in Available from the
+// moment it is placed (pending) until it is claimed or cancelled. Dispatch
+// (AT Counter → Dispatch) only records the counter handover and issues the
+// pickup OTP — it no longer gates visibility.
+const OPEN_ORDER_STATUSES = ['pending', 'start_cooking', 'completed_cooking', 'at_counter', 'dispatched'];
 const OPEN_REQUEST_OR = [
   { waiter_dispatched: true },
   { order: { status: { in: OPEN_ORDER_STATUSES } } },
@@ -360,14 +362,17 @@ router.get('/available', protect, async (req, res, next) => {
     const now = new Date();
     await expireStaleRequests(now);
 
-    const where = { status: 'pending', expired_at: null, AND: [expiryFilter(now)] };
-    // Riders only see an order after the counter dispatches it from the counter
-    // (order status 'dispatched' / waiter_dispatched). Cooked-but-undispatched
-    // orders stay hidden from the rider app.
-    // Mongo: rejected_by: { $nin: [userId] }
+    const where = { status: 'pending' };
     if (req.user.role === 'delivery') {
+      // Riders see every open delivery order from placement until it is
+      // claimed or cancelled — no expiry window and no dispatch gate.
+      // Mongo: rejected_by: { $nin: [userId] }
       where.NOT = { rejected_by: { has: req.user.id } };
       where.OR = OPEN_REQUEST_OR;
+    } else {
+      // Staff listings keep the legacy expiry filters.
+      where.expired_at = null;
+      where.AND = [expiryFilter(now)];
     }
     const items = await prisma.delivery.findMany({
       where,
@@ -1081,10 +1086,8 @@ router.get('/dashboard-summary', protect, authorize('delivery'), async (req, res
       prisma.delivery.count({
         where: {
           status: 'pending',
-          expired_at: null,
           NOT: { rejected_by: { has: riderId } },
           OR: OPEN_REQUEST_OR,
-          AND: [expiryFilter(now)],
         },
       }),
       prisma.notification.count({ where: { user_id: riderId, is_read: false } }),
@@ -1899,7 +1902,14 @@ router.post('/:id/accept', protect, authorize('delivery'), async (req, res, next
       }
       return res.status(400).json({ success: false, message: 'Delivery no longer available' });
     }
-    if (current.expires_at && new Date(current.expires_at).getTime() <= now.getTime()) {
+    const orderStatus = String(current.order?.status || '');
+    const orderOpen = OPEN_ORDER_STATUSES.includes(orderStatus);
+    // Requests are open from placement until the order closes; a legacy row
+    // already handed over at the counter stays claimable.
+    if (!orderOpen && !current.waiter_dispatched)
+      return res.status(400).json({ success: false, message: 'This order is no longer available for delivery.' });
+    // Legacy requests created with a countdown still honour their window.
+    if (!orderOpen && current.expires_at && new Date(current.expires_at).getTime() <= now.getTime()) {
       await markExpired([current.id], now);
       return res.status(400).json({
         success: false,
@@ -1907,14 +1917,11 @@ router.post('/:id/accept', protect, authorize('delivery'), async (req, res, next
         code: 'request_expired',
       });
     }
-    const dispatchedByCounter = OPEN_ORDER_STATUSES.includes(String(current.order?.status || ''));
-    if (!current.waiter_dispatched && !dispatchedByCounter)
-      return res.status(400).json({ success: false, message: 'Wait for the counter to dispatch this order before accepting it.' });
 
-    // Guarded by status + expiry in the WHERE clause, so two riders racing for
-    // the same delivery cannot both win — the second update matches zero rows.
+    // Guarded by status in the WHERE clause, so two riders racing for the same
+    // delivery cannot both win — the second update matches zero rows.
     const claimed = await prisma.delivery.updateMany({
-      where: { id: req.params.id, status: 'pending', expired_at: null, AND: [expiryFilter(now)] },
+      where: { id: req.params.id, status: 'pending' },
       data: { status: 'assigned', driver_id: req.user.id, assigned_at: now, accepted_at: now },
     });
     if (claimed.count === 0) {
@@ -1988,9 +1995,10 @@ router.post('/:id/skip', protect, authorize('delivery'), async (req, res, next) 
 });
 
 // PATCH /api/deliveries/:id/dispatch
-// The counter dispatches the packed order sitting at the counter (AT Counter) to
-// the rider side. Dispatch is what makes the request visible in the rider app
-// (Available) and issues the pickup OTP the rider must verify at handover.
+// The counter hands over the packed order sitting at the counter (AT Counter).
+// The order is already visible in the rider app (Available) from placement;
+// dispatch records the handover and issues the pickup OTP the rider must verify
+// before picking it up.
 router.patch('/:id/dispatch', protect, authorize('waiter', 'manager', 'owner'), async (req, res, next) => {
   try {
     const delivery = await prisma.delivery.findUnique({
@@ -2014,8 +2022,8 @@ router.patch('/:id/dispatch', protect, authorize('waiter', 'manager', 'owner'), 
         waiter_dispatched: true,
         dispatched_at: new Date(),
         dispatched_by: req.user.id,
-        // No rider yet: reopen the request to riders with a fresh expiry window.
-        ...(delivery.driver_id ? {} : { expires_at: requestExpiry(), expired_at: null }),
+        // No rider yet: make sure the request stays open to riders (no expiry).
+        ...(delivery.driver_id ? {} : { expires_at: null, expired_at: null }),
       },
       include: { order: { select: { id: true, order_number: true, status: true, total: true, delivery_address: true, payment_method: true, payment_status: true } } },
     });
@@ -2078,8 +2086,8 @@ router.patch('/:id/dispatch', protect, authorize('waiter', 'manager', 'owner'), 
       success: true,
       data: { ...shaped, pickup_otp: pickupOtp, pickup_otp_expires: pickupOtpExpires },
       message: pickupOtp
-        ? `Order dispatched. Pickup OTP: ${pickupOtp}. Riders can now accept it.`
-        : 'Order dispatched. Riders can now accept and pick up.',
+        ? `Order dispatched. Pickup OTP: ${pickupOtp}. Riders can now collect it.`
+        : 'Order dispatched. Riders can now collect it.',
     });
   } catch (err) { next(err); }
 });
@@ -2411,7 +2419,7 @@ router.post('/', protect, async (req, res, next) => {
         ...pickCreateFields(req.body),
         order_id: req.body.order_id,
         order_placed_at: new Date(),
-        expires_at: requestExpiry(),
+        expires_at: null,
         status: 'pending',
       },
     });

@@ -299,7 +299,7 @@ const List<SupportFaqItem> defaultSupportFaq = <SupportFaqItem>[
     category: 'deliveries',
     question: 'Why did a delivery request disappear from my list?',
     answer:
-        'Requests are offered to riders for a short window (about 3 minutes). If nobody accepts before the timer ends, the request closes and is re-broadcast when the counter dispatches it. Keep the app online to see new requests.',
+        'New delivery orders are offered to riders from the moment they are placed and stay listed until a rider accepts or the order is cancelled. Once you accept one it stays reserved for you while the kitchen prepares it and the counter dispatches it for pickup. Keep the app online to see new requests.',
   ),
   SupportFaqItem(
     id: 'pickup-otp',

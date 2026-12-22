@@ -288,7 +288,7 @@ class _OrdersScreenState extends ConsumerState<OrdersScreen> {
       return _RefreshableEmpty(
         icon: Icons.inbox_rounded,
         title: 'No available requests',
-        message: 'Orders dispatched by the counter appear here. Accept one to reserve it for yourself.',
+        message: 'New delivery orders appear here as soon as they are placed. Accept one to reserve it for yourself.',
         onRefresh: _refresh,
       );
     }

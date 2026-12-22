@@ -7,6 +7,7 @@ const { withId, foldRelations } = require('../utils/serialize');
 // Phase 6.3 Batch B: GiftCard, GiftCardTransaction, LoyaltyTransaction.
 const { protect } = require('../middleware/auth');
 const { normalizeSpiceWord, cleanInstructions } = require('../utils/spice');
+const { ensureDeliveryRecord, notifyRidersNewDelivery } = require('../services/deliveryRecord');
 
 // The old Mongoose Order schema generated this in a pre('save') hook; Prisma has no hooks.
 const nextOrderNumber = () => 'BOX-' + Date.now();
@@ -326,16 +327,25 @@ router.post('/', protect, async (req, res, next) => {
     }
 
     // ── 12. Delivery record ────────────────────────────────────────────────
-    // Both cash-on-delivery and prepaid delivery orders get their delivery row
-    // when the chef marks cooking done (orders.js), just like the main cart
-    // checkout, so riders never see an order before it is packed.
-    const deliveryRecord = null;
+    // A cash-on-delivery delivery order is placed right away, so its delivery
+    // row and the rider alert go out now — it lists in every rider's Available
+    // tab immediately. Prepaid orders get theirs when payment is verified
+    // (services/orderPlacement.js).
+    let deliveryRecord = null;
+    if (isDeliveryOrder && !deliveryNeedsPayment) {
+      try {
+        deliveryRecord = await ensureDeliveryRecord(order);
+      } catch (err) {
+        console.error('[Checkout] The delivery record was not created:', err?.message || err);
+      }
+      await notifyRidersNewDelivery(order, deliveryRecord);
+    }
 
     res.status(201).json({
       success: true,
       data: {
         order:                 withId(order),
-        delivery:              deliveryRecord,
+        delivery:              deliveryRecord ? withId(deliveryRecord) : null,
         message:               deliveryNeedsPayment
                                  ? 'Order reserved — complete payment to confirm it'
                                  : 'Order placed successfully',

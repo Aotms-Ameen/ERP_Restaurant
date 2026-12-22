@@ -475,7 +475,7 @@ class _NoActiveDeliveryCard extends StatelessWidget {
                     Text('No active delivery', style: AppTypography.subheading),
                     SizedBox(height: 2),
                     Text(
-                      'New requests appear here when the kitchen dispatches them to you.',
+                      'Accept a request from the Available tab to start a delivery.',
                       style: AppTypography.caption,
                     ),
                   ],

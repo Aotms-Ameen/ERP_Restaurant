@@ -433,6 +433,7 @@ export const deliveryAPI = {
   pickupOtp:          (id) => request(`/deliveries/${id}/pickup-otp`),
   regeneratePickupOtp:(id) => request(`/deliveries/${id}/pickup-otp/regenerate`, { method: 'POST', body: '{}' }),
   geocode:      (q)           => request(`/deliveries/geocode?q=${encodeURIComponent(q)}`),
+  reverseGeocode: (lat, lng)  => request(`/deliveries/reverse-geocode?lat=${encodeURIComponent(lat)}&lng=${encodeURIComponent(lng)}`),
   updateStatus: (id, status, location = '', extra = {}) =>
     request(`/deliveries/${id}/status`, { method: 'PATCH', body: JSON.stringify({ status, current_location: location, ...extra }) }),
   assign: (id, driver_id) =>
@@ -559,6 +560,9 @@ export const deliveryPricingAPI = {
   calculate: (destination, orderValue = 0) =>
     request('/delivery-pricing/calculate', {
       method: 'POST',
+      // Geocoding can take a few seconds on a cold address; fail fast enough
+      // that the cart can show its retryable error instead of spinning forever.
+      timeout: 20000,
       body: JSON.stringify({ destination, orderValue }),
     }),
 

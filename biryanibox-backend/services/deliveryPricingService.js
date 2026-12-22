@@ -3,7 +3,8 @@
  * ─────────────────────────
  * Core engine for dynamic delivery fee calculation.
  * Uses Google Distance Matrix API when GOOGLE_MAPS_API_KEY is set;
- * falls back to Haversine straight-line + 25 % road factor otherwise.
+ * otherwise geocodes the address with OpenStreetMap Nominatim and falls back
+ * to Haversine straight-line + 25 % road factor.
  *
  * Exports:
  *   calculateDeliveryPrice(destination, orderValue, timeOverride?) → PricingResult
@@ -28,6 +29,95 @@ function haversineKm(lat1, lon1, lat2, lon2) {
     + Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180)
     * Math.sin(dLon / 2) ** 2;
   return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+// ── Coordinate parsing ───────────────────────────────────────────────────────
+// Accepts {lat,lng} objects and strings such as "16.5077, 80.6356" (the raw
+// coordinates the cart fills when reverse geocoding is unavailable).
+function parseLatLng(value) {
+  if (!value) return null;
+  let lat, lng;
+  if (typeof value === 'object') {
+    lat = Number(value.lat);
+    lng = Number(value.lng);
+  } else {
+    const m = String(value).trim().match(/^(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)$/);
+    if (!m) return null;
+    lat = Number(m[1]);
+    lng = Number(m[2]);
+  }
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+  if (Math.abs(lat) > 90 || Math.abs(lng) > 180) return null;
+  return { lat, lng };
+}
+
+// ── Nominatim geocoding (no API key needed) ──────────────────────────────────
+// Small in-memory cache + in-flight dedupe: Nominatim asks for at most one
+// request per second, and the cart re-calculates whenever the cart value changes.
+const GEOCODE_TTL_MS = 15 * 60 * 1000;
+const GEOCODE_MAX    = 200;
+const geocodeCache    = new Map(); // lowercased address → { latlng, at }
+const geocodeInFlight = new Map(); // lowercased address → Promise<latlng|null>
+
+async function geocodeAddress(address) {
+  const query = String(address || '').trim();
+  if (!query) return null;
+  const key = query.toLowerCase();
+  const cached = geocodeCache.get(key);
+  if (cached && Date.now() - cached.at < GEOCODE_TTL_MS) return cached.latlng;
+  if (geocodeInFlight.has(key)) return geocodeInFlight.get(key);
+
+  const task = (async () => {
+    try {
+      // Bias the search box around the restaurant so "Benz Circle" resolves in
+      // Vijayawada instead of a same-named place elsewhere.
+      const d = 0.6;
+      const viewbox = [
+        (RESTAURANT_LNG - d).toFixed(4), (RESTAURANT_LAT + d).toFixed(4),
+        (RESTAURANT_LNG + d).toFixed(4), (RESTAURANT_LAT - d).toFixed(4),
+      ].join(',');
+      const url = 'https://nominatim.openstreetmap.org/search'
+        + `?q=${encodeURIComponent(query)}&format=json&limit=1&addressdetails=0&viewbox=${viewbox}`;
+      const response = await fetch(url, {
+        headers: {
+          'User-Agent': 'BiryaniBox/1.0 (restaurant-delivery-management)',
+          'Accept-Language': 'en',
+          'Accept': 'application/json',
+        },
+        signal: AbortSignal.timeout(6000),
+      });
+      if (!response.ok) return null;
+      const data = await response.json();
+      const first = Array.isArray(data) ? data[0] : null;
+      const latlng = first ? parseLatLng({ lat: Number(first.lat), lng: Number(first.lon) }) : null;
+      if (latlng) {
+        if (geocodeCache.size >= GEOCODE_MAX) geocodeCache.delete(geocodeCache.keys().next().value);
+        geocodeCache.set(key, { latlng, at: Date.now() });
+      }
+      return latlng;
+    } catch (err) {
+      console.warn('[DeliveryPricing] Geocode error:', err.message);
+      return null;
+    }
+  })();
+
+  geocodeInFlight.set(key, task);
+  try { return await task; } finally { geocodeInFlight.delete(key); }
+}
+
+// ── Restaurant local hour ─────────────────────────────────────────────────────
+// Peak-hour / late-night windows are written in restaurant local time. Servers
+// commonly run in UTC, so read the hour in IST instead of the host clock.
+const RESTAURANT_TZ = process.env.RESTAURANT_TZ || 'Asia/Kolkata';
+function restaurantHour(date) {
+  try {
+    const formatted = new Intl.DateTimeFormat('en-US', {
+      timeZone: RESTAURANT_TZ, hour: 'numeric', hourCycle: 'h23',
+    }).format(date);
+    const hour = Number(formatted);
+    if (Number.isFinite(hour)) return hour % 24;
+  } catch (_) { /* invalid TZ → fall back to host clock */ }
+  return date.getHours();
 }
 
 // ── Tiny promise-based https GET ─────────────────────────────────────────────
@@ -126,14 +216,10 @@ async function calculateDeliveryPrice(destination, orderValue = 0, timeOverride 
   const config = await getPricingConfig();
 
   // ── Build destination string ────────────────────────────────────────────────
-  let destStr;
-  let destLatLng = null;
-  if (destination && typeof destination === 'object' && destination.lat && destination.lng) {
-    destStr    = `${destination.lat},${destination.lng}`;
-    destLatLng = destination;
-  } else {
-    destStr = String(destination || '').trim();
-  }
+  let destLatLng = parseLatLng(destination);
+  const destStr = destLatLng
+    ? `${destLatLng.lat},${destLatLng.lng}`
+    : String(destination || '').trim();
 
   if (!destStr) {
     return { error: 'Destination is required.' };
@@ -146,21 +232,26 @@ async function calculateDeliveryPrice(destination, orderValue = 0, timeOverride 
   if (googleResult) {
     ({ distanceKm, durationMins, distanceText, durationText } = googleResult);
     source = 'google';
-  } else if (destLatLng) {
-    // Haversine + 25 % road factor
-    const straight = haversineKm(RESTAURANT_LAT, RESTAURANT_LNG, destLatLng.lat, destLatLng.lng);
-    distanceKm  = +(straight * 1.25).toFixed(2);
-    durationMins = Math.ceil(distanceKm * 3 + 8); // ~3 min/km + 8 min prep
-    distanceText = `${distanceKm.toFixed(1)} km`;
-    durationText = `${durationMins} mins`;
-    source = 'estimated';
   } else {
-    // Address string but no Google key — use a conservative default
-    distanceKm  = 5;
-    durationMins = 25;
-    distanceText = '~5 km (estimated)';
-    durationText = '~25 mins (estimated)';
-    source = 'estimated';
+    // No Google key (or the API call failed): resolve coordinates ourselves —
+    // supplied directly, or geocoded from the typed address — then estimate
+    // the road distance from Haversine + 25 % road factor.
+    if (!destLatLng) destLatLng = await geocodeAddress(destStr);
+    if (destLatLng) {
+      const straight = haversineKm(RESTAURANT_LAT, RESTAURANT_LNG, destLatLng.lat, destLatLng.lng);
+      distanceKm   = +(straight * 1.25).toFixed(2);
+      durationMins = Math.ceil(distanceKm * 3 + 8); // ~3 min/km + 8 min prep
+      distanceText = `${distanceKm.toFixed(1)} km`;
+      durationText = `${durationMins} mins`;
+      source = 'estimated';
+    } else {
+      // Could not resolve the address at all — conservative default
+      distanceKm   = 5;
+      durationMins = 25;
+      distanceText = '~5 km (estimated)';
+      durationText = '~25 mins (estimated)';
+      source = 'estimated';
+    }
   }
 
   // ── Hard distance cap ───────────────────────────────────────────────────────
@@ -179,7 +270,7 @@ async function calculateDeliveryPrice(destination, orderValue = 0, timeOverride 
 
   // ── Time charge ─────────────────────────────────────────────────────────────
   const now    = timeOverride ? new Date(timeOverride) : new Date();
-  const hour   = now.getHours();
+  const hour   = restaurantHour(now);
   let timeCharge = 0;
   let timeLabel  = null;
 
@@ -218,6 +309,7 @@ async function calculateDeliveryPrice(destination, orderValue = 0, timeOverride 
     source,        // 'google' | 'estimated'
     breakdown: {
       base,
+      baseKm: config.base_km,
       distanceCharge,
       timeCharge,
       timeLabel,

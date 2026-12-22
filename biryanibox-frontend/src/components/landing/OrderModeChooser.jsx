@@ -148,13 +148,13 @@ export default function OrderModeChooser({
             <button
               key={id}
               type="button"
+              title={hint}
               className={`bb-order-mode${mode === id ? ' is-active' : ''}`}
               aria-pressed={mode === id}
               onClick={() => { setMode(id); setError(''); }}
             >
-              <span className="bb-order-mode-icon"><Icon size={18} strokeWidth={1.75} /></span>
+              <Icon size={12} strokeWidth={2} aria-hidden="true" />
               <span className="bb-order-mode-label">{label}</span>
-              <span className="bb-order-mode-hint">{hint}</span>
             </button>
           ))}
         </div>

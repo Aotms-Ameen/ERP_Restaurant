@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useCart, useAuth } from '../context/useContextHooks';
-import { ordersAPI, giftCardsAPI, loyaltyAPI, deliveryPricingAPI, paymentsAPI, tablesAPI } from '../services/api';
+import { ordersAPI, giftCardsAPI, loyaltyAPI, deliveryPricingAPI, deliveryAPI, paymentsAPI, tablesAPI } from '../services/api';
 import { useNavigate } from 'react-router-dom';
 import {
   ShoppingBag, Plus, Minus, ArrowRight, ChevronLeft,
@@ -14,6 +14,7 @@ import {
 import { resolveMenuImage, getLocalMenuImage } from '../utils/menuImage';
 import OrderCountdown from '../components/OrderCountdown';
 import CancelWindow from '../components/CancelWindow';
+import LocationMap from '../components/LocationMap';
 import { openRazorpayCheckout } from '../utils/razorpay';
 import { rupees } from '../utils/orderBooking';
 import {
@@ -29,6 +30,13 @@ import {
 import '../styles/cart-light.css';
 
 const getItemImage = (item) => resolveMenuImage(item);
+
+// Order-type selector — icon + label kept on one line inside the cart summary.
+const ORDER_MODE_OPTIONS = [
+  { id: 'dinein',   label: 'Dine-in',  Icon: UtensilsCrossed },
+  { id: 'pickup',   label: 'Take Away', Icon: Package },
+  { id: 'delivery', label: 'Delivery', Icon: Truck },
+];
 
 const genCode = (userId, cycle) => {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -900,6 +908,10 @@ const Cart = () => {
   const [addToOrder, setAddToOrder] = useState(() => loadAddToOrder());
   const [deliveryAddr,  setDeliveryAddr]  = useState('');
   const [deliveryNotes, setDeliveryNotes] = useState('');
+  // "Current Location" delivery picker — GPS pin shown on a small map
+  const [locating,      setLocating]      = useState(false);
+  const [locationError, setLocationError] = useState('');
+  const [locCoords,     setLocCoords]     = useState(null); // { lat, lng } | null
 
   // Contact form shown before the order is sent to the kitchen
   const [showContact,   setShowContact]   = useState(false);
@@ -956,6 +968,7 @@ const Cart = () => {
   const [pricingData,    setPricingData]    = useState(null);
   const [pricingLoading, setPricingLoading] = useState(false);
   const [pricingError,   setPricingError]   = useState('');
+  const [pricingRetryKey, setPricingRetryKey] = useState(0);
   const pricingTimerRef = useRef(null);
 
   // Gift card state
@@ -1016,26 +1029,90 @@ const Cart = () => {
 
   // ── Auto-calculate delivery fee when address changes (debounced 800ms) ─────
   useEffect(() => {
-    if (orderMode !== 'delivery') { setPricingData(null); setPricingError(''); return; }
-    if (!deliveryAddr || deliveryAddr.trim().length < 8) { setPricingData(null); setPricingError(''); return; }
+    if (orderMode !== 'delivery') {
+      setPricingData(null); setPricingError(''); setPricingLoading(false);
+      return undefined;
+    }
+    const address = deliveryAddr.trim();
+    // A GPS pin gives exact coordinates; otherwise any typed address (3+ chars)
+    // is sent to the server, which geocodes it when needed.
+    if (!locCoords && address.length < 3) {
+      setPricingData(null); setPricingError(''); setPricingLoading(false);
+      return undefined;
+    }
+
+    // A newer keystroke/cart change makes this run stale — ignore its answer so
+    // an older, slower response can never overwrite the latest fee.
+    let cancelled = false;
     clearTimeout(pricingTimerRef.current);
     pricingTimerRef.current = setTimeout(async () => {
+      if (cancelled) return;
       setPricingLoading(true); setPricingError('');
       try {
-        const res = await deliveryPricingAPI.calculate(deliveryAddr.trim(), total);
+        const destination = locCoords ? { lat: locCoords.lat, lng: locCoords.lng } : address;
+        const res = await deliveryPricingAPI.calculate(destination, total);
+        if (cancelled) return;
+        if (!res?.data) throw new Error('Empty pricing response');
         setPricingData(res.data);
       } catch (err) {
-        setPricingError(err.message || 'Could not calculate delivery fee.');
+        if (cancelled) return;
+        console.warn('[Cart] Delivery pricing failed:', err?.message);
+        // A 422 carries the actionable reason (e.g. "beyond 15 km"); anything
+        // else (network / timeout / server) gets a plain retryable message.
+        setPricingError(err?.status === 422 && err?.message
+          ? err.message
+          : 'Could not calculate the delivery fee right now. Please try again.');
         setPricingData(null);
-      } finally { setPricingLoading(false); }
+      } finally {
+        if (!cancelled) setPricingLoading(false);
+      }
     }, 800);
-    return () => clearTimeout(pricingTimerRef.current);
-  }, [deliveryAddr, orderMode, total]);
+    return () => { cancelled = true; clearTimeout(pricingTimerRef.current); };
+  }, [deliveryAddr, locCoords, orderMode, total, pricingRetryKey]);
 
   // Reset pricing when switching away from delivery mode
   useEffect(() => {
-    if (orderMode !== 'delivery') { setPricingData(null); setPricingError(''); }
+    if (orderMode !== 'delivery') { setPricingData(null); setPricingError(''); setLocationError(''); setLocCoords(null); }
   }, [orderMode]);
+
+  // ── "Current Location": pin the customer's GPS position and fill the address ──
+  const handleUseCurrentLocation = () => {
+    if (!navigator.geolocation) {
+      setLocationError('Location is not supported on this device. Please type your address.');
+      return;
+    }
+    setLocating(true);
+    setLocationError('');
+    navigator.geolocation.getCurrentPosition(
+      async (pos) => {
+        const lat = +pos.coords.latitude.toFixed(6);
+        const lng = +pos.coords.longitude.toFixed(6);
+        setLocCoords({ lat, lng });
+        try {
+          const res = await deliveryAPI.reverseGeocode(lat, lng);
+          const address = res?.data?.address || '';
+          if (address) {
+            setDeliveryAddr(address);
+          } else {
+            setDeliveryAddr(`${lat}, ${lng}`);
+            setLocationError('Could not read the street address — GPS coordinates were filled instead. Please add house / landmark details.');
+          }
+        } catch {
+          setDeliveryAddr(`${lat}, ${lng}`);
+          setLocationError('Could not read the street address — GPS coordinates were filled instead. Please add house / landmark details.');
+        } finally {
+          setLocating(false);
+        }
+      },
+      (err) => {
+        setLocating(false);
+        if (err?.code === 1) setLocationError('Location permission denied. Allow location access in your browser and try again.');
+        else if (err?.code === 3) setLocationError('Location request timed out. Please try again.');
+        else setLocationError('Could not detect your current location. Please try again.');
+      },
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 }
+    );
+  };
 
   // A scanned table QR fixes the table for the whole session — the floor-plan
   // list is never fetched, so the guest cannot land on someone else's table.
@@ -2039,19 +2116,18 @@ const Cart = () => {
                 ) : (
                   <>
                     <p className="text-[10px] font-black uppercase tracking-widest text-text-muted">Order Type</p>
-                    <div className="flex bg-white/5 p-1 rounded-xl border border-white/10 gap-1">
-                      <button type="button" onClick={() => changeOrderMode('dinein')}
-                        className={'flex-1 flex items-center justify-center gap-1.5 py-2.5 rounded-lg text-[11px] font-black uppercase tracking-widest transition-all ' + (orderMode === 'dinein' ? 'bg-primary text-white' : 'text-text-muted hover:text-white')}>
-                        <UtensilsCrossed size={13} /> Dine-in
-                      </button>
-                      <button type="button" onClick={() => changeOrderMode('pickup')}
-                        className={'flex-1 flex items-center justify-center gap-1.5 py-2.5 rounded-lg text-[11px] font-black uppercase tracking-widest transition-all ' + (orderMode === 'pickup' ? 'bg-primary text-white' : 'text-text-muted hover:text-white')}>
-                        <Package size={13} /> Take Away
-                      </button>
-                      <button type="button" onClick={() => changeOrderMode('delivery')}
-                        className={'flex-1 flex items-center justify-center gap-1.5 py-2.5 rounded-lg text-[11px] font-black uppercase tracking-widest transition-all ' + (orderMode === 'delivery' ? 'bg-primary text-white' : 'text-text-muted hover:text-white')}>
-                        <Truck size={13} /> Delivery
-                      </button>
+                    <div className="grid grid-cols-3 gap-1 bg-secondary/60 p-1 rounded-xl border border-white/10" role="group" aria-label="Order type">
+                      {ORDER_MODE_OPTIONS.map(({ id, label, Icon }) => {
+                        const active = orderMode === id;
+                        return (
+                          <button key={id} type="button" onClick={() => changeOrderMode(id)}
+                            aria-pressed={active}
+                            className={'flex items-center justify-center gap-1 h-8 min-w-0 px-1 rounded-lg text-[10px] font-bold leading-none whitespace-nowrap overflow-hidden transition-all ' + (active ? 'bg-primary text-white shadow-[0_2px_8px_rgba(217,164,65,0.35)]' : 'text-text-muted hover:text-white hover:bg-primary/10')}>
+                            <Icon size={11} strokeWidth={2.25} className="shrink-0" />
+                            <span className="truncate">{label}</span>
+                          </button>
+                        );
+                      })}
                     </div>
                   </>
                 )}
@@ -2132,10 +2208,31 @@ const Cart = () => {
                 {/* Delivery — address mandatory */}
                 {orderMode === 'delivery' && (
                   <div className="space-y-3">
-                    <p className="text-[10px] font-black uppercase tracking-widest text-text-muted">Delivery Address *</p>
-                    <textarea id="cart-delivery-address" name="delivery_address" autoComplete="street-address" aria-label="Delivery address" value={deliveryAddr} onChange={e => setDeliveryAddr(e.target.value)} rows={2}
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-[10px] font-black uppercase tracking-widest text-text-muted">Delivery Address *</p>
+                      <button type="button" onClick={handleUseCurrentLocation} disabled={locating}
+                        className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-primary/10 border border-primary/30 text-primary text-[10px] font-black uppercase tracking-wide hover:bg-primary hover:text-white transition-all disabled:opacity-60 disabled:cursor-wait">
+                        {locating ? <Loader size={11} className="animate-spin" /> : <MapPin size={11} />}
+                        {locating ? 'Locating…' : 'Current Location'}
+                      </button>
+                    </div>
+                    <textarea id="cart-delivery-address" name="delivery_address" autoComplete="street-address" aria-label="Delivery address" value={deliveryAddr}
+                      onChange={e => { setDeliveryAddr(e.target.value); if (locCoords) setLocCoords(null); if (locationError) setLocationError(''); }} rows={2}
                       placeholder="Enter your full delivery address..."
                       className="w-full bg-bg-main border border-white/10 px-4 py-3 rounded-xl text-white text-xs focus:outline-none focus:border-primary transition-all resize-none placeholder:text-text-muted/50" />
+                    {locationError && (
+                      <p className="text-[10px] text-red-400 font-bold flex items-start gap-1.5">
+                        <XCircle size={12} className="mt-px shrink-0" /> {locationError}
+                      </p>
+                    )}
+                    {locCoords && (
+                      <div className="rounded-xl overflow-hidden border border-primary/20">
+                        <LocationMap lat={locCoords.lat} lng={locCoords.lng} height={180} />
+                        <p className="flex items-center gap-1.5 px-3 py-2 bg-primary/5 text-[10px] font-bold text-text-muted">
+                          <MapPin size={11} className="text-primary shrink-0" /> Pinned at your current location on the map
+                        </p>
+                      </div>
+                    )}
                     <input id="cart-delivery-landmark" name="delivery_landmark" autoComplete="off" aria-label="Delivery landmark" value={deliveryNotes} onChange={e => setDeliveryNotes(e.target.value)}
                       placeholder="Landmark, floor, gate number... (optional)"
                       className="w-full bg-bg-main border border-white/10 px-4 py-2.5 rounded-xl text-white text-xs focus:outline-none focus:border-primary transition-all placeholder:text-text-muted/50" />
@@ -2162,7 +2259,16 @@ const Cart = () => {
                         </div>
                       )}
                       {pricingError && !pricingLoading && (
-                        <div className="p-3 bg-red-500/10 text-red-400 text-xs font-bold">{pricingError}</div>
+                        <div className="p-3 bg-red-500/10 text-red-400 text-xs font-bold flex items-start justify-between gap-2">
+                          <span>{pricingError}</span>
+                          <button
+                            type="button"
+                            onClick={() => setPricingRetryKey(k => k + 1)}
+                            className="shrink-0 px-2 py-1 rounded-md border border-red-400/40 text-[10px] font-black uppercase tracking-wide hover:bg-red-400/20 transition-all"
+                          >
+                            Retry
+                          </button>
+                        </div>
                       )}
                       {pricingData && !pricingLoading && (
                         <div className="bg-primary/5 p-3 space-y-2">
@@ -2184,7 +2290,7 @@ const Cart = () => {
                           ) : (
                             <div className="space-y-1 text-xs text-text-muted">
                               <div className="flex justify-between">
-                                <span>Base (first {3} km)</span>
+                                <span>Base (first {pricingData.breakdown?.baseKm ?? 3} km)</span>
                                 <span className="text-white">₹{pricingData.breakdown?.base}</span>
                               </div>
                               {(pricingData.breakdown?.distanceCharge || 0) > 0 && (
@@ -2212,7 +2318,7 @@ const Cart = () => {
                             </div>
                           )}
                           {pricingData.source === 'estimated' && (
-                            <p className="text-[9px] text-text-muted italic">* Estimated — configure Google Maps API for exact routing</p>
+                            <p className="text-[9px] text-text-muted italic">* Estimated from the delivery address — final fee may vary slightly</p>
                           )}
                         </div>
                       )}

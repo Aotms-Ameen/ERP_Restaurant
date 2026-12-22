@@ -13,6 +13,7 @@ const {
   signToken,
 } = require('../services/userService');
 const { withId } = require('../utils/serialize');
+const { notifyMany } = require('../utils/notify');
 
 // ─── Roles ────────────────────────────────────────────────────────────────────
 // Roles the rest of the API actually authorizes (see middleware/auth.js and the
@@ -378,6 +379,109 @@ router.post('/register', async (req, res, next) => {
       user:    authPayload(user),
     });
   } catch (err) { next(err); }
+});
+
+// ─── POST /api/auth/register-request ──────────────────────────────────────────
+// "Create Account" on the sign-in portal. Stores a PENDING account (no session
+// is issued) and sends the details to the owner, who must grant access before
+// the account can sign in (login checks is_approved).
+router.post('/register-request', async (req, res, next) => {
+  try {
+    const { name, email, password, confirm_password } = req.body;
+
+    const fullName = String(name || '').trim();
+    const normalizedEmail = normalizeEmail(email);
+    if (!fullName) return res.status(400).json({ success: false, message: 'Name is required' });
+    if (!normalizedEmail) return res.status(400).json({ success: false, message: 'Email is required' });
+    if (!isValidEmail(normalizedEmail)) {
+      return res.status(400).json({ success: false, message: 'Enter a valid email address' });
+    }
+    if (typeof password !== 'string' || password.length < 6) {
+      return res.status(400).json({ success: false, message: 'Password must be at least 6 characters' });
+    }
+    if (confirm_password !== undefined && password !== confirm_password) {
+      return res.status(400).json({ success: false, message: 'Passwords do not match' });
+    }
+
+    const existing = await prisma.user.findUnique({ where: { email: normalizedEmail } });
+    if (existing) {
+      return res.status(409).json({
+        success: false,
+        message: existing.is_approved === false
+          ? 'An account request for this email is already awaiting owner approval.'
+          : 'Email already registered. Please sign in instead.',
+      });
+    }
+
+    const nameFields = resolveNameFields({ name: fullName });
+    const user = await prisma.user.create({
+      data: {
+        name:          nameFields.name || fullName,
+        first_name:    nameFields.first_name,
+        last_name:     nameFields.last_name,
+        email:         normalizedEmail,
+        password_hash: await hashPassword(password),
+        role:          'customer',
+        is_verified:   true,
+        is_active:     true,
+        // Access is only granted by the owner from the dashboard.
+        is_approved:   false,
+      },
+    });
+
+    // Send the new account's details to every active owner (in-app bell) and
+    // try an email copy when a mail provider is configured. Neither may fail
+    // the signup itself.
+    try {
+      const owners = await prisma.user.findMany({
+        where: { role: 'owner', is_active: true },
+        select: { id: true, email: true, name: true },
+      });
+      if (owners.length) {
+        await notifyMany(owners.map((o) => ({
+          user_id: o.id,
+          type: 'account_request',
+          title: '👤 New Account Request',
+          message: `${user.name} (${user.email}) requested a new account from the sign-in portal. Open Staff Management to approve or reject it.`,
+        })));
+
+        const emailOwners = owners.filter((o) => o.email);
+        if (emailOwners.length) {
+          const html = `
+            <div style="font-family:sans-serif;max-width:480px;margin:auto;padding:32px;background:#111;color:#fff;border-radius:16px;">
+              <h2 style="color:#f97316;">Biryani Box 🍛</h2>
+              <p>A new account requested access from the sign-in portal:</p>
+              <table style="width:100%;font-size:14px;margin:16px 0;">
+                <tr><td style="color:#888;padding:4px 0;">Name</td><td style="text-align:right;">${escapeHtml(user.name)}</td></tr>
+                <tr><td style="color:#888;padding:4px 0;">Email</td><td style="text-align:right;">${escapeHtml(user.email)}</td></tr>
+                <tr><td style="color:#888;padding:4px 0;">Requested</td><td style="text-align:right;">${new Date(user.created_at).toLocaleString('en-IN')}</td></tr>
+              </table>
+              <p style="color:#888;font-size:12px;">Approve or reject this request in the ERP dashboard → Staff Management → Account Requests. The account cannot sign in until approved.</p>
+            </div>
+          `;
+          for (const owner of emailOwners) {
+            try {
+              await sendEmail({ to: owner.email, subject: 'New account request — Biryani Box', html });
+            } catch (mailErr) {
+              console.warn('[Auth] Owner email for account request failed:', mailErr.message);
+            }
+          }
+        }
+      }
+    } catch (notifyErr) {
+      console.error('[Auth] Account request notification failed:', notifyErr.message);
+    }
+
+    res.status(201).json({
+      success: true,
+      message: 'Account request submitted. The owner will review it and grant access — you can sign in once approved.',
+    });
+  } catch (err) {
+    if (err?.code === 'P2002') {
+      return res.status(409).json({ success: false, message: 'Email already registered. Please sign in instead.' });
+    }
+    next(err);
+  }
 });
 
 // ─── POST /api/auth/login ─────────────────────────────────────────────────────

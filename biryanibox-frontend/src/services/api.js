@@ -122,6 +122,9 @@ export const authAPI = {
   // it with Google and answers with the same { token, user } shape as login.
   googleLogin:    (body)         => request('/auth/google',         { method: 'POST', body: JSON.stringify(body) }),
   register:       (body)         => request('/auth/register',       { method: 'POST', body: JSON.stringify(body) }),
+  // "Create Account" on the sign-in portal — stores a pending account and
+  // alerts the owner, who must grant access before it can sign in.
+  registerRequest:(body)         => request('/auth/register-request', { method: 'POST', body: JSON.stringify(body) }),
   sendOTP:        (email, name)  => request('/auth/send-otp',       { method: 'POST', body: JSON.stringify({ email, name }) }),
   verifyOTP:      (body)         => request('/auth/verify-otp',     { method: 'POST', body: JSON.stringify(body) }),
   // Two-step registration: step 1 emails the code, step 2 verifies and signs in
@@ -213,6 +216,8 @@ export const leadsAPI = {
 // ── USERS / STAFF / CUSTOMERS ─────────────────────────────────────
 export const usersAPI = {
   getAll:          (params = '') => request(`/users${params}`),
+  getPending:      ()            => request('/users/pending'),
+  decideApproval:  (id, body)    => request(`/users/${id}/approval`, { method: 'PATCH', body: JSON.stringify(body) }),
   getOne:          (id)          => request(`/users/${id}`),
   create:          (body)        => request('/users',              { method: 'POST',  body: JSON.stringify(body) }),
   update:          (id, body)    => request(`/users/${id}`,        { method: 'PUT',   body: JSON.stringify(body) }),

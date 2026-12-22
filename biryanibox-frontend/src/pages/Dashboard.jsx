@@ -5854,6 +5854,19 @@ const ShiftLogs = ({ user, isAdmin, onViewProfile }) => {
   );
 };
 
+// Roles the owner can grant to an account created from the sign-in portal
+const ACCOUNT_APPROVAL_ROLES = [
+  { value: 'customer', label: 'Customer' },
+  { value: 'manager', label: 'Manager' },
+  { value: 'waiter', label: 'Waiter' },
+  { value: 'chef', label: 'Chef' },
+  { value: 'delivery', label: 'Rider' },
+  { value: 'servant', label: 'Servant' },
+  { value: 'helper', label: 'Helper' },
+  { value: 'cleaner', label: 'Cleaner' },
+  { value: 'security', label: 'Security' },
+];
+
 // ─── STAFF MANAGEMENT ─────────────────────────────────────────────────────────
 const StaffManagement = ({ currentUserRole, onViewProfile }) => {
   const [staff, setStaff] = useState([]);
@@ -5863,6 +5876,11 @@ const StaffManagement = ({ currentUserRole, onViewProfile }) => {
   const [delConfirm, setDelConfirm] = useState(null);
   const [msg, setMsg] = useState({ text: '', type: '' });
   const [roleFilter, setRoleFilter] = useState('all');
+  // Accounts created from the sign-in portal's "Create Account" form waiting for
+  // the owner to grant access (owner-only).
+  const [pendingAccounts, setPendingAccounts] = useState([]);
+  const [pendingRoles, setPendingRoles] = useState({});
+  const [pendingBusy, setPendingBusy] = useState('');
   const [allTables, setAllTables] = useState([]);
   const [activeShiftIds, setActiveShiftIds] = useState(new Set()); // user IDs currently on shift
   const [waiterTableMap, setWaiterTableMap] = useState({}); // waiterId → [tableIds]
@@ -5913,8 +5931,33 @@ const StaffManagement = ({ currentUserRole, onViewProfile }) => {
     finally { if (!silent) setLoading(false); }
   }, []);
 
+  const loadPending = useCallback(async () => {
+    if (currentUserRole !== 'owner') return;
+    try {
+      const res = await usersAPI.getPending();
+      setPendingAccounts(res.data || []);
+    } catch { setPendingAccounts([]); }
+  }, [currentUserRole]);
+
   useEffect(() => { load(); }, []);
+  useEffect(() => { loadPending(); }, [loadPending]);
+  useAutoRefresh(loadPending, 20000);
   const flash = (text, type = 'success') => { setMsg({ text, type }); setTimeout(() => setMsg({ text: '', type: '' }), 3000); };
+
+  // Owner grants (or rejects) access to an account created from the sign-in portal
+  const decideAccount = async (u, approved) => {
+    setPendingBusy(u._id);
+    try {
+      const requestedRole = ACCOUNT_APPROVAL_ROLES.some(r => r.value === u.role) ? u.role : 'customer';
+      const role = pendingRoles[u._id] || requestedRole;
+      const res = await usersAPI.decideApproval(u._id, approved ? { approved: true, role } : { approved: false });
+      flash(res?.message || (approved ? `${u.name}'s access granted` : 'Account request rejected'));
+      setPendingRoles(p => { const next = { ...p }; delete next[u._id]; return next; });
+      await loadPending();
+      if (approved) load(true);
+    } catch (err) { flash(err.message || 'Could not update the account', 'error'); }
+    finally { setPendingBusy(''); }
+  };
 
   const openAdd = () => {
     setEditTarget(null);
@@ -6051,7 +6094,7 @@ const StaffManagement = ({ currentUserRole, onViewProfile }) => {
           <p className="gl-muted">{currentUserRole === 'owner' ? 'Manage all managers, waiters, chefs & riders' : 'Manage waiters, chefs & riders'}</p>
         </div>
         <div className="flex items-center gap-2 shrink-0">
-          <button onClick={load} className="gl-btn gl-btn-secondary">
+          <button onClick={() => { load(); loadPending(); }} className="gl-btn gl-btn-secondary">
             <RefreshCw size={13} /> <span className="hidden sm:inline">Refresh</span>
           </button>
           <button onClick={openAdd} className="gl-btn gl-btn-primary">
@@ -6061,6 +6104,55 @@ const StaffManagement = ({ currentUserRole, onViewProfile }) => {
       </div>
 
       <AnimatePresence>{msg.text && <Flash msg={msg} />}</AnimatePresence>
+
+      {/* Account Requests — accounts created from the sign-in portal cannot sign
+          in until the owner approves (and optionally picks their role) here. */}
+      {currentUserRole === 'owner' && pendingAccounts.length > 0 && (
+        <div style={{ background: 'var(--gl-warning-soft)', border: '1px solid rgba(217,119,6,.3)', borderRadius: 'var(--gl-r-lg)', padding: 16 }}>
+          <div className="flex items-center gap-2 mb-3 flex-wrap">
+            <UserCheck size={16} style={{ color: '#b45309' }} />
+            <span style={{ fontSize: 11, fontWeight: 800, letterSpacing: '.06em', textTransform: 'uppercase', color: '#92400e' }}>
+              Account Requests ({pendingAccounts.length})
+            </span>
+            <span className="gl-muted ml-auto" style={{ fontSize: 10 }}>Grant access before they can sign in</span>
+          </div>
+          <div className="space-y-2">
+            {pendingAccounts.map(u => (
+              <div key={u._id} className="flex flex-wrap items-center gap-3"
+                style={{ background: 'var(--gl-surface)', border: '1px solid var(--gl-line)', borderRadius: 'var(--gl-r-md)', padding: '10px 12px' }}>
+                <div className="min-w-0 flex-1">
+                  <p style={{ fontSize: 13, fontWeight: 700, color: 'var(--gl-ink)' }}>{u.name}</p>
+                  <p className="truncate" style={{ fontSize: 11, color: 'var(--gl-ink-muted)' }}>{u.email}</p>
+                  {u.created_at && (
+                    <p style={{ fontSize: 10, color: 'var(--gl-ink-faint)' }}>Requested {new Date(u.created_at).toLocaleString()}</p>
+                  )}
+                </div>
+                <select
+                  aria-label={`Role for ${u.name}`}
+                  value={pendingRoles[u._id] || (ACCOUNT_APPROVAL_ROLES.some(r => r.value === u.role) ? u.role : 'customer')}
+                  onChange={e => setPendingRoles(p => ({ ...p, [u._id]: e.target.value }))}
+                  className="gl-select" style={{ width: 130 }}
+                  disabled={pendingBusy === u._id}
+                >
+                  {ACCOUNT_APPROVAL_ROLES.map(r => (
+                    <option key={r.value} value={r.value}>{r.label}</option>
+                  ))}
+                </select>
+                <div className="flex items-center gap-1.5">
+                  <button onClick={() => decideAccount(u, true)} disabled={pendingBusy === u._id}
+                    className="gl-btn gl-btn-primary" style={{ padding: '6px 10px' }}>
+                    <CheckCircle size={13} /> Approve
+                  </button>
+                  <button onClick={() => decideAccount(u, false)} disabled={pendingBusy === u._id}
+                    className="gl-btn gl-btn-secondary" style={{ padding: '6px 10px', color: '#b91c1c', borderColor: 'rgba(185,28,28,.3)' }}>
+                    <XCircle size={13} /> Reject
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Role filter chips */}
       <div className="flex items-center gap-1.5 flex-wrap">

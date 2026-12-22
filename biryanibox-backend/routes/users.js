@@ -5,6 +5,7 @@ const prisma = require('../config/prisma');
 const { protect, authorize } = require('../middleware/auth');
 const { hashPassword, matchPassword, resolveNameFields } = require('../services/userService');
 const { withId, withIds } = require('../utils/serialize');
+const { notify } = require('../utils/notify');
 
 // All non-customer, non-owner staff roles a manager/owner can create
 const SUPPORT_ROLES = ['servant', 'helper', 'cleaner', 'security'];
@@ -158,6 +159,68 @@ router.delete('/me/device-token', protect, async (req, res, next) => {
     const where = { user_id: req.user.id, ...(token ? { token } : {}) };
     const result = await prisma.deviceToken.deleteMany({ where });
     res.json({ success: true, message: 'Device token removed', deleted: result.count });
+  } catch (err) { next(err); }
+});
+
+// GET /api/users/pending — owner-only: accounts created from the sign-in
+// portal's "Create Account" form, waiting for access approval.
+router.get('/pending', protect, authorize('owner'), async (req, res, next) => {
+  try {
+    const users = await prisma.user.findMany({
+      where: { is_approved: false },
+      orderBy: { created_at: 'desc' },
+    });
+    const data = users.map(selectSafeUser);
+    res.json({ success: true, count: data.length, data });
+  } catch (err) { next(err); }
+});
+
+// PATCH /api/users/:id/approval — owner grants or denies access to a pending account
+router.patch('/:id/approval', protect, authorize('owner'), async (req, res, next) => {
+  try {
+    const target = await prisma.user.findUnique({ where: { id: req.params.id } });
+    if (!target) return res.status(404).json({ success: false, message: 'User not found' });
+    if (target.role === 'owner') {
+      return res.status(400).json({ success: false, message: 'Owner accounts do not need approval' });
+    }
+
+    const approved = req.body.approved !== false;
+    if (!approved) {
+      if (target.is_approved) {
+        return res.status(400).json({ success: false, message: 'This account is already approved' });
+      }
+      await prisma.user.delete({ where: { id: target.id } });
+      return res.json({ success: true, message: `Account request from ${target.name} rejected.` });
+    }
+
+    // The owner can also choose which role the new account gets when granting
+    // access (defaults to the role requested at signup, i.e. customer).
+    const APPROVABLE_ROLES = ['customer', 'manager', 'waiter', 'chef', 'delivery', 'servant', 'helper', 'cleaner', 'security'];
+    const ROLE_ALIASES = { rider: 'delivery', staff: 'waiter', captain: 'waiter' };
+    let role = target.role;
+    if (req.body.role !== undefined && req.body.role !== null && req.body.role !== '') {
+      const requested = String(req.body.role).trim().toLowerCase();
+      role = ROLE_ALIASES[requested] || requested;
+      if (!APPROVABLE_ROLES.includes(role)) {
+        return res.status(400).json({ success: false, message: `Invalid role '${req.body.role}'` });
+      }
+    }
+
+    const user = await prisma.user.update({
+      where: { id: target.id },
+      data: { is_approved: true, is_active: true, role },
+    });
+
+    // Let the applicant know access was granted (shows up in their notification
+    // bell once they sign in).
+    notify({
+      user_id: user.id,
+      type: 'account_approved',
+      title: '✅ Account Approved',
+      message: 'Your Biryani Box account has been approved by the owner. You can now sign in.',
+    }).catch(() => {});
+
+    res.json({ success: true, message: `${user.name}'s account approved.`, data: selectSafeUser(user) });
   } catch (err) { next(err); }
 });
 

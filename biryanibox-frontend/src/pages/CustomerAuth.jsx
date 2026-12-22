@@ -8,7 +8,9 @@ import {
   Lock,
   Eye,
   EyeOff,
-  Loader
+  Loader,
+  User,
+  UserPlus
 } from 'lucide-react';
 import { authAPI } from '../services/api';
 
@@ -58,6 +60,15 @@ const Auth = () => {
   const [password, setPassword] = useState('');
   const [showPass, setShowPass] = useState(false);
 
+  // Create Account states — account is created pending owner approval
+  const [mode, setMode] = useState('signin'); // 'signin' | 'signup'
+  const [suName, setSuName] = useState('');
+  const [suEmail, setSuEmail] = useState('');
+  const [suPassword, setSuPassword] = useState('');
+  const [suConfirm, setSuConfirm] = useState('');
+  const [suShowPass, setSuShowPass] = useState(false);
+  const [suBusy, setSuBusy] = useState(false);
+
   // Feedback states
   const [error, setError] = useState('');
   const [msg, setMsg] = useState('');
@@ -92,12 +103,58 @@ const Auth = () => {
 
     const result = await login(email.trim(), password);
     if (!result.success) {
-      setError('Invalid credentials. Please check your email and password.');
+      setError(result.error || 'Invalid credentials. Please check your email and password.');
       return;
     }
 
     commitLogin(result.user, result.token);
     redirectByRole(result.user?.role);
+  };
+
+  const switchMode = (next) => {
+    setMode(next);
+    setError('');
+    setMsg('');
+    setShowFP(false);
+    setFpStep('email');
+  };
+
+  // ── CREATE ACCOUNT HANDLER ──
+  // Creates a pending account on the server; the details go to the owner, who
+  // must grant access before this account can sign in.
+  const handleCreateAccount = async (e) => {
+    e.preventDefault();
+    setError('');
+    setMsg('');
+    const name = suName.trim();
+    const mail = suEmail.trim();
+    if (!name) return setError('Name is required');
+    if (!mail) return setError('Email is required');
+    if (!/^\S+@\S+\.\S+$/.test(mail)) return setError('Enter a valid email address');
+    if (suPassword.length < 6) return setError('Password must be at least 6 characters');
+    if (suPassword !== suConfirm) return setError('Passwords do not match');
+
+    setSuBusy(true);
+    try {
+      const res = await authAPI.registerRequest({
+        name,
+        email: mail,
+        password: suPassword,
+        confirm_password: suConfirm,
+      });
+      setMsg(res?.message || 'Account request submitted. The owner will review it and grant access — you can sign in once approved.');
+      setMode('signin');
+      setEmail(mail);
+      setPassword('');
+      setSuName('');
+      setSuEmail('');
+      setSuPassword('');
+      setSuConfirm('');
+    } catch (err) {
+      setError(err.message || 'Could not create the account. Please try again.');
+    } finally {
+      setSuBusy(false);
+    }
   };
 
   // ── GOOGLE SIGN IN ──
@@ -215,11 +272,33 @@ const Auth = () => {
             <span className="text-amber-500">BIRYANI</span>
             <span className="text-gray-900">BOX</span>
           </h1>
-          <p className="text-gray-500 text-sm font-medium">Welcome back!</p>
+          <p className="text-gray-500 text-sm font-medium">{mode === 'signin' ? 'Welcome back!' : 'Create your account'}</p>
         </div>
 
         {/* Main White Card */}
         <div className="bg-white border border-gray-200 rounded-3xl shadow-sm p-7">
+          {/* Sign In / Create Account switch */}
+          <div className="grid grid-cols-2 gap-1 bg-gray-100 rounded-2xl p-1 mb-5" role="tablist" aria-label="Account access">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === 'signin'}
+              onClick={() => switchMode('signin')}
+              className={`py-2.5 rounded-xl text-xs font-extrabold uppercase tracking-wider transition-all ${mode === 'signin' ? 'bg-white text-amber-600 shadow-sm' : 'text-gray-500 hover:text-gray-700'}`}
+            >
+              Sign In
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === 'signup'}
+              onClick={() => switchMode('signup')}
+              className={`py-2.5 rounded-xl text-xs font-extrabold uppercase tracking-wider transition-all ${mode === 'signup' ? 'bg-white text-amber-600 shadow-sm' : 'text-gray-500 hover:text-gray-700'}`}
+            >
+              Create Account
+            </button>
+          </div>
+
           {/* Alerts */}
           {error && (
             <div className="mb-5 p-3.5 bg-red-50 border border-red-200 rounded-2xl text-red-600 text-xs font-semibold">
@@ -232,7 +311,8 @@ const Auth = () => {
             </div>
           )}
 
-          {/* ── SIGN IN FORM ── */}
+          {mode === 'signin' ? (
+          /* ── SIGN IN FORM ── */
           <form onSubmit={handleSignIn} className="space-y-4">
             {/* Google first — one click instead of typing a password */}
             <button
@@ -321,9 +401,110 @@ const Auth = () => {
               Forgot Password?
             </button>
           </form>
+          ) : (
+          /* ── CREATE ACCOUNT FORM ── */
+          <form onSubmit={handleCreateAccount} className="space-y-4">
+            <div>
+              <label htmlFor="su-name" className="text-[11px] font-bold uppercase tracking-wider text-gray-500 mb-1.5 block">
+                Name
+              </label>
+              <div className="relative">
+                <User size={16} className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-400" />
+                <input
+                  id="su-name"
+                  name="name"
+                  type="text"
+                  value={suName}
+                  onChange={(e) => setSuName(e.target.value)}
+                  placeholder="Enter your full name"
+                  autoComplete="name"
+                  className="w-full bg-gray-50 border border-gray-200 rounded-2xl pl-11 pr-4 py-3.5 text-sm text-gray-900 placeholder-gray-400 focus:bg-white focus:outline-none focus:border-amber-500 transition-all"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label htmlFor="su-email" className="text-[11px] font-bold uppercase tracking-wider text-gray-500 mb-1.5 block">
+                Email ID
+              </label>
+              <div className="relative">
+                <Mail size={16} className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-400" />
+                <input
+                  id="su-email"
+                  name="email"
+                  type="email"
+                  value={suEmail}
+                  onChange={(e) => setSuEmail(e.target.value)}
+                  placeholder="Enter your email"
+                  autoComplete="email"
+                  className="w-full bg-gray-50 border border-gray-200 rounded-2xl pl-11 pr-4 py-3.5 text-sm text-gray-900 placeholder-gray-400 focus:bg-white focus:outline-none focus:border-amber-500 transition-all"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label htmlFor="su-password" className="text-[11px] font-bold uppercase tracking-wider text-gray-500 mb-1.5 block">
+                Password
+              </label>
+              <div className="relative">
+                <Lock size={16} className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-400" />
+                <input
+                  id="su-password"
+                  name="password"
+                  type={suShowPass ? 'text' : 'password'}
+                  value={suPassword}
+                  onChange={(e) => setSuPassword(e.target.value)}
+                  placeholder="Minimum 6 characters"
+                  autoComplete="new-password"
+                  className="w-full bg-gray-50 border border-gray-200 rounded-2xl pl-11 pr-11 py-3.5 text-sm text-gray-900 placeholder-gray-400 focus:bg-white focus:outline-none focus:border-amber-500 transition-all"
+                />
+                <button
+                  type="button"
+                  onClick={() => setSuShowPass((p) => !p)}
+                  aria-label={suShowPass ? 'Hide password' : 'Show password'}
+                  aria-pressed={suShowPass}
+                  className="absolute right-4 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-700"
+                >
+                  {suShowPass ? <EyeOff size={16} /> : <Eye size={16} />}
+                </button>
+              </div>
+            </div>
+
+            <div>
+              <label htmlFor="su-confirm" className="text-[11px] font-bold uppercase tracking-wider text-gray-500 mb-1.5 block">
+                Confirm Password
+              </label>
+              <div className="relative">
+                <Lock size={16} className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-400" />
+                <input
+                  id="su-confirm"
+                  name="confirm_password"
+                  type={suShowPass ? 'text' : 'password'}
+                  value={suConfirm}
+                  onChange={(e) => setSuConfirm(e.target.value)}
+                  placeholder="Re-enter your password"
+                  autoComplete="new-password"
+                  className="w-full bg-gray-50 border border-gray-200 rounded-2xl pl-11 pr-4 py-3.5 text-sm text-gray-900 placeholder-gray-400 focus:bg-white focus:outline-none focus:border-amber-500 transition-all"
+                />
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              disabled={suBusy}
+              className="w-full py-4 bg-amber-500 hover:bg-amber-600 text-white font-extrabold uppercase tracking-wider text-xs rounded-2xl transition-all flex items-center justify-center gap-2 disabled:opacity-50 mt-2 shadow-sm"
+            >
+              {suBusy ? <Loader size={16} className="animate-spin" /> : <UserPlus size={16} />}
+              {suBusy ? 'Creating Account…' : 'Create Account'}
+            </button>
+            <p className="text-center text-[11px] text-gray-500 font-medium pt-1">
+              Your account details will be sent to the owner for access approval.
+            </p>
+          </form>
+          )}
 
           {/* ── FORGOT PASSWORD PANEL ── */}
-          {showFP && (
+          {showFP && mode === 'signin' && (
             <div className="mt-5 bg-gray-50 border border-gray-200 rounded-2xl p-4 space-y-3">
               <div className="flex items-center justify-between">
                 <h3 className="text-xs font-extrabold uppercase tracking-wider text-gray-700">

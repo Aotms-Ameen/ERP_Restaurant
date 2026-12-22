@@ -119,10 +119,31 @@ class _DeliveryScreenState extends ConsumerState<DeliveryScreen> {
       _otpError = null;
     });
     try {
-      final RiderDelivery updated = await _repository.verifyDeliveryOtp(delivery.id, code);
+      RiderDelivery updated = await _repository.verifyDeliveryOtp(delivery.id, code);
       if (!mounted) return;
       ref.read(ordersControllerProvider.notifier).applyActive(updated);
-      _snack('Delivery OTP verified. Add proof or confirm delivery.');
+      // Correct customer OTP completes the whole delivery: confirm delivery,
+      // then close the trip as paid so the order is fully completed.
+      updated = await _repository.confirmDelivery(
+        delivery.id,
+        otp: code,
+        proofUrl: _proofUrl ?? delivery.proofOfDeliveryUrl,
+      );
+      if (!mounted) return;
+      setState(() => _finished = updated);
+      ref.read(ordersControllerProvider.notifier).applyActive(updated);
+      try {
+        await _repository.markPaid(delivery.id);
+        if (!mounted) return;
+        ref.read(ordersControllerProvider.notifier).clearActive();
+        _snack('Delivery OTP verified — delivery completed!');
+        context.go('${AppRoutes.orders}?tab=active');
+        return;
+      } catch (_) {
+        if (!mounted) return;
+        _snack('Delivery OTP verified — delivery confirmed. Collect payment to close the trip.');
+        return;
+      }
     } on AppException catch (err) {
       if (mounted) setState(() => _otpError = err.message);
     } catch (_) {

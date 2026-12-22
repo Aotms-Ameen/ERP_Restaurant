@@ -292,7 +292,7 @@ class _PickupScreenState extends ConsumerState<PickupScreen> {
   }
 
   Widget _buildProgressCard(RiderDelivery d) {
-    final bool otpDone = d.isPickupVerified || d.waiterDispatched;
+    final bool otpDone = d.isPickupVerified;
     final bool pickedDone = d.pickedUpAt != null || !d.isAssigned;
     return AppCard(
       child: Column(
@@ -311,7 +311,7 @@ class _PickupScreenState extends ConsumerState<PickupScreen> {
             done: otpDone,
             detail: d.pickupOtpVerifiedAt != null
                 ? formatDateTime(d.pickupOtpVerifiedAt!)
-                : (d.waiterDispatched ? 'Handed over by counter' : null),
+                : null,
           ),
           const SizedBox(height: AppSpacing.sm),
           _StepRow(
@@ -528,9 +528,7 @@ class _PickupScreenState extends ConsumerState<PickupScreen> {
           const Text('Step 2 · Verify pickup OTP', style: AppTypography.bodyStrong),
           const SizedBox(height: 4),
           Text(
-            d.waiterDispatched
-                ? 'Counter has already marked this order handed over. You can still verify the 4-digit OTP if one was shared.'
-                : 'Ask counter staff to show the pickup OTP on their screen, then enter the 4-digit code here.',
+            'Ask counter staff to show the pickup OTP on their screen, then enter the 4-digit code here.',
             style: AppTypography.caption,
           ),
           const SizedBox(height: AppSpacing.md),
@@ -568,7 +566,7 @@ class _PickupScreenState extends ConsumerState<PickupScreen> {
   }
 
   Widget _buildPackageCard(RiderDelivery d) {
-    final bool cleared = d.isPickupVerified || d.waiterDispatched;
+    final bool cleared = d.isPickupVerified;
     final int count = d.items.length;
     return AppCard(
       child: Column(
@@ -625,7 +623,7 @@ class _PickupScreenState extends ConsumerState<PickupScreen> {
   }
 
   Widget _buildConfirmSection(RiderDelivery d) {
-    final bool cleared = d.isPickupVerified || d.waiterDispatched;
+    final bool cleared = d.isPickupVerified;
     final bool canConfirm = cleared && _packageChecked && !_confirmBusy;
     final String? hint = !cleared
         ? 'Verify the pickup OTP to confirm pickup.'

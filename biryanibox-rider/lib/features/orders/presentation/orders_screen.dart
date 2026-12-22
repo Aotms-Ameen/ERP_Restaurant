@@ -128,7 +128,7 @@ class _OrdersScreenState extends ConsumerState<OrdersScreen> {
         ..hideCurrentSnackBar()
         ..showSnackBar(
           const SnackBar(
-            content: Text('Delivery accepted. Collect it from the counter once handed over.'),
+            content: Text('Delivery accepted. Open it and collect from the counter with the pickup OTP.'),
           ),
         );
     } on AppException catch (err) {
@@ -288,7 +288,7 @@ class _OrdersScreenState extends ConsumerState<OrdersScreen> {
       return _RefreshableEmpty(
         icon: Icons.inbox_rounded,
         title: 'No available requests',
-        message: 'Orders accepted by the chef appear here. Accept one to reserve it for yourself.',
+        message: 'Orders dispatched by the counter appear here. Accept one to reserve it for yourself.',
         onRefresh: _refresh,
       );
     }

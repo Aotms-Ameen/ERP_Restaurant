@@ -428,110 +428,42 @@ async function notifyOwnersOfAccountRequest(user) {
   }
 }
 
-// ─── POST /api/auth/register-request ──────────────────────────────────────────
-// "Create Account" on the sign-in portal. Stores a PENDING account (no session
-// is issued) and sends the details to the owner, who must grant access before
-// the account can sign in (login checks is_approved). Legacy clients only — the
-// portal now verifies the email first via /register-request/send-otp + verify-otp.
-router.post('/register-request', async (req, res, next) => {
-  try {
-    const { name, email, password, confirm_password } = req.body;
-
-    const fullName = String(name || '').trim();
-    const normalizedEmail = normalizeEmail(email);
-    if (!fullName) return res.status(400).json({ success: false, message: 'Name is required' });
-    if (!normalizedEmail) return res.status(400).json({ success: false, message: 'Email is required' });
-    if (!isValidEmail(normalizedEmail)) {
-      return res.status(400).json({ success: false, message: 'Enter a valid email address' });
-    }
-    if (typeof password !== 'string' || password.length < 6) {
-      return res.status(400).json({ success: false, message: 'Password must be at least 6 characters' });
-    }
-    if (confirm_password !== undefined && password !== confirm_password) {
-      return res.status(400).json({ success: false, message: 'Passwords do not match' });
-    }
-
-    const existing = await prisma.user.findUnique({ where: { email: normalizedEmail } });
-    if (existing) {
-      return res.status(409).json({
-        success: false,
-        message: existing.is_approved === false
-          ? 'An account request for this email is already awaiting owner approval.'
-          : 'Email already registered. Please sign in instead.',
-      });
-    }
-
-    const nameFields = resolveNameFields({ name: fullName });
-    const user = await prisma.user.create({
-      data: {
-        name:          nameFields.name || fullName,
-        first_name:    nameFields.first_name,
-        last_name:     nameFields.last_name,
-        email:         normalizedEmail,
-        password_hash: await hashPassword(password),
-        role:          'customer',
-        is_verified:   true,
-        is_active:     true,
-        // Access is only granted by the owner from the dashboard.
-        is_approved:   false,
-      },
-    });
-
-    await notifyOwnersOfAccountRequest(user);
-
-    res.status(201).json({
-      success: true,
-      message: 'Account request submitted. The owner will review it and grant access — you can sign in once approved.',
-    });
-  } catch (err) {
-    if (err?.code === 'P2002') {
-      return res.status(409).json({ success: false, message: 'Email already registered. Please sign in instead.' });
-    }
-    next(err);
-  }
-});
-
 // ─── POST /api/auth/register-request/send-otp ─────────────────────────────────
-// Step 1 of "Create Account": validates the form, stores a PENDING account
-// (is_verified=false, is_approved=false) and emails an OTP. The owner is only
-// notified once the address is verified in step 2.
+// Step 1 of "Create Account": checks the email is free, stores a PENDING
+// signup row (is_verified=false, is_approved=false) and emails an OTP. The
+// password is not needed yet and the owner is not notified until step 3.
 router.post('/register-request/send-otp', async (req, res, next) => {
   try {
-    const { name, email, password, confirm_password } = req.body || {};
+    const { name, email } = req.body || {};
 
     const fullName = String(name || '').trim();
     const normalizedEmail = normalizeEmail(email);
-    if (!fullName) return res.status(400).json({ success: false, message: 'Name is required' });
     if (!normalizedEmail) return res.status(400).json({ success: false, message: 'Email is required' });
     if (!isValidEmail(normalizedEmail)) {
       return res.status(400).json({ success: false, message: 'Enter a valid email address' });
     }
-    if (typeof password !== 'string' || password.length < 6) {
-      return res.status(400).json({ success: false, message: 'Password must be at least 6 characters' });
-    }
-    if (confirm_password !== undefined && password !== confirm_password) {
-      return res.status(400).json({ success: false, message: 'Passwords do not match' });
-    }
 
     const existing = await prisma.user.findUnique({ where: { email: normalizedEmail } });
-    // Only a half-finished signup (unverified AND unapproved) may be refreshed;
-    // every real account or already-verified request is rejected.
-    if (existing && (existing.is_verified || existing.is_approved !== false)) {
+    // Only a pending (not yet owner-approved) request may be refreshed; any
+    // approved account is rejected so a signup can never overwrite it. A
+    // verified-but-unfinished signup re-verifies with a fresh OTP.
+    if (existing && existing.is_approved !== false) {
       return res.status(409).json({
         success: false,
-        message: existing.is_approved === false
-          ? 'An account request for this email is already awaiting owner approval.'
-          : 'Email already registered. Please sign in instead.',
+        message: 'Email already registered. Please sign in instead.',
       });
     }
 
     const otp = generateOtp();
-    const nameFields = resolveNameFields({ name: fullName });
     const data = {
-      name:          nameFields.name || fullName,
-      first_name:    nameFields.first_name,
-      last_name:     nameFields.last_name,
-      password_hash: await hashPassword(password),
+      ...(fullName
+        ? (() => {
+            const n = resolveNameFields({ name: fullName });
+            return { name: n.name || fullName, first_name: n.first_name, last_name: n.last_name };
+          })()
+        : {}),
+      // Never keep a usable password until the account is created.
+      password_hash: await hashPassword(pendingPassword()),
       role:          'customer',
       is_verified:   false,
       is_active:     true,
@@ -544,11 +476,11 @@ router.post('/register-request/send-otp', async (req, res, next) => {
     if (existing) {
       await prisma.user.update({ where: { id: existing.id }, data });
     } else {
-      await prisma.user.create({ data: { email: normalizedEmail, ...data } });
+      await prisma.user.create({ data: { email: normalizedEmail, name: fullName || 'Guest', ...data } });
     }
 
     try {
-      await sendOTPEmail(normalizedEmail, otp.otp_code, fullName, 'Verify your email — Biryani Box');
+      await sendOTPEmail(normalizedEmail, otp.otp_code, fullName || existing?.name || 'there', 'Verify your email — Biryani Box');
     } catch (mailErr) {
       console.error('[Email] Signup OTP delivery failed:', mailErr.message);
       return res.status(502).json({
@@ -567,8 +499,9 @@ router.post('/register-request/send-otp', async (req, res, next) => {
 });
 
 // ─── POST /api/auth/register-request/verify-otp ───────────────────────────────
-// Step 2 of "Create Account": checks the emailed OTP, marks the address verified
-// and hands the request to the owner for access approval.
+// Step 2 of "Create Account": checks the emailed OTP and marks the signup row's
+// email verified. Still no session and no owner notification — the final
+// /register-request call (step 3, with the password) does that.
 router.post('/register-request/verify-otp', async (req, res, next) => {
   try {
     const { email, otp } = req.body || {};
@@ -582,7 +515,7 @@ router.post('/register-request/verify-otp', async (req, res, next) => {
       return res.status(400).json({ success: false, message: 'Please request an OTP first' });
     }
     if (pending.is_verified) {
-      return res.status(409).json({ success: false, message: 'This account request is already awaiting owner approval.' });
+      return res.status(400).json({ success: false, message: 'Invalid OTP' });
     }
     if (!pending.otp_code || !safeEqual(pending.otp_code, String(otp).trim())) {
       return res.status(400).json({ success: false, message: 'Invalid OTP' });
@@ -591,18 +524,78 @@ router.post('/register-request/verify-otp', async (req, res, next) => {
       return res.status(400).json({ success: false, message: 'OTP expired. Request a new one.' });
     }
 
-    const user = await prisma.user.update({
+    await prisma.user.update({
       where: { id: pending.id },
       data: { is_verified: true, otp_code: null, otp_expires: null },
     });
 
+    res.json({ success: true, message: 'Email verified successfully.' });
+  } catch (err) { next(err); }
+});
+
+// ─── POST /api/auth/register-request ──────────────────────────────────────────
+// Step 3 of "Create Account": email already verified via OTP. Sets the chosen
+// password, keeps the account PENDING owner approval (no session is issued) and
+// sends the details to the owner, who must grant access before sign-in.
+router.post('/register-request', async (req, res, next) => {
+  try {
+    const { name, email, password, confirm_password } = req.body || {};
+
+    const fullName = String(name || '').trim();
+    const normalizedEmail = normalizeEmail(email);
+    if (!fullName) return res.status(400).json({ success: false, message: 'Name is required' });
+    if (!normalizedEmail) return res.status(400).json({ success: false, message: 'Email is required' });
+    if (!isValidEmail(normalizedEmail)) {
+      return res.status(400).json({ success: false, message: 'Enter a valid email address' });
+    }
+    if (typeof password !== 'string' || password.length < 6) {
+      return res.status(400).json({ success: false, message: 'Password must be at least 6 characters' });
+    }
+    if (confirm_password !== undefined && password !== confirm_password) {
+      return res.status(400).json({ success: false, message: 'Passwords do not match' });
+    }
+
+    const existing = await prisma.user.findUnique({ where: { email: normalizedEmail } });
+    if (!existing || !existing.is_verified) {
+      return res.status(400).json({
+        success: false,
+        message: 'Please verify your email with the OTP first.',
+      });
+    }
+    if (existing.is_approved !== false) {
+      return res.status(409).json({
+        success: false,
+        message: 'Email already registered. Please sign in instead.',
+      });
+    }
+
+    const nameFields = resolveNameFields({ name: fullName });
+    const user = await prisma.user.update({
+      where: { id: existing.id },
+      data: {
+        name:          nameFields.name || fullName,
+        first_name:    nameFields.first_name,
+        last_name:     nameFields.last_name,
+        password_hash: await hashPassword(password),
+        role:          'customer',
+        is_active:     true,
+        // Access is only granted by the owner from the dashboard.
+        is_approved:   false,
+      },
+    });
+
     await notifyOwnersOfAccountRequest(user);
 
-    res.json({
+    res.status(201).json({
       success: true,
-      message: 'Email verified. Your account request was sent to the owner — you can sign in once approved.',
+      message: 'Account request submitted. The owner will review it and grant access — you can sign in once approved.',
     });
-  } catch (err) { next(err); }
+  } catch (err) {
+    if (err?.code === 'P2002') {
+      return res.status(409).json({ success: false, message: 'Email already registered. Please sign in instead.' });
+    }
+    next(err);
+  }
 });
 
 // ─── Two-step login (authenticator app TOTP) ──────────────────────────────────

@@ -126,6 +126,12 @@ app.get('/api/health', async (req, res) => {
   }
 });
 
+// Unknown API paths answer JSON, so the frontend never has to parse an HTML
+// 404 page (which surfaced as "Invalid response from server").
+app.use('/api', (req, res) => {
+  res.status(404).json({ success: false, message: `Endpoint not found: ${req.method} ${req.originalUrl}` });
+});
+
 app.use(errorHandler);
 
 const PORT = process.env.PORT || 5000;

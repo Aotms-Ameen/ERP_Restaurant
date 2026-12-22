@@ -15,7 +15,8 @@ import {
   Smartphone,
   ArrowLeft,
   Copy,
-  Check
+  Check,
+  X
 } from 'lucide-react';
 import { authAPI } from '../services/api';
 
@@ -73,8 +74,12 @@ const Auth = () => {
   const [suConfirm, setSuConfirm] = useState('');
   const [suShowPass, setSuShowPass] = useState(false);
   const [suBusy, setSuBusy] = useState(false);
-  const [suStep, setSuStep] = useState('form'); // 'form' | 'otp'
   const [suOtp, setSuOtp] = useState('');
+  const [suOtpSent, setSuOtpSent] = useState(false);
+  const [suOtpStatus, setSuOtpStatus] = useState(null); // null | 'checking' | 'ok' | 'bad'
+  const [suOtpMsg, setSuOtpMsg] = useState('');
+  const [suEmailVerified, setSuEmailVerified] = useState(false);
+  const [suSendingOtp, setSuSendingOtp] = useState(false);
 
   // Two-step login (authenticator app TOTP) states
   const [mfaStage, setMfaStage] = useState(null); // null | 'verify' | 'setup'
@@ -300,106 +305,116 @@ const Auth = () => {
     setMsg('');
   };
 
+  const resetSignupVerification = () => {
+    setSuOtp('');
+    setSuOtpSent(false);
+    setSuOtpStatus(null);
+    setSuOtpMsg('');
+    setSuEmailVerified(false);
+  };
+
   const switchMode = (next) => {
     resetMfaFlow();
     setMode(next);
-    setSuStep('form');
-    setSuOtp('');
+    resetSignupVerification();
     setError('');
     setMsg('');
     setShowFP(false);
     setFpStep('email');
   };
 
-  // ── CREATE ACCOUNT HANDLER (step 1: validate + email OTP) ──
-  // Stores a pending account on the server and emails an OTP. The owner is
-  // only notified after the code is verified in step 2.
+  // ── CREATE ACCOUNT — inline email + OTP verification ──
+  const suEmailClean = suEmail.trim();
+  const suEmailValid = /^\S+@\S+\.\S+$/.test(suEmailClean);
+  const suPasswordOk = suPassword.length >= 6;
+  const suPasswordsMatch = suConfirm.length > 0 && suPassword === suConfirm && suPasswordOk;
+  const suCanCreate = !!suName.trim() && suEmailVerified && suPasswordOk && suPasswordsMatch && !suBusy && !suSendingOtp;
+
+  // Editing the email after verification invalidates it — the OTP was for the old address.
+  const handleSuEmailChange = (value) => {
+    setSuEmail(value);
+    if (suEmailVerified || suOtpSent || suOtp || suOtpStatus) resetSignupVerification();
+  };
+
+  const handleSendSignupOtp = async () => {
+    setError('');
+    setMsg('');
+    if (!suEmailClean) return setError('Email is required');
+    if (!suEmailValid) return setError('Enter a valid email address');
+
+    setSuSendingOtp(true);
+    try {
+      const res = await authAPI.registerRequestOTP({ name: suName.trim(), email: suEmailClean });
+      setSuOtpSent(true);
+      setSuOtp('');
+      setSuOtpStatus(null);
+      setSuOtpMsg('');
+      setMsg(res?.message || `OTP sent to ${suEmailClean}`);
+    } catch (err) {
+      setError(err.message || 'Could not send the OTP. Please try again.');
+    } finally {
+      setSuSendingOtp(false);
+    }
+  };
+
+  const verifySignupOtp = async (code) => {
+    setSuOtpStatus('checking');
+    setSuOtpMsg('');
+    try {
+      const res = await authAPI.registerRequestVerifyOTP({ email: suEmailClean, otp: code });
+      setSuEmailVerified(true);
+      setSuOtpStatus('ok');
+      setMsg(res?.message || 'Email verified successfully.');
+    } catch (err) {
+      setSuOtpStatus('bad');
+      setSuOtpMsg(err.message || 'Invalid OTP');
+    }
+  };
+
+  // Auto-verifies the moment the 6th digit is typed.
+  const handleSignupOtpChange = (value) => {
+    const digits = value.replace(/\D/g, '').slice(0, 6);
+    setSuOtp(digits);
+    setSuOtpMsg('');
+    if (suOtpStatus !== 'checking') setSuOtpStatus(null);
+    if (digits.length === 6 && suOtpStatus !== 'checking') verifySignupOtp(digits);
+  };
+
+  // ── CREATE ACCOUNT HANDLER (email already verified via OTP) ──
   const handleCreateAccount = async (e) => {
     e.preventDefault();
     setError('');
     setMsg('');
     const name = suName.trim();
-    const mail = suEmail.trim();
     if (!name) return setError('Name is required');
-    if (!mail) return setError('Email is required');
-    if (!/^\S+@\S+\.\S+$/.test(mail)) return setError('Enter a valid email address');
-    if (suPassword.length < 6) return setError('Password must be at least 6 characters');
+    if (!suEmailClean) return setError('Email is required');
+    if (!suEmailValid) return setError('Enter a valid email address');
+    if (!suEmailVerified) return setError('Please verify your email with the OTP first');
+    if (!suPasswordOk) return setError('Password must be at least 6 characters');
     if (suPassword !== suConfirm) return setError('Passwords do not match');
 
     setSuBusy(true);
     try {
-      const res = await authAPI.registerRequestOTP({
+      const res = await authAPI.registerRequest({
         name,
-        email: mail,
+        email: suEmailClean,
         password: suPassword,
         confirm_password: suConfirm,
       });
-      setSuStep('otp');
-      setSuOtp('');
-      setMsg(res?.message || `We sent a 6-digit verification code to ${mail}.`);
-    } catch (err) {
-      setError(err.message || 'Could not send the verification code. Please try again.');
-    } finally {
-      setSuBusy(false);
-    }
-  };
-
-  // ── CREATE ACCOUNT OTP VERIFY (step 2: code → owner approval) ──
-  const handleVerifySignupOtp = async (e) => {
-    e.preventDefault();
-    setError('');
-    const mail = suEmail.trim();
-    const code = suOtp.replace(/\D/g, '');
-    if (!mail) return setError('Email is required');
-    if (code.length !== 6) return setError('Enter the 6-digit code sent to your email');
-
-    setSuBusy(true);
-    try {
-      const res = await authAPI.registerRequestVerifyOTP({ email: mail, otp: code });
-      setMsg(res?.message || 'Email verified. Your account request was sent to the owner — you can sign in once approved.');
+      setMsg(res?.message || 'Account request submitted. The owner will review it and grant access — you can sign in once approved.');
       setMode('signin');
-      setSuStep('form');
-      setSuOtp('');
-      setEmail(mail);
+      resetSignupVerification();
+      setEmail(suEmailClean);
       setPassword('');
       setSuName('');
       setSuEmail('');
       setSuPassword('');
       setSuConfirm('');
     } catch (err) {
-      setError(err.message || 'Could not verify the code. Please try again.');
+      setError(err.message || 'Could not create the account. Please try again.');
     } finally {
       setSuBusy(false);
     }
-  };
-
-  // Resends the OTP for the details already entered (expired or lost email).
-  const handleResendSignupOtp = async () => {
-    setError('');
-    setMsg('');
-    const mail = suEmail.trim();
-    setSuBusy(true);
-    try {
-      const res = await authAPI.registerRequestOTP({
-        name: suName.trim(),
-        email: mail,
-        password: suPassword,
-        confirm_password: suConfirm,
-      });
-      setSuOtp('');
-      setMsg(res?.message || `We sent a new 6-digit code to ${mail}.`);
-    } catch (err) {
-      setError(err.message || 'Could not resend the code. Please try again.');
-    } finally {
-      setSuBusy(false);
-    }
-  };
-
-  const backToSignupForm = () => {
-    setSuStep('form');
-    setSuOtp('');
-    setError('');
-    setMsg('');
   };
 
   // ── GOOGLE SIGN IN ──
@@ -524,9 +539,7 @@ const Auth = () => {
                 ? 'Set up two-step verification'
                 : (mode === 'signin'
                   ? 'Welcome back!'
-                  : suStep === 'otp'
-                    ? 'Verify your email'
-                    : 'Create your account')}
+                  : 'Create your account')}
           </p>
         </div>
 
@@ -802,65 +815,6 @@ const Auth = () => {
               Forgot Password?
             </button>
           </form>
-          ) : suStep === 'otp' ? (
-          /* ── CREATE ACCOUNT — EMAIL OTP STEP ── */
-          <form onSubmit={handleVerifySignupOtp} className="space-y-4">
-            <div className="flex flex-col items-center text-center gap-2">
-              <div className="w-14 h-14 rounded-2xl bg-amber-50 border border-amber-200 flex items-center justify-center text-amber-600">
-                <ShieldCheck size={26} />
-              </div>
-              <h2 className="text-lg font-black tracking-tight text-gray-900">Verify your email</h2>
-              <p className="text-xs text-gray-500 font-medium leading-relaxed">
-                Enter the 6-digit code we sent to <strong className="text-gray-700">{suEmail.trim()}</strong> to finish creating your account.
-              </p>
-            </div>
-
-            <div>
-              <label htmlFor="su-otp" className="text-[11px] font-bold uppercase tracking-wider text-gray-500 mb-1.5 block text-center">
-                Email OTP
-              </label>
-              <input
-                id="su-otp"
-                name="otp"
-                type="text"
-                inputMode="numeric"
-                autoComplete="one-time-code"
-                maxLength={6}
-                value={suOtp}
-                onChange={(e) => setSuOtp(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                placeholder="••••••"
-                autoFocus
-                className="w-full bg-gray-50 border border-gray-200 rounded-2xl px-4 py-3.5 text-2xl font-black tracking-[0.45em] text-center text-gray-900 placeholder-gray-300 focus:bg-white focus:outline-none focus:border-amber-500 transition-all"
-              />
-            </div>
-
-            <button
-              type="submit"
-              disabled={suBusy || suOtp.length !== 6}
-              className="w-full py-4 bg-amber-500 hover:bg-amber-600 text-white font-extrabold uppercase tracking-wider text-xs rounded-2xl transition-all flex items-center justify-center gap-2 disabled:opacity-50 mt-2 shadow-sm"
-            >
-              {suBusy ? <Loader size={16} className="animate-spin" /> : <ShieldCheck size={16} />}
-              {suBusy ? 'Verifying…' : 'Verify & Create Account'}
-            </button>
-
-            <div className="flex items-center justify-between pt-1">
-              <button
-                type="button"
-                onClick={backToSignupForm}
-                className="text-[11px] text-gray-500 hover:text-amber-600 font-bold uppercase tracking-wider transition-colors flex items-center gap-1.5"
-              >
-                <ArrowLeft size={13} /> Edit details
-              </button>
-              <button
-                type="button"
-                onClick={handleResendSignupOtp}
-                disabled={suBusy}
-                className="text-[11px] text-amber-600 hover:text-amber-700 font-bold uppercase tracking-wider transition-colors disabled:opacity-50"
-              >
-                Resend OTP
-              </button>
-            </div>
-          </form>
           ) : (
           /* ── CREATE ACCOUNT FORM ── */
           <form onSubmit={handleCreateAccount} className="space-y-4">
@@ -894,18 +848,81 @@ const Auth = () => {
                   name="email"
                   type="email"
                   value={suEmail}
-                  onChange={(e) => setSuEmail(e.target.value)}
+                  onChange={(e) => handleSuEmailChange(e.target.value)}
                   placeholder="Enter your email"
                   autoComplete="email"
-                  className="w-full bg-gray-50 border border-gray-200 rounded-2xl pl-11 pr-4 py-3.5 text-sm text-gray-900 placeholder-gray-400 focus:bg-white focus:outline-none focus:border-amber-500 transition-all"
+                  disabled={suEmailVerified}
+                  className={`w-full bg-gray-50 border rounded-2xl pl-11 pr-11 py-3.5 text-sm text-gray-900 placeholder-gray-400 focus:bg-white focus:outline-none transition-all disabled:opacity-70 ${suEmailVerified ? 'border-green-400' : 'border-gray-200 focus:border-amber-500'}`}
                 />
+                {suEmailVerified && (
+                  <Check size={16} className="absolute right-4 top-1/2 -translate-y-1/2 text-green-500" />
+                )}
               </div>
+              {suEmailVerified && (
+                <p className="mt-1 text-[11px] font-semibold text-green-600">Email verified</p>
+              )}
+
+              {!suEmailVerified && (
+                <div className="mt-2">
+                  <button
+                    type="button"
+                    onClick={handleSendSignupOtp}
+                    disabled={!suEmailValid || suSendingOtp}
+                    className="px-4 py-2 bg-amber-50 border border-amber-300 text-amber-700 font-bold text-[11px] uppercase tracking-wider rounded-xl hover:bg-amber-100 transition-all flex items-center gap-1.5 disabled:opacity-50"
+                  >
+                    {suSendingOtp ? <Loader size={13} className="animate-spin" /> : <Mail size={13} />}
+                    {suSendingOtp ? 'Sending OTP…' : suOtpSent ? 'Resend OTP' : 'Verify'}
+                  </button>
+                  {suOtpSent && (
+                    <p className="mt-1 text-[11px] text-gray-500 font-medium">
+                      Enter the 6-digit OTP sent to {suEmailClean}.
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {suOtpSent && !suEmailVerified && (
+                <div className="mt-2">
+                  <label htmlFor="su-otp" className="text-[11px] font-bold uppercase tracking-wider text-gray-500 mb-1.5 block">
+                    Confirm OTP
+                  </label>
+                  <div className="relative">
+                    <input
+                      id="su-otp"
+                      name="otp"
+                      type="text"
+                      inputMode="numeric"
+                      autoComplete="one-time-code"
+                      maxLength={6}
+                      value={suOtp}
+                      onChange={(e) => handleSignupOtpChange(e.target.value)}
+                      placeholder="Enter 6-digit OTP"
+                      className={`w-full bg-gray-50 border rounded-2xl pl-4 pr-11 py-3 text-sm font-bold tracking-[0.35em] text-gray-900 placeholder-gray-400 placeholder:tracking-normal placeholder:font-normal focus:bg-white focus:outline-none transition-all ${suOtpStatus === 'bad' ? 'border-red-400' : 'border-gray-200 focus:border-amber-500'}`}
+                    />
+                    <span className="absolute right-4 top-1/2 -translate-y-1/2 flex items-center">
+                      {suOtpStatus === 'checking' && <Loader size={16} className="animate-spin text-amber-500" />}
+                      {suOtpStatus === 'ok' && <Check size={16} className="text-green-500" />}
+                      {suOtpStatus === 'bad' && <X size={16} className="text-red-500" />}
+                    </span>
+                  </div>
+                  {suOtpStatus === 'bad' && suOtpMsg && (
+                    <p className="mt-1 text-[11px] font-semibold text-red-500">{suOtpMsg}</p>
+                  )}
+                </div>
+              )}
             </div>
 
             <div>
-              <label htmlFor="su-password" className="text-[11px] font-bold uppercase tracking-wider text-gray-500 mb-1.5 block">
-                Password
-              </label>
+              <div className="flex items-center justify-between mb-1.5">
+                <label htmlFor="su-password" className="text-[11px] font-bold uppercase tracking-wider text-gray-500">
+                  Password
+                </label>
+                {suPassword.length > 0 && (
+                  suPasswordOk
+                    ? <Check size={14} className="text-green-500" aria-label="Password valid" />
+                    : <X size={14} className="text-red-500" aria-label="Password too short" />
+                )}
+              </div>
               <div className="relative">
                 <Lock size={16} className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-400" />
                 <input
@@ -928,12 +945,22 @@ const Auth = () => {
                   {suShowPass ? <EyeOff size={16} /> : <Eye size={16} />}
                 </button>
               </div>
+              {suPassword.length > 0 && !suPasswordOk && (
+                <p className="mt-1 text-[11px] font-semibold text-red-500">Password must be at least 6 characters</p>
+              )}
             </div>
 
             <div>
-              <label htmlFor="su-confirm" className="text-[11px] font-bold uppercase tracking-wider text-gray-500 mb-1.5 block">
-                Confirm Password
-              </label>
+              <div className="flex items-center justify-between mb-1.5">
+                <label htmlFor="su-confirm" className="text-[11px] font-bold uppercase tracking-wider text-gray-500">
+                  Confirm Password
+                </label>
+                {suConfirm.length > 0 && (
+                  suPasswordsMatch
+                    ? <Check size={14} className="text-green-500" aria-label="Passwords match" />
+                    : <X size={14} className="text-red-500" aria-label="Passwords do not match" />
+                )}
+              </div>
               <div className="relative">
                 <Lock size={16} className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-400" />
                 <input
@@ -947,18 +974,23 @@ const Auth = () => {
                   className="w-full bg-gray-50 border border-gray-200 rounded-2xl pl-11 pr-4 py-3.5 text-sm text-gray-900 placeholder-gray-400 focus:bg-white focus:outline-none focus:border-amber-500 transition-all"
                 />
               </div>
+              {suConfirm.length > 0 && (
+                <p className={`mt-1 text-[11px] font-semibold ${suPasswordsMatch ? 'text-green-600' : 'text-red-500'}`}>
+                  {suPasswordsMatch ? 'Passwords match' : 'Passwords do not match'}
+                </p>
+              )}
             </div>
 
             <button
               type="submit"
-              disabled={suBusy}
+              disabled={!suCanCreate}
               className="w-full py-4 bg-amber-500 hover:bg-amber-600 text-white font-extrabold uppercase tracking-wider text-xs rounded-2xl transition-all flex items-center justify-center gap-2 disabled:opacity-50 mt-2 shadow-sm"
             >
               {suBusy ? <Loader size={16} className="animate-spin" /> : <UserPlus size={16} />}
-              {suBusy ? 'Sending OTP…' : 'Create Account'}
+              {suBusy ? 'Creating Account…' : 'Create Account'}
             </button>
             <p className="text-center text-[11px] text-gray-500 font-medium pt-1">
-              We'll email you a 6-digit OTP to verify your email. After verification, your account details go to the owner for access approval.
+              Verify your email with OTP and confirm both passwords match to enable Create Account. After that, the owner will review and grant access.
             </p>
           </form>
           )}

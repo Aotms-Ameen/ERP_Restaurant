@@ -89,8 +89,16 @@ const request = async (path, options = {}) => {
   }
 
   let data;
-  try { data = await res.json(); }
-  catch { throw new Error('Invalid response from server'); }
+  try {
+    const text = await res.text();
+    data = text ? JSON.parse(text) : {};
+  } catch {
+    // A proxy/host error page (HTML) instead of our JSON envelope — report the
+    // status so a stale backend or gateway failure is visible, not cryptic.
+    throw new Error(res.ok
+      ? 'Invalid response from server'
+      : `Server error (HTTP ${res.status}). Please try again in a moment.`);
+  }
 
   if (!res.ok) {
     const err = new Error(data.message || 'Request failed');

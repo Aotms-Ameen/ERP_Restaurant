@@ -5877,8 +5877,9 @@ const StaffManagement = ({ currentUserRole, onViewProfile }) => {
   const sf = f => e => setForm(p => ({ ...p, [f]: e.target.value }));
 
   const allowedRoles = currentUserRole === 'owner'
-    ? ['manager', 'waiter', 'chef', 'servant', 'helper', 'cleaner', 'security']
-    : ['waiter', 'chef', 'servant', 'helper', 'cleaner', 'security'];
+    ? ['manager', 'waiter', 'chef', 'delivery', 'servant', 'helper', 'cleaner', 'security']
+    : ['waiter', 'chef', 'delivery', 'servant', 'helper', 'cleaner', 'security'];
+  const roleTitle = (r) => r === 'delivery' ? 'rider' : r;
 
   const load = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
@@ -6011,6 +6012,7 @@ const StaffManagement = ({ currentUserRole, onViewProfile }) => {
     manager:  'bg-blue-50 text-blue-700 border-blue-200',
     waiter:   'bg-emerald-50 text-emerald-700 border-emerald-200',
     chef:     'bg-orange-50 text-orange-700 border-orange-200',
+    delivery: 'bg-indigo-50 text-indigo-700 border-indigo-200',
     servant:  'bg-violet-50 text-violet-700 border-violet-200',
     helper:   'bg-pink-50 text-pink-700 border-pink-200',
     cleaner:  'bg-cyan-50 text-cyan-700 border-cyan-200',
@@ -6018,7 +6020,7 @@ const StaffManagement = ({ currentUserRole, onViewProfile }) => {
   };
   // Bare text colour for places that only need the ink (e.g. the duplicate-email dialog)
   const roleText = {
-    manager: 'text-blue-700', waiter: 'text-emerald-700', chef: 'text-orange-700',
+    manager: 'text-blue-700', waiter: 'text-emerald-700', chef: 'text-orange-700', delivery: 'text-indigo-700',
     servant: 'text-violet-700', helper: 'text-pink-700', cleaner: 'text-cyan-700',
     security: 'text-amber-800',
   };
@@ -6046,7 +6048,7 @@ const StaffManagement = ({ currentUserRole, onViewProfile }) => {
           <h2 className="gl-h2" style={{ marginTop: 2, display: 'flex', alignItems: 'center', gap: 10 }}>
             <Users size={26} style={{ color: 'var(--gl-accent)' }} />Staff Management
           </h2>
-          <p className="gl-muted">{currentUserRole === 'owner' ? 'Manage all managers, waiters & chefs' : 'Manage waiters and chefs'}</p>
+          <p className="gl-muted">{currentUserRole === 'owner' ? 'Manage all managers, waiters, chefs & riders' : 'Manage waiters, chefs & riders'}</p>
         </div>
         <div className="flex items-center gap-2 shrink-0">
           <button onClick={load} className="gl-btn gl-btn-secondary">
@@ -6065,7 +6067,7 @@ const StaffManagement = ({ currentUserRole, onViewProfile }) => {
         {['all', ...allowedRoles].map(r => (
           <button key={r} onClick={() => setRoleFilter(r)}
             className={`gl-chip gl-chip--interactive ${roleFilter === r ? 'is-active' : ''}`}>
-            {r === 'all' ? 'All' : r}
+            {r === 'all' ? 'All' : roleTitle(r)}
             {r !== 'all' && (
               <span style={{ opacity: .65 }}>{staff.filter(u => u.role === r).length}</span>
             )}
@@ -6122,7 +6124,7 @@ const StaffManagement = ({ currentUserRole, onViewProfile }) => {
                   <div className="relative">
                     <select id="staff-role" value={form.role} onChange={sf('role')} className="gl-select" style={{ paddingRight: 36 }}>
                       {allowedRoles.map(r => (
-                        <option key={r} value={r} className="capitalize">{r.charAt(0).toUpperCase() + r.slice(1)}</option>
+                        <option key={r} value={r} className="capitalize">{r === 'delivery' ? 'Rider' : r.charAt(0).toUpperCase() + r.slice(1)}</option>
                       ))}
                     </select>
                     <ChevronDown size={16} className="absolute top-1/2 -translate-y-1/2 pointer-events-none" style={{ right: 12, color: 'var(--gl-ink-faint)' }} />
@@ -6272,7 +6274,7 @@ const StaffManagement = ({ currentUserRole, onViewProfile }) => {
                       )}
                       {/* Mobile-only inline badges */}
                       <div className="flex items-center gap-2 mt-1.5 md:hidden flex-wrap">
-                        <span className={`gl-badge ${roleChip[u.role] ? `border ${roleChip[u.role]}` : 'gl-badge--neutral'}`}>{u.role}</span>
+                        <span className={`gl-badge ${roleChip[u.role] ? `border ${roleChip[u.role]}` : 'gl-badge--neutral'}`}>{roleTitle(u.role)}</span>
                         <span className={`gl-badge ${u.is_active ? 'gl-badge--success' : 'gl-badge--error'}`}>{u.is_active ? 'Active' : 'Disabled'}</span>
                         {(() => { const onShift = activeShiftIds.has(String(u._id)); return <span className="flex items-center gap-1" style={{ fontSize: 9, fontWeight: 800, textTransform: 'uppercase', color: onShift ? '#15803d' : 'var(--gl-ink-faint)' }}><span className={`w-1.5 h-1.5 rounded-full`} style={{ background: onShift ? '#16a34a' : 'var(--gl-line-strong)' }}/>{onShift ? 'On Shift' : 'Off Shift'}</span>; })()}
                         {u.phone && <span className="gl-muted" style={{ fontSize: 9 }}>📞 {u.phone}</span>}
@@ -6281,7 +6283,7 @@ const StaffManagement = ({ currentUserRole, onViewProfile }) => {
                   </button>
                   {/* Desktop-only columns */}
                   <div className="hidden md:block w-[15%]">
-                    <span className={`gl-badge ${roleChip[u.role] ? `border ${roleChip[u.role]}` : 'gl-badge--neutral'}`}>{u.role}</span>
+                    <span className={`gl-badge ${roleChip[u.role] ? `border ${roleChip[u.role]}` : 'gl-badge--neutral'}`}>{roleTitle(u.role)}</span>
                   </div>
                   <div className="hidden md:block w-[15%] text-slate-600" style={{ fontSize: 12 }}>{u.phone || '—'}</div>
                   <div className="hidden md:block w-[10%]">

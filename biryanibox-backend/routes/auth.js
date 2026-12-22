@@ -223,6 +223,7 @@ const sendOTPEmailViaSupabase = async (email, name) => {
     return true;
   } catch (err) {
     console.warn(`[Email] supabase delivery failed: ${err.message}`);
+    if (err.code === 'OTP_COOLDOWN') throw err;
     return false;
   }
 };
@@ -323,6 +324,9 @@ router.post('/send-otp', async (req, res, next) => {
       await sendOTPEmail(normalizedEmail, otp.otp_code, fullName);
     } catch (mailErr) {
       console.error('[Email] OTP delivery failed:', mailErr.message);
+      if (mailErr.code === 'OTP_COOLDOWN') {
+        return res.status(429).json({ success: false, message: mailErr.message });
+      }
       return res.status(502).json({
         success: false,
         message: 'Could not send the verification email. Please try again in a moment.',
@@ -566,6 +570,9 @@ router.post('/register-request/send-otp', async (req, res, next) => {
       await sendOTPEmail(normalizedEmail, otp.otp_code, fullName || existing?.name || 'there', 'Verify your email — Biryani Box');
     } catch (mailErr) {
       console.error('[Email] Signup OTP delivery failed:', mailErr.message);
+      if (mailErr.code === 'OTP_COOLDOWN') {
+        return res.status(429).json({ success: false, message: mailErr.message });
+      }
       return res.status(502).json({
         success: false,
         message: 'Could not send the verification email. Please try again in a moment.',
@@ -1285,6 +1292,9 @@ router.post('/forgot-password-otp', async (req, res, next) => {
       await sendOTPEmail(normalizedEmail, otp.otp_code, user.name, 'Reset Your Biryani Box Password');
     } catch (mailErr) {
       console.error('[Email] Reset OTP delivery failed:', mailErr.message);
+      if (mailErr.code === 'OTP_COOLDOWN') {
+        return res.status(429).json({ success: false, message: mailErr.message });
+      }
       return res.status(502).json({
         success: false,
         message: 'Could not send the verification email. Please try again in a moment.',

@@ -560,6 +560,9 @@ export const deliveryPricingAPI = {
   calculate: (destination, orderValue = 0) =>
     request('/delivery-pricing/calculate', {
       method: 'POST',
+      // Geocoding can take a few seconds on a cold address; fail fast enough
+      // that the cart can show its retryable error instead of spinning forever.
+      timeout: 20000,
       body: JSON.stringify({ destination, orderValue }),
     }),
 

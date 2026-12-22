@@ -1,6 +1,6 @@
 const express          = require('express');
 const router           = express.Router();
-const { protect }      = require('../middleware/auth');
+const { protect, optionalProtect } = require('../middleware/auth');
 // Phase 6.3 Batch C: the config row is a Postgres row. The service owns the
 // "create the default if none is active" behaviour, so the route reuses it.
 const prisma           = require('../config/prisma');
@@ -39,7 +39,9 @@ const toConfigData = (body) => {
 // ── POST /api/delivery-pricing/calculate ──────────────────────────────────────
 // Calculate delivery fee for a destination + current cart value.
 // Body: { destination: string|{lat,lng}, orderValue?: number, time?: ISO-string }
-router.post('/calculate', protect, async (req, res, next) => {
+// Public (optionalProtect): guests place delivery orders without an account, so
+// the cart's live fee estimate must not require a login. Pricing is read-only.
+router.post('/calculate', optionalProtect, async (req, res, next) => {
   try {
     const { destination, orderValue = 0, time } = req.body;
     if (!destination) {

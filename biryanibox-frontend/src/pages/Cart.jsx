@@ -968,6 +968,7 @@ const Cart = () => {
   const [pricingData,    setPricingData]    = useState(null);
   const [pricingLoading, setPricingLoading] = useState(false);
   const [pricingError,   setPricingError]   = useState('');
+  const [pricingRetryKey, setPricingRetryKey] = useState(0);
   const pricingTimerRef = useRef(null);
 
   // Gift card state
@@ -1028,21 +1029,46 @@ const Cart = () => {
 
   // ── Auto-calculate delivery fee when address changes (debounced 800ms) ─────
   useEffect(() => {
-    if (orderMode !== 'delivery') { setPricingData(null); setPricingError(''); return; }
-    if (!deliveryAddr || deliveryAddr.trim().length < 8) { setPricingData(null); setPricingError(''); return; }
+    if (orderMode !== 'delivery') {
+      setPricingData(null); setPricingError(''); setPricingLoading(false);
+      return undefined;
+    }
+    const address = deliveryAddr.trim();
+    // A GPS pin gives exact coordinates; otherwise any typed address (3+ chars)
+    // is sent to the server, which geocodes it when needed.
+    if (!locCoords && address.length < 3) {
+      setPricingData(null); setPricingError(''); setPricingLoading(false);
+      return undefined;
+    }
+
+    // A newer keystroke/cart change makes this run stale — ignore its answer so
+    // an older, slower response can never overwrite the latest fee.
+    let cancelled = false;
     clearTimeout(pricingTimerRef.current);
     pricingTimerRef.current = setTimeout(async () => {
+      if (cancelled) return;
       setPricingLoading(true); setPricingError('');
       try {
-        const res = await deliveryPricingAPI.calculate(deliveryAddr.trim(), total);
+        const destination = locCoords ? { lat: locCoords.lat, lng: locCoords.lng } : address;
+        const res = await deliveryPricingAPI.calculate(destination, total);
+        if (cancelled) return;
+        if (!res?.data) throw new Error('Empty pricing response');
         setPricingData(res.data);
       } catch (err) {
-        setPricingError(err.message || 'Could not calculate delivery fee.');
+        if (cancelled) return;
+        console.warn('[Cart] Delivery pricing failed:', err?.message);
+        // A 422 carries the actionable reason (e.g. "beyond 15 km"); anything
+        // else (network / timeout / server) gets a plain retryable message.
+        setPricingError(err?.status === 422 && err?.message
+          ? err.message
+          : 'Could not calculate the delivery fee right now. Please try again.');
         setPricingData(null);
-      } finally { setPricingLoading(false); }
+      } finally {
+        if (!cancelled) setPricingLoading(false);
+      }
     }, 800);
-    return () => clearTimeout(pricingTimerRef.current);
-  }, [deliveryAddr, orderMode, total]);
+    return () => { cancelled = true; clearTimeout(pricingTimerRef.current); };
+  }, [deliveryAddr, locCoords, orderMode, total, pricingRetryKey]);
 
   // Reset pricing when switching away from delivery mode
   useEffect(() => {
@@ -2233,7 +2259,16 @@ const Cart = () => {
                         </div>
                       )}
                       {pricingError && !pricingLoading && (
-                        <div className="p-3 bg-red-500/10 text-red-400 text-xs font-bold">{pricingError}</div>
+                        <div className="p-3 bg-red-500/10 text-red-400 text-xs font-bold flex items-start justify-between gap-2">
+                          <span>{pricingError}</span>
+                          <button
+                            type="button"
+                            onClick={() => setPricingRetryKey(k => k + 1)}
+                            className="shrink-0 px-2 py-1 rounded-md border border-red-400/40 text-[10px] font-black uppercase tracking-wide hover:bg-red-400/20 transition-all"
+                          >
+                            Retry
+                          </button>
+                        </div>
                       )}
                       {pricingData && !pricingLoading && (
                         <div className="bg-primary/5 p-3 space-y-2">
@@ -2255,7 +2290,7 @@ const Cart = () => {
                           ) : (
                             <div className="space-y-1 text-xs text-text-muted">
                               <div className="flex justify-between">
-                                <span>Base (first {3} km)</span>
+                                <span>Base (first {pricingData.breakdown?.baseKm ?? 3} km)</span>
                                 <span className="text-white">₹{pricingData.breakdown?.base}</span>
                               </div>
                               {(pricingData.breakdown?.distanceCharge || 0) > 0 && (
@@ -2283,7 +2318,7 @@ const Cart = () => {
                             </div>
                           )}
                           {pricingData.source === 'estimated' && (
-                            <p className="text-[9px] text-text-muted italic">* Estimated — configure Google Maps API for exact routing</p>
+                            <p className="text-[9px] text-text-muted italic">* Estimated from the delivery address — final fee may vary slightly</p>
                           )}
                         </div>
                       )}

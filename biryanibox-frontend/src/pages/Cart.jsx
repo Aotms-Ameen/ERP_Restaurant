@@ -98,7 +98,7 @@ const PICKUP_STEPS = [
   { key: 'paid',              label: 'Collected',      icon: CheckCircle},
 ];
 const DINEIN_STATUS_STEP   = { pending_confirmation:0, pending:0, start_cooking:1, completed_cooking:2, served:3, paid:4 };
-const DELIVERY_STATUS_STEP = { pending:0, start_cooking:1, completed_cooking:2, dispatched:3, delivered:4, paid:5 };
+const DELIVERY_STATUS_STEP = { pending:0, start_cooking:1, completed_cooking:2, at_counter:2, dispatched:3, delivered:4, paid:5 };
 const PICKUP_STATUS_STEP   = { pending:0, start_cooking:1, completed_cooking:2, dispatched:3, paid:4 };
 const ORDER_STEPS    = DINEIN_STEPS;   // default fallback
 const STATUS_TO_STEP = DINEIN_STATUS_STEP;
@@ -317,6 +317,7 @@ const LiveOrderTracker = ({ orderId, orderNumber, placedItems, grandTotal, newCo
     pending:           '⏳ Order received — kitchen will start shortly',
     start_cooking:     '🔥 Chef is preparing your order',
     completed_cooking: '✅ Your order is ready at the counter!',
+    at_counter:        '🏪 Your order is packed and at the counter!',
     dispatched:        '📦 Order is packed and waiting at the counter',
     paid:              '🎉 Picked up! Thank you for choosing Biryani Box',
   };

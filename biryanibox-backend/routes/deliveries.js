@@ -63,11 +63,11 @@ const ISSUE_TYPE_LABELS = {
 };
 const ISSUE_STATUSES = ['open', 'in_review', 'resolved', 'rejected'];
 
-// True once the kitchen has finished and the parcel is at the counter, either
-// released by the counter (waiter_dispatched) or simply cooked.
+// True once the counter has dispatched the packed order to riders. The pickup
+// OTP is only issued/valid after dispatch (AT Counter → Dispatch).
 const pickupReady = (delivery) => !!delivery && (
   delivery.waiter_dispatched
-  || ['completed_cooking', 'dispatched'].includes(String(delivery.order?.status || ''))
+  || String(delivery.order?.status || '') === 'dispatched'
 );
 
 // Reuse the live code; mint a new 4-digit one when missing, expired or forced.
@@ -172,8 +172,9 @@ const uploadProof = multer({
   },
 });
 
-// Orders open to riders once the chef accepts them or the counter dispatches.
-const OPEN_ORDER_STATUSES = ['start_cooking', 'completed_cooking', 'dispatched'];
+// Orders open to riders once the counter dispatches them (AT Counter → Dispatch).
+// Until dispatch the request stays hidden from the rider app.
+const OPEN_ORDER_STATUSES = ['dispatched'];
 const OPEN_REQUEST_OR = [
   { waiter_dispatched: true },
   { order: { status: { in: OPEN_ORDER_STATUSES } } },
@@ -328,8 +329,9 @@ router.get('/available', protect, async (req, res, next) => {
     await expireStaleRequests(now);
 
     const where = { status: 'pending', expired_at: null, AND: [expiryFilter(now)] };
-    // Riders can accept an order as soon as the chef accepts it; an order the
-    // counter/manager has already released via dispatch is open as well.
+    // Riders only see an order after the counter dispatches it from the counter
+    // (order status 'dispatched' / waiter_dispatched). Cooked-but-undispatched
+    // orders stay hidden from the rider app.
     // Mongo: rejected_by: { $nin: [userId] }
     if (req.user.role === 'delivery') {
       where.NOT = { rejected_by: { has: req.user.id } };
@@ -1167,7 +1169,7 @@ router.get('/:id/pickup-otp', protect, authorize('waiter', 'manager', 'owner'), 
     if (!pickupReady(delivery)) {
       return res.status(400).json({
         success: false,
-        message: 'The kitchen must finish cooking and the counter must mark the order ready before the pickup OTP is shown.',
+        message: 'The counter must dispatch the packed order before the pickup OTP is shown.',
       });
     }
     const withOtp = await ensurePickupOtp(delivery);
@@ -1192,7 +1194,7 @@ router.post('/:id/pickup-otp/regenerate', protect, authorize('waiter', 'manager'
     if (!pickupReady(delivery)) {
       return res.status(400).json({
         success: false,
-        message: 'The kitchen must finish cooking and the counter must mark the order ready before the pickup OTP is shown.',
+        message: 'The counter must dispatch the packed order before the pickup OTP is shown.',
       });
     }
     const withOtp = await ensurePickupOtp(delivery, { force: true });
@@ -1235,7 +1237,7 @@ router.post('/:id/pickup-otp/verify', protect, authorize('delivery'), async (req
     if (!pickupReady(delivery)) {
       return res.status(403).json({
         success: false,
-        message: 'The order is not ready at the counter yet. Please wait for the counter to hand it over.',
+        message: 'The counter has not dispatched this order yet. Wait for the counter to dispatch it, then enter the pickup OTP.',
       });
     }
     if (!delivery.pickup_otp) {
@@ -1873,9 +1875,9 @@ router.post('/:id/accept', protect, authorize('delivery'), async (req, res, next
         code: 'request_expired',
       });
     }
-    const kitchenAccepted = OPEN_ORDER_STATUSES.includes(String(current.order?.status || ''));
-    if (!current.waiter_dispatched && !kitchenAccepted)
-      return res.status(400).json({ success: false, message: 'Wait for the chef to accept this order before accepting it.' });
+    const dispatchedByCounter = OPEN_ORDER_STATUSES.includes(String(current.order?.status || ''));
+    if (!current.waiter_dispatched && !dispatchedByCounter)
+      return res.status(400).json({ success: false, message: 'Wait for the counter to dispatch this order before accepting it.' });
 
     // Guarded by status + expiry in the WHERE clause, so two riders racing for
     // the same delivery cannot both win — the second update matches zero rows.
@@ -1954,9 +1956,9 @@ router.post('/:id/skip', protect, authorize('delivery'), async (req, res, next) 
 });
 
 // PATCH /api/deliveries/:id/dispatch
-// The counter hands the cooked delivery order over to the rider side: the row
-// was opened to riders when the chef accepted, and this marks that the counter
-// has collected the packed order from the chef so the rider can collect it.
+// The counter dispatches the packed order sitting at the counter (AT Counter) to
+// the rider side. Dispatch is what makes the request visible in the rider app
+// (Available) and issues the pickup OTP the rider must verify at handover.
 router.patch('/:id/dispatch', protect, authorize('waiter', 'manager', 'owner'), async (req, res, next) => {
   try {
     const delivery = await prisma.delivery.findUnique({
@@ -1971,8 +1973,8 @@ router.patch('/:id/dispatch', protect, authorize('waiter', 'manager', 'owner'), 
       return res.status(400).json({ success: false, message: 'This order is already dispatched.' });
     if (!['pending', 'assigned'].includes(delivery.status))
       return res.status(400).json({ success: false, message: 'This delivery can no longer be dispatched.' });
-    if (delivery.order?.status !== 'completed_cooking')
-      return res.status(400).json({ success: false, message: 'The kitchen must mark cooking done before this order can be dispatched.' });
+    if (!['completed_cooking', 'at_counter', 'dispatched'].includes(String(delivery.order?.status || '')))
+      return res.status(400).json({ success: false, message: 'The kitchen must mark cooking done and the counter must mark AT Counter before this order can be dispatched.' });
 
     const updated = await prisma.delivery.update({
       where: { id: delivery.id },
@@ -2000,13 +2002,23 @@ router.patch('/:id/dispatch', protect, authorize('waiter', 'manager', 'owner'), 
       riderId: delivery.driver_id || null,
       remarks: `dispatched at counter by ${req.user.name || req.user.role}`,
     });
+    // Mint (or reuse) the pickup OTP the counter shows the rider at handover.
+    let pickupOtp = null;
+    let pickupOtpExpires = null;
+    try {
+      const withOtp = await ensurePickupOtp(updated);
+      pickupOtp = withOtp.pickup_otp || null;
+      pickupOtpExpires = withOtp.pickup_otp_expires || null;
+    } catch (err) {
+      console.error('[Deliveries] The pickup OTP was not issued on dispatch:', err?.message || err);
+    }
     // FCM deep-link hint for the rider app (never stored in notifications).
     const dispatchData = { event: 'dispatch', order_id: delivery.order_id, delivery_id: delivery.id };
     if (delivery.driver_id) {
       await notify({
         user_id: delivery.driver_id, type: 'delivery',
         title: '✅ Order Dispatched — Collect from Counter Now!',
-        message: `Order #${delivery.order?.order_number || ''} handed over at the counter by ${req.user.name}. Collect it and tap Picked Up in Rider Hub!`,
+        message: `Order #${delivery.order?.order_number || ''} dispatched by ${req.user.name}. Collect the packet from the counter with the 4-digit pickup OTP shown at the counter, then tap Picked Up in Rider Hub!`,
         data: dispatchData,
       });
     } else {
@@ -2016,7 +2028,7 @@ router.patch('/:id/dispatch', protect, authorize('waiter', 'manager', 'owner'), 
       await notifyMany(riders.map(u => ({
         user_id: u.id, type: 'delivery',
         title: '🛵 Order Dispatched — Accept Pickup Now!',
-        message: `Order #${delivery.order?.order_number || ''} is handed over at the counter. Accept it in Rider Hub and collect it now.`,
+        message: `Order #${delivery.order?.order_number || ''} is dispatched and waiting at the counter. Accept it in Rider Hub, collect it with the pickup OTP shown at the counter.`,
         data: dispatchData,
       })));
     }
@@ -2029,7 +2041,14 @@ router.patch('/:id/dispatch', protect, authorize('waiter', 'manager', 'owner'), 
     }).catch((err) => {
       console.error('[Deliveries] The rider handover WhatsApp was not sent:', err?.message || err);
     });
-    res.json({ success: true, data: shape(updated)[0], message: 'Order dispatched. Riders can now accept and pick up.' });
+    const shaped = shape(updated)[0];
+    res.json({
+      success: true,
+      data: { ...shaped, pickup_otp: pickupOtp, pickup_otp_expires: pickupOtpExpires },
+      message: pickupOtp
+        ? `Order dispatched. Pickup OTP: ${pickupOtp}. Riders can now accept it.`
+        : 'Order dispatched. Riders can now accept and pick up.',
+    });
   } catch (err) { next(err); }
 });
 
@@ -2045,7 +2064,7 @@ router.patch('/:id/status', protect, authorize('delivery', 'manager', 'owner', '
 
     const delivery = await prisma.delivery.findUnique({
       where: { id: req.params.id },
-      include: { order: { select: { id: true, order_number: true, total: true, payment_method: true, payment_status: true } } },
+      include: { order: { select: { id: true, order_number: true, status: true, total: true, payment_method: true, payment_status: true } } },
     });
     if (!delivery) return res.status(404).json({ success: false, message: 'Not found' });
     const isRider = req.user.role === 'delivery';
@@ -2086,11 +2105,17 @@ router.patch('/:id/status', protect, authorize('delivery', 'manager', 'owner', '
       });
     }
 
-    // Handover gate: the rider can pick up after the counter releases the
-    // packed order (counter dispatch — the web Rider Hub flow) OR after the
-    // pickup OTP shown on the counter screen is verified (rider app flow).
+    // Handover gate: the counter must dispatch the order first (AT Counter →
+    // Dispatch), then the rider must verify the pickup OTP shown at the counter
+    // before the delivery can move to picked_up.
     let pickupOtpVerifiedNow = false;
     if (status === 'picked_up' && isRider) {
+      if (!pickupReady(delivery)) {
+        return res.status(403).json({
+          success: false,
+          message: 'The counter has not dispatched this order yet. Wait for the counter to dispatch it before picking up.',
+        });
+      }
       if (pickupOtp) {
         if (!delivery.pickup_otp) {
           return res.status(400).json({
@@ -2113,10 +2138,11 @@ router.patch('/:id/status', protect, authorize('delivery', 'manager', 'owner', '
           });
         }
         pickupOtpVerifiedNow = true;
-      } else if (!delivery.waiter_dispatched && !delivery.pickup_otp_verified_at) {
+      } else if (!delivery.pickup_otp_verified_at) {
         return res.status(403).json({
           success: false,
-          message: 'Cannot pick up yet — the chef must finish the order and the counter must collect it from the chef first. You will get a WhatsApp when it is ready at the counter.',
+          code: 'pickup_otp_required',
+          message: 'Enter the 4-digit pickup OTP shown by counter staff before marking this order picked up.',
         });
       }
     }

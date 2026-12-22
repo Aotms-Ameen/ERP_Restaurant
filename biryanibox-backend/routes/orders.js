@@ -197,18 +197,21 @@ const getWaiterForTable = async (tableNumber) => {
 const STATUS_PERMISSIONS = {
   start_cooking:     ['chef', 'waiter'],          // only chef/waiter can start cooking
   completed_cooking: ['chef', 'waiter'],          // only chef/waiter can mark cooking done
+  at_counter:        ['waiter', 'manager', 'owner'], // counter confirms the packed order is at the counter
   dispatched:        ['waiter', 'manager', 'owner'],
   served:            ['waiter', 'manager', 'owner'],
   paid:              ['waiter', 'manager', 'owner', 'delivery', 'chef'], // rider can mark paid; chef can close pending/cooking orders
   cancelled:         ['manager', 'owner'],
 };
 // Note: actual next-status is computed dynamically in getNextStatus() based on order_type
-// Delivery/pickup: dispatched → delivered → paid  (no 'served' step)
-// Dine-in/takeaway: completed_cooking → served → paid
+// Delivery: completed_cooking → at_counter → dispatched → delivered → paid
+// Pickup:   completed_cooking → dispatched (At Counter) → paid
+// Dine-in:  completed_cooking → served → paid
 const VALID_TRANSITIONS = {
   pending:           ['start_cooking', 'cancelled'],
   start_cooking:     ['completed_cooking', 'cancelled'],
-  completed_cooking: ['dispatched', 'served', 'paid'],   // pickup skips dispatch → directly paid; dine-in → served
+  completed_cooking: ['at_counter', 'dispatched', 'served', 'paid'],   // delivery: at counter → dispatch; pickup skips dispatch → directly paid; dine-in → served
+  at_counter:        ['dispatched', 'paid'],     // delivery: at counter → dispatch; pickup → paid
   dispatched:        ['served', 'paid'],          // delivery: dispatched→paid; dine-in: dispatched→served
   delivered:         ['paid'],                    // delivery: delivered→paid (rider marks paid)
   served:            ['paid'],
@@ -1770,7 +1773,7 @@ router.patch('/:id/status', protect, requireCheckIn, async (req, res, next) => {
     }
 
     // ── Waiter zone constraint: waiter can only serve/pay their own tables ──
-    if (userRole === 'waiter' && ['served', 'paid', 'start_cooking', 'completed_cooking'].includes(status)) {
+    if (userRole === 'waiter' && ['served', 'paid', 'start_cooking', 'completed_cooking', 'at_counter'].includes(status)) {
       const waiterTables = await prisma.restaurantTable.findMany({
         where: { waiter_id: req.user.id, is_active: true },
         select: { table_number: true },
@@ -2033,7 +2036,7 @@ router.patch('/:id/status', protect, requireCheckIn, async (req, res, next) => {
     // delivery row now so the Rider Hub can list it and riders can claim it.
     let deliveryRecord = null;
     if (String(updated.order_type || '').toLowerCase() === 'delivery'
-      && ['start_cooking', 'completed_cooking'].includes(status)) {
+      && ['start_cooking', 'completed_cooking', 'at_counter'].includes(status)) {
       try {
         deliveryRecord = await ensureDeliveryRecord(updated);
       } catch (err) {
@@ -2126,15 +2129,16 @@ router.patch('/:id/status', protect, requireCheckIn, async (req, res, next) => {
             : `Order #${updated.order_number} accepted by the chef (about ${eta} min).${updated.customer_name ? ` Customer: ${updated.customer_name}.` : ''} Items: ${itemLines || '—'}. Total: ₹${updated.total} · ${collectCash ? 'Cash on Delivery' : 'Prepaid'}. Riders have been alerted — wait for the ready alert, then collect the packed order from the chef.`,
         })));
       }
-      // Delivery riders: in-app alert at the same moment as the WhatsApp one.
+      // Delivery riders: order is being cooked; it only becomes available to
+      // accept after the counter dispatches it (AT counter → Dispatch).
       if (isDelivery) {
         const riders = await prisma.user.findMany({ where: { role: { in: ['delivery', 'rider'] }, is_active: true }, select: { id: true } });
         await notifyMany(riders.map(u => ({
           user_id: u.id, type: 'delivery',
-          title: `🛵 Delivery Order Accepted — Accept Now (${updated.order_number})`,
-          message: `Chef accepted Order #${updated.order_number} (about ${eta} min). Open Rider Hub and accept it — collect from the counter once it is handed over.${collectCash ? ` Collect ₹${updated.total} cash on delivery.` : ''}`,
+          title: `🛵 Delivery Order Accepted — Preparing (${updated.order_number})`,
+          message: `Chef accepted Order #${updated.order_number} (about ${eta} min). The counter will dispatch it once it is packed — it will then appear in your Available tab to accept.${collectCash ? ` Collect ₹${updated.total} cash on delivery.` : ''}`,
           // FCM deep-link hint for the rider app (never stored in notifications).
-          data: { event: 'delivery_request', order_id: updated.id, delivery_id: deliveryRecord?.id },
+          data: { event: 'delivery_preparing', order_id: updated.id, delivery_id: deliveryRecord?.id },
         })));
       }
     }
@@ -2162,17 +2166,9 @@ router.patch('/:id/status', protect, requireCheckIn, async (req, res, next) => {
         console.error('[Orders] The customer confirmation was not sent:', err?.message || err);
       });
 
-      // Riders on WhatsApp: chef accepted — accept in Rider Hub from the link
-      // in the notification, then collect from the counter when it is handed over.
-      if (String(updated.order_type || '').toLowerCase() === 'delivery') {
-        orderBooking.notifyRidersOnAccept({
-          order: updated,
-          etaMinutes: updated.estimated_cooking_minutes || 20,
-          deliveryId: deliveryRecord?.id || null,
-        }).catch((err) => {
-          console.error('[Orders] The rider WhatsApp alert was not sent:', err?.message || err);
-        });
-      }
+      // Riders are alerted on WhatsApp only when the counter dispatches the
+      // packed order (routes/deliveries.js PATCH /:id/dispatch), so the Available
+      // tab and the alert stay in sync.
     }
 
     // ── Notify when cooking done — ONLY relevant waiter ────────────────────
@@ -2202,11 +2198,11 @@ router.patch('/:id/status', protect, requireCheckIn, async (req, res, next) => {
           message: `Order #${updated.order_number} is cooked${cookTimeMins ? ` (chef took ${cookTimeMins} min)` : ''}. Chef marked it ready — collect the packed takeaway order from the chef and keep it at the counter.${updated.customer_name ? ` Customer: ${updated.customer_name}.` : ''} Items: ${itemLines || '—'}. Total: ₹${updated.total}. Customer is being told on WhatsApp to come collect from the counter.`,
         })));
       } else if (updated.order_type === 'delivery') {
-        // Manager gets the dispatch action — the order is ready at the counter.
+        // Manager/counter next step: mark the packed order AT COUNTER, then Dispatch.
         await notifyMany(managers.map(c => ({
           user_id: c.id, type: 'order_ready',
-          title: `🚗 Delivery Ready at Counter — Dispatch Now (${updated.order_number})`,
-          message: `Order #${updated.order_number} is cooked${cookTimeMins ? ` in ${cookTimeMins} min` : ''} and packed at the counter. Open Riders Hub and tap Dispatch order to send it out.${updated.customer_name ? ` Customer: ${updated.customer_name}.` : ''} Items: ${itemLines || '—'}. Total: ₹${updated.total} (${collectCash ? 'Cash on Delivery — rider collects cash' : 'prepaid'}).`,
+          title: `🏪 Delivery Cooked — Mark AT Counter (${updated.order_number})`,
+          message: `Order #${updated.order_number} is cooked${cookTimeMins ? ` in ${cookTimeMins} min` : ''} and packed. Open Orders and tap 🏪 At Counter once it is at the counter, then tap 🚗 Dispatch to send it to riders.${updated.customer_name ? ` Customer: ${updated.customer_name}.` : ''} Items: ${itemLines || '—'}. Total: ₹${updated.total} (${collectCash ? 'Cash on Delivery — rider collects cash' : 'prepaid'}).`,
         })));
       } else {
         await notifyMany(managers.map(c => ({
@@ -2223,19 +2219,20 @@ router.patch('/:id/status', protect, requireCheckIn, async (req, res, next) => {
           message: `Order #${updated.order_number} is ready. ${tableLabel} — serve now!${cookTimeLabel}`,
         });
       } else if (updated.order_type === 'delivery') {
-        // Counter (no-table waiter): chef finished — go collect the packed order
-        // from the chef and hold it at the counter for rider pickup.
+        // Counter (no-table waiter): chef finished — collect the packed order from
+        // the chef, tap AT Counter, then Dispatch it to riders.
         const waiter4Ids = await findDeliveryWaiterIds();
         await notifyMany(waiter4Ids.map(id => ({
           user_id: id, type: 'order_ready',
           title: `🍱 Collect from Chef — Delivery Ready (${updated.order_number})`,
-          message: `Order #${updated.order_number} is cooked${cookTimeMins ? ` (chef took ${cookTimeMins} min)` : ''} and packed. Go to the chef counter, collect it now, and keep it at the counter for rider pickup.${updated.customer_name ? ` Customer: ${updated.customer_name}.` : ''} Items: ${itemLines || '—'}. Total: ₹${updated.total}${collectCash ? ' (Cash on Delivery)' : ''}.`,
+          message: `Order #${updated.order_number} is cooked${cookTimeMins ? ` (chef took ${cookTimeMins} min)` : ''} and packed. Collect it from the chef, tap 🏪 At Counter on the order, then tap 🚗 Dispatch to send it to riders.${updated.customer_name ? ` Customer: ${updated.customer_name}.` : ''} Items: ${itemLines || '—'}. Total: ₹${updated.total}${collectCash ? ' (Cash on Delivery)' : ''}.`,
         })));
-        // Riders: order is cooked and packed — handover from the counter is next.
+        // Riders: order is packed — it opens to them in the Available tab only
+        // after the counter dispatches it.
         const riders = await prisma.user.findMany({ where: { role: { in: ['delivery', 'rider'] }, is_active: true }, select: { id: true } });
         await notifyMany(riders.map(u => ({
-          user_id: u.id, type: 'delivery', title: `🍱 Order Cooked — Counter Handover Next (${updated.order_number})`,
-          message: `Order #${updated.order_number} is cooked and packed. The counter is collecting it from the chef — once it is handed over at the counter, collect it and tap Picked Up in Rider Hub to start the delivery.${collectCash ? ` Collect ₹${updated.total} cash from the customer on delivery.` : ''}`,
+          user_id: u.id, type: 'delivery', title: `🍱 Order Cooked — Waiting for Counter Dispatch (${updated.order_number})`,
+          message: `Order #${updated.order_number} is cooked and packed at the counter. It will appear in your Available tab as soon as the counter dispatches it — accept it then.${collectCash ? ` Collect ₹${updated.total} cash from the customer on delivery.` : ''}`,
           data: { event: 'counter_ready', order_id: updated.id, delivery_id: deliveryRecord?.id },
         })));
       } else if (isTakeaway) {
@@ -2256,6 +2253,18 @@ router.patch('/:id/status', protect, requireCheckIn, async (req, res, next) => {
           console.error('[Orders] The takeaway-ready WhatsApp message was not sent:', err?.message || err);
         });
       }
+    }
+
+    // ── Notify when the packed delivery order is marked AT COUNTER — dispatch next ──
+    if (status === 'at_counter' && updated.order_type === 'delivery') {
+      const managers = await prisma.user.findMany({ where: { role: { in: ['owner', 'manager'] }, is_active: true }, select: { id: true } });
+      const counterIds = await findDeliveryWaiterIds();
+      const recipientIds = [...new Set([...managers.map(u => u.id), ...counterIds])];
+      await notifyMany(recipientIds.map(id => ({
+        user_id: id, type: 'order_ready',
+        title: `🏪 Packed Order at Counter — Dispatch Now (${updated.order_number})`,
+        message: `Order #${updated.order_number} is packed and AT the counter. Tap 🚗 Dispatch on the order to send it to riders — the pickup OTP becomes available as soon as it is dispatched.${updated.customer_name ? ` Customer: ${updated.customer_name}.` : ''}`,
+      })));
     }
 
     // ── Mark table available only when order is PAID or CANCELLED (not served) ──

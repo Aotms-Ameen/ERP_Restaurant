@@ -516,8 +516,8 @@ const DeliveryCard = ({ delivery, onAccept, onSkip, onPickup, onTransit, onDeliv
           <div className="flex items-start gap-2 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2.5">
             <AlertTriangle size={13} className="text-amber-500 mt-0.5 flex-shrink-0" />
             <div>
-              <p className="text-xs text-amber-800 font-bold">Waiting for Counter Handover</p>
-              <p className="text-[10px] text-amber-700 mt-0.5 leading-relaxed">The chef is preparing this order. Once it is cooked, the counter collects it from the chef and hands it over — you'll get a WhatsApp when it is ready to collect.</p>
+              <p className="text-xs text-amber-800 font-bold">Waiting for Counter Dispatch</p>
+              <p className="text-[10px] text-amber-700 mt-0.5 leading-relaxed">The counter has not dispatched this order yet. Once the packed order is dispatched to riders, collect it at the counter with the 4-digit pickup OTP.</p>
             </div>
           </div>
         )}
@@ -525,8 +525,8 @@ const DeliveryCard = ({ delivery, onAccept, onSkip, onPickup, onTransit, onDeliv
           <div className="flex items-start gap-2 bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2.5">
             <CheckCircle size={13} className="text-emerald-600 mt-0.5 flex-shrink-0" />
             <div>
-              <p className="text-xs text-emerald-800 font-bold">Ready at the counter! Collect now 🏍️</p>
-              <p className="text-[10px] text-emerald-700 mt-0.5 leading-relaxed">The counter has collected the packed order from the chef. Collect it and tap Mark Picked Up — the customer will get the "order started" WhatsApp with your live map link.</p>
+              <p className="text-xs text-emerald-800 font-bold">Dispatched! Collect from the counter 🏍️</p>
+              <p className="text-[10px] text-emerald-700 mt-0.5 leading-relaxed">Ask counter staff for the 4-digit pickup OTP, tap Mark Picked Up and enter it. The customer will then get the "order started" WhatsApp with your live map link.</p>
             </div>
           </div>
         )}
@@ -883,15 +883,19 @@ export default function DeliveryDashboard() {
   };
 
   const handlePickup = async (id) => {
+    // Counter staff show a 4-digit pickup OTP on the counter screen — the rider
+    // must enter it here so the backend verifies the counter handover.
+    const otp = (window.prompt('Enter the 4-digit pickup OTP shown by counter staff') || '').trim();
+    if (!otp) return;
     setActLoading(true);
     try {
       // Push the current GPS fix first so the customer's "order started"
       // WhatsApp already includes the rider's live location.
       await pushCurrentLocation(id);
-      await deliveryAPI.updateStatus(id, 'picked_up');
-      showFlash('📦 Picked up! Customer got a WhatsApp with your live location.', 'success');
+      await deliveryAPI.updateStatus(id, 'picked_up', '', { pickup_otp: otp });
+      showFlash('📦 Pickup OTP verified — picked up! Customer got a WhatsApp with your live location.', 'success');
       await loadAll();
-    } catch (e) { showFlash(e.message || 'Cannot pick up yet — manager must dispatch first!', 'error'); }
+    } catch (e) { showFlash(e.message || 'Cannot pick up yet — check the pickup OTP with counter staff.', 'error'); }
     finally { setActLoading(false); }
   };
 
@@ -913,6 +917,16 @@ export default function DeliveryDashboard() {
     setActLoading(true);
     try {
       await deliveryAPI.updateStatus(id, 'delivered', '', { delivery_otp: otp });
+      // Correct customer OTP completes the whole delivery — close the trip as paid too.
+      try {
+        await deliveryAPI.updateStatus(id, 'paid');
+        showFlash('🎉 Delivery OTP verified — delivery completed! Thank-you & review request sent to the customer.', 'success');
+        await loadAll();
+        setTab('done');
+        return;
+      } catch {
+        // Payment closing failed — fall back to the Paid button on the card.
+      }
       showFlash('🎉 Delivered! Thank-you & review request sent to the customer on WhatsApp.', 'success');
       await loadAll();
       setTab('active'); // Stay on active tab so rider can see the Paid button
@@ -1075,7 +1089,7 @@ export default function DeliveryDashboard() {
                 <motion.div key="empty" initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="text-center py-24">
                   <div className="w-20 h-20 bg-white border border-slate-200 shadow-sm rounded-full flex items-center justify-center mx-auto mb-4 text-4xl">📭</div>
                   <p className="text-slate-600 font-bold text-sm">No available deliveries</p>
-                  <p className="text-slate-400 text-xs mt-1">Orders accepted by the chef appear here — accept to reserve one</p>
+                  <p className="text-slate-400 text-xs mt-1">Orders dispatched by the counter appear here — accept to reserve one</p>
                 </motion.div>
               ) : available.map(d => (
                 <DeliveryCard key={d._id} delivery={d} onAccept={handleAccept} onSkip={handleSkip}
@@ -1210,12 +1224,12 @@ export default function DeliveryDashboard() {
                 <p className="text-xs font-black uppercase tracking-widest text-slate-500 mb-4">How Delivery Works</p>
                 <div className="space-y-3">
                   {[
-                    { icon: '👨‍🍳', step: 'Chef accepts & sets cook time', desc: 'You get a WhatsApp with the order details and an Accept link' },
-                    { icon: '✋', step: 'Accept from the notification',  desc: 'Tap the link or accept in Available — the order is reserved for you' },
-                    { icon: '🍱', step: 'Chef finishes, counter collects', desc: 'Counter collects the packed order from the chef, then you get a WhatsApp to collect it' },
-                    { icon: '📦', step: 'Mark Picked Up',                 desc: 'Customer gets the "order started" WhatsApp with your live map tracking link' },
+                    { icon: '👨‍🍳', step: 'Chef accepts & cooks the order', desc: 'Kitchen prepares your order — riders are alerted only when the counter dispatches' },
+                    { icon: '🏪', step: 'Counter marks AT Counter & dispatches', desc: 'Order appears in Available — accept it to reserve it for yourself' },
+                    { icon: '🔐', step: 'Pickup from counter with OTP',      desc: 'Mark Picked Up and enter the 4-digit pickup OTP shown by counter staff' },
+                    { icon: '🗺️', step: 'Navigate to the customer',         desc: 'Tap Directions for maps — customer gets the "order started" WhatsApp with live tracking' },
                     { icon: '🛵', step: 'Mark "On the Way"',             desc: 'Your GPS keeps updating for the customer & manager' },
-                    { icon: '🏠', step: 'Mark Delivered',                 desc: 'Customer gets a thank-you & review request on WhatsApp' },
+                    { icon: '🏠', step: 'Customer OTP completes the delivery', desc: 'Enter the OTP the customer received on WhatsApp — correct OTP completes the delivery' },
                   ].map((s, i) => (
                     <div key={i} className="flex items-start gap-3">
                       <div className="w-8 h-8 bg-slate-50 border border-slate-200 rounded-xl flex items-center justify-center text-base flex-shrink-0">{s.icon}</div>

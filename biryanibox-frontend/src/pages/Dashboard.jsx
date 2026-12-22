@@ -48,6 +48,7 @@ const STATUS_COLORS = {
   awaiting_payment:  'bg-slate-100 text-slate-700 border-slate-300',
   start_cooking:     'bg-orange-50 text-orange-700 border-orange-200',
   completed_cooking: 'bg-blue-50 text-blue-700 border-blue-200',
+  at_counter:        'bg-cyan-50 text-cyan-700 border-cyan-200',
   dispatched:        'bg-indigo-50 text-indigo-700 border-indigo-200',
   delivered:         'bg-teal-50 text-teal-700 border-teal-200',
   served:            'bg-emerald-50 text-emerald-700 border-emerald-200',
@@ -61,6 +62,7 @@ const STATUS_LABELS = {
   awaiting_payment:  '💳 Awaiting Payment',
   start_cooking:     'Cooking',
   completed_cooking: 'Ready',
+  at_counter:        '🏪 At Counter',
   dispatched:        '🚗 Dispatched',
   delivered:         '🏠 Delivered',
   served:            'Served',
@@ -1386,12 +1388,14 @@ const OrderTable = ({ orders, user, onStatusUpdate, onConfirmOrder, onDelete, st
     const isPickup   = ['pickup', 'takeaway'].includes(order.order_type);
 
     if (isDelivery) {
-      // After cooking done the manager dispatches from the counter; the rider
-      // accepts, picks up, delivers and completes the order in Rider Hub.
+      // After cooking done the counter marks AT Counter, then dispatches to
+      // riders; the rider accepts, verifies the pickup OTP, delivers and
+      // completes the order in Rider Hub.
       const map = {
         pending:           'start_cooking',
         start_cooking:     'completed_cooking',
-        completed_cooking: 'dispatched',
+        completed_cooking: 'at_counter',
+        at_counter:        'dispatched',
       };
       return map[order.status] || null;
     }
@@ -1433,8 +1437,8 @@ const OrderTable = ({ orders, user, onStatusUpdate, onConfirmOrder, onDelete, st
     if (user.role === 'chef') return chefStatuses.includes(next);
     if (user.role === 'waiter') {
       if (isDeliveryWaiter) {
-        // Delivery waiter: ONLY dispatch + paid actions — chef handles cooking
-        if (isDelivery) return ['dispatched'].includes(next); // delivery orders: dispatch only (rider marks paid)
+        // Delivery waiter: AT Counter + Dispatch — chef handles cooking, rider completes
+        if (isDelivery) return ['at_counter', 'dispatched'].includes(next); // delivery orders: at counter → dispatch only
         if (isPickup)   return ['dispatched', 'paid'].includes(next); // pickup: at counter + completed
         return false;
       }
@@ -1442,9 +1446,9 @@ const OrderTable = ({ orders, user, onStatusUpdate, onConfirmOrder, onDelete, st
       return waiterStatuses.includes(next);
     }
     if (['manager', 'owner'].includes(user.role)) {
-      // For delivery orders: managers/owners only dispatch; the rider delivers
-      // and completes the order in Rider Hub.
-      if (isDelivery) return ['dispatched'].includes(next);
+      // For delivery orders: managers/owners only mark AT Counter and dispatch;
+      // the rider delivers and completes the order in Rider Hub.
+      if (isDelivery) return ['at_counter', 'dispatched'].includes(next);
       return managerStatuses.includes(next);
     }
     return false;
@@ -1456,6 +1460,7 @@ const OrderTable = ({ orders, user, onStatusUpdate, onConfirmOrder, onDelete, st
     if (!next) return '';
     const isDelivery = order.order_type === 'delivery';
     const isPickup   = ['pickup', 'takeaway'].includes(order.order_type);
+    if (next === 'at_counter' && isDelivery) return '🏪 At Counter';
     if (next === 'dispatched' && isDelivery) return '🚗 Dispatch';
     if (next === 'dispatched' && isPickup)   return '🏪 At Counter';
     if (next === 'paid' && isDelivery)       return '💰 Mark Collected';
@@ -1468,6 +1473,7 @@ const OrderTable = ({ orders, user, onStatusUpdate, onConfirmOrder, onDelete, st
     if (nextSt === 'served') return 'Serving…';
     if (nextSt === 'paid') return 'Marking Paid…';
     if (nextSt === 'dispatched') return 'Updating…';
+    if (nextSt === 'at_counter') return 'Saving…';
     if (nextSt === 'start_cooking') return 'Starting…';
     if (nextSt === 'completed_cooking') return 'Saving…';
     return 'Updating…';
@@ -1724,7 +1730,7 @@ const OrderTable = ({ orders, user, onStatusUpdate, onConfirmOrder, onDelete, st
                         );
                       }
                       const handedOver = ['picked_up', 'in_transit', 'delivered', 'paid', 'failed', 'cancelled'].includes(String(dv.status || ''));
-                      const ready = ['completed_cooking', 'dispatched'].includes(ord.status);
+                      const ready = ord.status === 'dispatched' || !!dv.waiter_dispatched;
                       if (!dvId || handedOver || !ready) return null;
                       return (
                         <button onClick={() => setOtpTarget({ deliveryId: dvId, orderNumber: ord.order_number })}
@@ -1818,6 +1824,7 @@ const OrderTable = ({ orders, user, onStatusUpdate, onConfirmOrder, onDelete, st
                       }
                       // Color the button based on next status and order type
                       const btnClass = (() => {
+                        if (nextSt === 'at_counter') return 'bg-cyan-50 text-cyan-700 border border-cyan-200 hover:bg-cyan-600 hover:text-white';
                         if (nextSt === 'dispatched') return 'bg-blue-50 text-blue-700 border border-blue-200 hover:bg-blue-600 hover:text-white';
                         if (nextSt === 'served')     return 'bg-green-50 text-green-700 border border-green-200 hover:bg-green-600 hover:text-white';
                         if (nextSt === 'paid' && isDelivery) return 'bg-amber-50 text-amber-700 border border-amber-200 hover:bg-amber-500 hover:text-white';
@@ -8433,7 +8440,7 @@ const OrderBookingPanel = ({ orders, user, updateOrderStatus, confirmOrder, dele
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
-          {['all', 'pending_confirmation', 'pending', 'start_cooking', 'completed_cooking', 'served', 'paid', 'cancelled'].map(s => (
+          {['all', 'pending_confirmation', 'pending', 'start_cooking', 'completed_cooking', 'at_counter', 'dispatched', 'served', 'paid', 'cancelled'].map(s => (
             <button key={s} onClick={() => setFilterStatus(s)}
               className={`gl-chip gl-chip--interactive ${filterStatus === s ? 'is-active' : ''}`}>
               {s === 'pending_confirmation' ? `Confirm${pendingConfirmCount > 0 ? ` (${pendingConfirmCount})` : ''}` : (STATUS_LABELS[s] || s)}
@@ -8454,7 +8461,7 @@ const OrderBookingPanel = ({ orders, user, updateOrderStatus, confirmOrder, dele
             </p>
             <p className="gl-muted" style={{ fontSize: 10, marginTop: 2 }}>
               {isDeliveryWaiter
-                ? 'Delivery orders: Start → Done → Dispatch → Paid. Pickup/Takeaway orders: Start → Done → At Counter → Mark Collected.'
+                ? 'Delivery orders: Start → Done → AT Counter → Dispatch → Paid. Pickup/Takeaway orders: Start → Done → At Counter → Mark Collected.'
                 : `You see and manage orders for your assigned tables only. Flow: Serve → Generate Bill → Bill Paid. Buttons on other-zone tables are locked.`}
             </p>
           </div>
@@ -10001,14 +10008,14 @@ const RidersPanel = ({ currentUserRole }) => {
   const pendingPickups    = deliveries.filter(d => d.status === 'pending' && ['pickup','takeaway'].includes(d.order_id?.order_type));
   const activeDeliveries  = deliveries.filter(d => ['assigned','picked_up','in_transit'].includes(d.status));
   const totalEarnings     = deliveries.filter(d => d.status === 'delivered').reduce((s, d) => s + (d.delivery_fee || 0), 0);
-  // Delivery orders the chef marked done at the counter and the manager hasn't
-  // dispatched yet. The delivery row is created at cooking-done (may be unassigned)
-  // — dispatch opens it to riders, who then accept and pick up.
+  // Delivery orders the counter marked AT Counter and hasn't dispatched yet.
+  // The delivery row is created at cooking-done (may be unassigned) — dispatch
+  // opens it to riders and issues the pickup OTP, then riders accept and pick up.
   const awaitingDispatch  = deliveries.filter(d =>
     !d.waiter_dispatched &&
     ['pending', 'assigned'].includes(d.status) &&
     d.order_id?.order_type === 'delivery' &&
-    d.order_id?.status === 'completed_cooking'
+    d.order_id?.status === 'at_counter'
   );
   // Dispatched by the manager, now waiting for a rider to accept.
   const pendingDeliveries = deliveries.filter(d =>
@@ -10096,13 +10103,19 @@ const RidersPanel = ({ currentUserRole }) => {
                     )}
                   </div>
                   <p className="gl-muted truncate" style={{ fontSize: 11 }}>{d.delivery_address || d.order_id?.delivery_address}</p>
-                  <p style={{ fontSize: 10, fontWeight: 700, color: '#1d4ed8' }}>Rider: {d.driver_id?.name || 'Unassigned'} · Ready at counter — dispatch to riders</p>
+                  <p style={{ fontSize: 10, fontWeight: 700, color: '#1d4ed8' }}>Rider: {d.driver_id?.name || 'Unassigned'} · Packed order is AT COUNTER — dispatch to riders</p>
                   {isCod && (
                     <p style={{ fontSize: 10, fontWeight: 800, color: '#b45309', marginTop: 2 }}>⚠ Rider must collect ₹{(d.order_id?.total || 0).toFixed(2)} cash on delivery</p>
                   )}
                 </div>
                 <button onClick={async () => {
-                  try { await deliveryAPI.dispatch(d._id); flash('Order dispatched! Riders can now accept and pick up.'); load(); await loadOrders(); }
+                  try {
+                    const res = await deliveryAPI.dispatch(d._id);
+                    const otp = res?.data?.pickup_otp;
+                    flash(res?.message || `Order dispatched!${otp ? ` Pickup OTP: ${otp}.` : ''}`);
+                    setOtpTarget({ deliveryId: d._id || d.id, orderNumber: d.order_id?.order_number });
+                    load(); await loadOrders();
+                  }
                   catch (err) { flash(err.message || 'Failed to dispatch', 'error'); }
                 }} className="gl-btn gl-btn-sm" style={{ background: '#2563eb', borderColor: '#2563eb', color: '#fff' }}>
                   <Truck size={12} /> Dispatch order
@@ -10138,6 +10151,10 @@ const RidersPanel = ({ currentUserRole }) => {
                 </div>
                 <div className="flex items-center gap-3 shrink-0">
                   <span className="gl-muted" style={{ fontSize: 11 }}>{d.customer_name}</span>
+                  <button onClick={() => setOtpTarget({ deliveryId: d._id || d.id, orderNumber: d.order_id?.order_number })}
+                    className="gl-btn gl-btn-sm" style={{ background: '#b45309', borderColor: '#b45309', color: '#fff' }}>
+                    <Shield size={12} /> Pickup OTP
+                  </button>
                   <span className="gl-badge gl-badge--warning">Waiting for rider</span>
                 </div>
               </div>
@@ -11869,7 +11886,7 @@ const navigate = useNavigate();
   // waiter/manager/owner can do served / paid / dispatched
   const updateOrderStatus = useCallback(async (id, status, extra = null) => {
     const CHEF_OK    = ['start_cooking', 'completed_cooking'];
-    const WAITER_OK = ['start_cooking', 'completed_cooking', 'dispatched', 'served', 'paid', 'cancelled'];
+    const WAITER_OK = ['start_cooking', 'completed_cooking', 'at_counter', 'dispatched', 'served', 'paid', 'cancelled'];
     if (user.role === 'chef'    && !CHEF_OK.includes(status))    return;
     if (user.role === 'waiter' && !WAITER_OK.includes(status)) return;
 

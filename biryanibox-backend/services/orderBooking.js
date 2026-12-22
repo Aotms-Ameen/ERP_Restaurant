@@ -1800,8 +1800,8 @@ const notifyRidersOnDispatch = async ({ order, delivery = null, rider = null } =
   const lines = [
     `📦 *Order #${orderNumber} is ready at the counter*`,
     rider
-      ? 'The packed order has been handed over at the counter. Collect it now and tap *Picked Up* in Rider Hub to start the delivery.'
-      : 'The packed order has been handed over at the counter. Accept it in Rider Hub and collect it now.',
+      ? 'The packed order has been dispatched to you. Collect it from the counter with the 4-digit pickup OTP, then tap *Picked Up* in Rider Hub to start the delivery.'
+      : 'The packed order has been dispatched to riders. Accept it in Rider Hub, collect it from the counter with the 4-digit pickup OTP shown there, and mark Picked Up.',
     '',
     `👉 *Open Rider Hub:* ${pickupUrl}`,
   ];

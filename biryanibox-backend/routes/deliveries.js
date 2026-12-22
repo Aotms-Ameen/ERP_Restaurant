@@ -213,6 +213,16 @@ const expireStaleRequests = async (now = new Date()) => {
   return markExpired(stale.map((row) => row.id), now);
 };
 
+// Pending requests never expire for riders anymore. Strip any legacy countdown
+// stamps so the app never renders 00:00 or drops the card when it hits zero.
+const clearLegacyExpiry = async () => prisma.delivery.updateMany({
+  where: {
+    status: 'pending',
+    OR: [{ expires_at: { not: null } }, { expired_at: { not: null } }],
+  },
+  data: { expires_at: null, expired_at: null },
+});
+
 // Rider position for the pickup-distance estimate: explicit query coords first,
 // then the rider's last known delivery GPS ping.
 const riderOrigin = async (req) => {
@@ -229,7 +239,8 @@ const riderOrigin = async (req) => {
 
 // Adds the request-card fields the rider app renders: restaurant pickup info,
 // pickup/delivery distances, ETA, payment summary and the expiry countdown.
-const decorate = (row, { now = new Date(), origin = null } = {}) => {
+// Rider payloads pass showExpiry: false — open requests have no countdown.
+const decorate = (row, { now = new Date(), origin = null, showExpiry = true } = {}) => {
   if (!row || typeof row !== 'object') return row;
   const order = row.order || row.order_id || null;
   const rawKm = row.distance_km;
@@ -240,7 +251,7 @@ const decorate = (row, { now = new Date(), origin = null } = {}) => {
   const etaMins = Number.isFinite(Number(row.estimated_mins)) && Number(row.estimated_mins) > 0
     ? Math.round(Number(row.estimated_mins))
     : (deliveryKm !== null ? Math.max(1, Math.ceil(deliveryKm * 3 + 8)) : null);
-  const expiresAt = row.expires_at ? new Date(row.expires_at) : null;
+  const expiresAt = showExpiry && row.expires_at ? new Date(row.expires_at) : null;
   const secondsToExpiry = expiresAt
     ? Math.max(0, Math.ceil((expiresAt.getTime() - now.getTime()) / 1000))
     : null;
@@ -360,17 +371,20 @@ router.get('/reverse-geocode', optionalProtect, async (req, res) => {
 router.get('/available', protect, async (req, res, next) => {
   try {
     const now = new Date();
-    await expireStaleRequests(now);
+    const isRider = req.user.role === 'delivery';
 
     const where = { status: 'pending' };
-    if (req.user.role === 'delivery') {
+    if (isRider) {
       // Riders see every open delivery order from placement until it is
-      // claimed or cancelled — no expiry window and no dispatch gate.
+      // claimed or cancelled — no expiry window and no dispatch gate. Legacy
+      // countdown stamps are cleared so cards stay put and show no timer.
+      await clearLegacyExpiry();
       // Mongo: rejected_by: { $nin: [userId] }
       where.NOT = { rejected_by: { has: req.user.id } };
       where.OR = OPEN_REQUEST_OR;
     } else {
       // Staff listings keep the legacy expiry filters.
+      await expireStaleRequests(now);
       where.expired_at = null;
       where.AND = [expiryFilter(now)];
     }
@@ -379,8 +393,8 @@ router.get('/available', protect, async (req, res, next) => {
       include: { order: ORDER_SUMMARY },
       orderBy: { order_placed_at: 'asc' },
     });
-    const origin = req.user.role === 'delivery' ? await riderOrigin(req) : null;
-    const data = shape(items).map((row) => decorate(row, { now, origin }));
+    const origin = isRider ? await riderOrigin(req) : null;
+    const data = shape(items).map((row) => decorate(row, { now, origin, showExpiry: !isRider }));
     res.json({
       success: true,
       count: data.length,
@@ -400,10 +414,10 @@ router.get('/completed', protect, async (req, res, next) => {
     if (req.user.role === 'delivery') where.driver_id = req.user.id;
     const items = await prisma.delivery.findMany({
       where,
-      include: { order: { select: { id: true, order_number: true, total: true } }, driver: { select: { id: true, name: true } } },
+      include: { order: { select: { id: true, order_number: true, total: true, status: true } }, driver: { select: { id: true, name: true } } },
       orderBy: { updatedAt: 'desc' },
     });
-    res.json({ success: true, data: shape(items).map((row) => decorate(row, { now })) });
+    res.json({ success: true, data: shape(items).map((row) => decorate(row, { now, showExpiry: false })) });
   } catch (err) { next(err); }
 });
 
@@ -417,10 +431,14 @@ router.get('/my-active', protect, async (req, res, next) => {
         status: { in: ['assigned', 'picked_up', 'in_transit', 'delivered'] },
       },
       include: { order: ORDER_SUMMARY },
+      // Always the trip the rider touched last: accepting and every step along
+      // the way bumps updatedAt, so the current delivery never gets replaced
+      // by an older row.
+      orderBy: { updatedAt: 'desc' },
     });
     if (!item) return res.json({ success: true, data: null });
     const origin = await riderOrigin(req);
-    res.json({ success: true, data: decorate(shape(item)[0], { now, origin }) });
+    res.json({ success: true, data: decorate(shape(item)[0], { now, origin, showExpiry: false }) });
   } catch (err) { next(err); }
 });
 
@@ -1059,7 +1077,6 @@ router.get('/dashboard-summary', protect, authorize('delivery'), async (req, res
   try {
     const riderId = req.user.id;
     const now = new Date();
-    await expireStaleRequests(now);
     const today = new Date(now); today.setHours(0, 0, 0, 0);
     const weekStart = new Date(today); weekStart.setDate(weekStart.getDate() - 6);
     const monthStart = new Date(today); monthStart.setDate(monthStart.getDate() - 29);
@@ -1915,6 +1932,23 @@ router.post('/:id/accept', protect, authorize('delivery'), async (req, res, next
         success: false,
         message: 'This delivery request has expired. Please pick another request.',
         code: 'request_expired',
+      });
+    }
+
+    // A rider works one trip at a time — otherwise the previous trip would be
+    // stranded on the server and later surface as a ghost Active delivery.
+    const existingActive = await prisma.delivery.findFirst({
+      where: {
+        driver_id: req.user.id,
+        status: { in: ['assigned', 'picked_up', 'in_transit', 'delivered'] },
+      },
+      select: { id: true },
+    });
+    if (existingActive) {
+      return res.status(409).json({
+        success: false,
+        message: 'You already have an active delivery. Complete it before accepting another order.',
+        code: 'active_delivery_exists',
       });
     }
 

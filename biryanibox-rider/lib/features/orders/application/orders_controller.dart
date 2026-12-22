@@ -111,25 +111,21 @@ class OrdersController extends Notifier<OrdersState> {
     );
   }
 
-  /// One-second countdown tick: decrements the server-provided expiry on every
-  /// open request and drops cards whose window has closed.
+  /// One-second countdown tick: decrements the server-provided expiry on open
+  /// requests. Cards are never removed here — an open request stays on the
+  /// list until the rider claims/skips it or the server stops sending it.
   void tick() {
     if (state.available.isEmpty) return;
     bool changed = false;
     final List<RiderDelivery> updated = <RiderDelivery>[];
     for (final RiderDelivery delivery in state.available) {
       final int? remaining = delivery.secondsToExpiry;
-      if (remaining == null) {
+      if (remaining == null || remaining <= 0) {
         updated.add(delivery);
         continue;
       }
       changed = true;
-      final int next = remaining - 1;
-      if (next > 0) {
-        updated.add(delivery.copyWith(secondsToExpiry: next));
-      }
-      // next <= 0: the request window closed. The server stamps `expired_at`
-      // on the next fetch, so the card is simply dropped here.
+      updated.add(delivery.copyWith(secondsToExpiry: remaining - 1));
     }
     if (!changed) return;
     state = state.copyWith(available: updated);

@@ -69,6 +69,16 @@ class OrdersRepository {
       }
       return RiderDelivery.fromJson(data);
     } on DioException catch (err) {
+      // Keep the server's code so the UI does not drop the card when the
+      // rejection is only because the rider is still on another trip.
+      final Map<String, dynamic>? body = asJsonMap(err.response?.data);
+      if (body?['code'] == 'active_delivery_exists') {
+        throw AppException(
+          body?['message']?.toString() ??
+              'Complete your active delivery before accepting another order.',
+          code: 'active_delivery_exists',
+        );
+      }
       throw mapDioError(err);
     }
   }

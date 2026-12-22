@@ -128,9 +128,11 @@ class _OrdersScreenState extends ConsumerState<OrdersScreen> {
         ..hideCurrentSnackBar()
         ..showSnackBar(
           const SnackBar(
-            content: Text('Delivery accepted. Open it and collect from the counter with the pickup OTP.'),
+            content: Text('Delivery accepted. Collect from the counter with the pickup OTP.'),
           ),
         );
+      // Take the rider straight to the next step: pickup at the counter.
+      context.push('${AppRoutes.pickup}?id=${delivery.id}');
     } on AppException catch (err) {
       if (!mounted) return;
       messenger
@@ -288,7 +290,7 @@ class _OrdersScreenState extends ConsumerState<OrdersScreen> {
       return _RefreshableEmpty(
         icon: Icons.inbox_rounded,
         title: 'No available requests',
-        message: 'Orders dispatched by the counter appear here. Accept one to reserve it for yourself.',
+        message: 'New delivery orders appear here as soon as they are placed. Accept one to reserve it for yourself.',
         onRefresh: _refresh,
       );
     }

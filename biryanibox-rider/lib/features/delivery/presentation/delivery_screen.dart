@@ -137,7 +137,7 @@ class _DeliveryScreenState extends ConsumerState<DeliveryScreen> {
         if (!mounted) return;
         ref.read(ordersControllerProvider.notifier).clearActive();
         _snack('Delivery OTP verified — delivery completed!');
-        context.go('${AppRoutes.orders}?tab=active');
+        context.go('${AppRoutes.orders}?tab=history');
         return;
       } catch (_) {
         if (!mounted) return;
@@ -229,7 +229,7 @@ class _DeliveryScreenState extends ConsumerState<DeliveryScreen> {
       if (!mounted) return;
       ref.read(ordersControllerProvider.notifier).clearActive();
       _snack('Payment collected. Order complete — great job!');
-      context.go('${AppRoutes.orders}?tab=active');
+      context.go('${AppRoutes.orders}?tab=history');
     } on AppException catch (err) {
       _snack(err.message);
     } catch (_) {

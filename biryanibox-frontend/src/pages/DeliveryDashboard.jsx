@@ -1089,7 +1089,7 @@ export default function DeliveryDashboard() {
                 <motion.div key="empty" initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="text-center py-24">
                   <div className="w-20 h-20 bg-white border border-slate-200 shadow-sm rounded-full flex items-center justify-center mx-auto mb-4 text-4xl">📭</div>
                   <p className="text-slate-600 font-bold text-sm">No available deliveries</p>
-                  <p className="text-slate-400 text-xs mt-1">Orders dispatched by the counter appear here — accept to reserve one</p>
+                  <p className="text-slate-400 text-xs mt-1">New delivery orders appear here as soon as they are placed — accept to reserve one</p>
                 </motion.div>
               ) : available.map(d => (
                 <DeliveryCard key={d._id} delivery={d} onAccept={handleAccept} onSkip={handleSkip}

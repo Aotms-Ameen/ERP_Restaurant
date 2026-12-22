@@ -16,6 +16,7 @@ const {
 const { withId } = require('../utils/serialize');
 const { notifyMany } = require('../utils/notify');
 const supabaseMfa = require('../services/supabaseMfa');
+const supabaseOtp = require('../services/supabaseOtp');
 
 // ─── Roles ────────────────────────────────────────────────────────────────────
 // Roles the rest of the API actually authorizes (see middleware/auth.js and the
@@ -210,7 +211,42 @@ const sendEmail = async ({ to, subject, html }) => {
   throw new Error(failures.join(' | '));
 };
 
+// OTPs go through Supabase Auth first: the project's custom SMTP delivers the
+// email and Supabase itself owns the code. The providers below only run as a
+// fallback when Supabase is unconfigured or refuses the request, in which case
+// the locally generated code stored on the user row is the one that verifies.
+const sendOTPEmailViaSupabase = async (email, name) => {
+  if (!supabaseOtp.isConfigured) return false;
+  try {
+    await withEmailTimeout(supabaseOtp.sendOtp({ email, name }), 'supabase');
+    console.log(`[Email] OTP sent to ${email} via supabase`);
+    return true;
+  } catch (err) {
+    console.warn(`[Email] supabase delivery failed: ${err.message}`);
+    if (err.code === 'OTP_COOLDOWN') throw err;
+    return false;
+  }
+};
+
+// Answers the Supabase user id when Supabase accepts the code, or null when
+// Supabase is not configured or rejected it (wrong, expired or offline) so the
+// caller falls back to the locally stored code.
+const verifySupabaseOtp = async (email, otp) => {
+  if (!supabaseOtp.isConfigured) return null;
+  try {
+    return await withEmailTimeout(
+      supabaseOtp.verifyOtp({ email, token: String(otp).trim() }),
+      'supabase-verify',
+    );
+  } catch (err) {
+    console.warn(`[Email] supabase OTP verification failed: ${err.message}`);
+    return null;
+  }
+};
+
 const sendOTPEmail = async (email, otp, name, subject = 'Your Biryani Box OTP Code') => {
+  if (await sendOTPEmailViaSupabase(email, name)) return;
+
   const result = await sendEmail({
     to: email,
     subject,
@@ -288,6 +324,9 @@ router.post('/send-otp', async (req, res, next) => {
       await sendOTPEmail(normalizedEmail, otp.otp_code, fullName);
     } catch (mailErr) {
       console.error('[Email] OTP delivery failed:', mailErr.message);
+      if (mailErr.code === 'OTP_COOLDOWN') {
+        return res.status(429).json({ success: false, message: mailErr.message });
+      }
       return res.status(502).json({
         success: false,
         message: 'Could not send the verification email. Please try again in a moment.',
@@ -320,11 +359,13 @@ router.post('/verify-otp', async (req, res, next) => {
     if (pending.is_verified) {
       return res.status(409).json({ success: false, message: 'Email already registered. Please sign in instead.' });
     }
-    if (!pending.otp_code || !safeEqual(pending.otp_code, String(otp).trim())) {
-      return res.status(400).json({ success: false, message: 'Invalid OTP' });
-    }
-    if (isExpired(pending.otp_expires)) {
-      return res.status(400).json({ success: false, message: 'OTP expired. Request a new one.' });
+    if (!(await verifySupabaseOtp(normalizedEmail, otp))) {
+      if (!pending.otp_code || !safeEqual(pending.otp_code, String(otp).trim())) {
+        return res.status(400).json({ success: false, message: 'Invalid OTP' });
+      }
+      if (isExpired(pending.otp_expires)) {
+        return res.status(400).json({ success: false, message: 'OTP expired. Request a new one.' });
+      }
     }
 
     const fullName = (name || `${first_name || ''} ${last_name || ''}`.trim()) || pending.name;
@@ -529,6 +570,9 @@ router.post('/register-request/send-otp', async (req, res, next) => {
       await sendOTPEmail(normalizedEmail, otp.otp_code, fullName || existing?.name || 'there', 'Verify your email — Biryani Box');
     } catch (mailErr) {
       console.error('[Email] Signup OTP delivery failed:', mailErr.message);
+      if (mailErr.code === 'OTP_COOLDOWN') {
+        return res.status(429).json({ success: false, message: mailErr.message });
+      }
       return res.status(502).json({
         success: false,
         message: 'Could not send the verification email. Please try again in a moment.',
@@ -563,11 +607,13 @@ router.post('/register-request/verify-otp', async (req, res, next) => {
     if (pending.is_verified) {
       return res.status(400).json({ success: false, message: 'Invalid OTP' });
     }
-    if (!pending.otp_code || !safeEqual(pending.otp_code, String(otp).trim())) {
-      return res.status(400).json({ success: false, message: 'Invalid OTP' });
-    }
-    if (isExpired(pending.otp_expires)) {
-      return res.status(400).json({ success: false, message: 'OTP expired. Request a new one.' });
+    if (!(await verifySupabaseOtp(normalizedEmail, otp))) {
+      if (!pending.otp_code || !safeEqual(pending.otp_code, String(otp).trim())) {
+        return res.status(400).json({ success: false, message: 'Invalid OTP' });
+      }
+      if (isExpired(pending.otp_expires)) {
+        return res.status(400).json({ success: false, message: 'OTP expired. Request a new one.' });
+      }
     }
 
     await prisma.user.update({
@@ -1253,6 +1299,9 @@ router.post('/forgot-password-otp', async (req, res, next) => {
       await sendOTPEmail(normalizedEmail, otp.otp_code, user.name, 'Reset Your Biryani Box Password');
     } catch (mailErr) {
       console.error('[Email] Reset OTP delivery failed:', mailErr.message);
+      if (mailErr.code === 'OTP_COOLDOWN') {
+        return res.status(429).json({ success: false, message: mailErr.message });
+      }
       return res.status(502).json({
         success: false,
         message: 'Could not send the verification email. Please try again in a moment.',
@@ -1278,11 +1327,13 @@ router.post('/reset-password-otp', async (req, res, next) => {
 
     const user = await prisma.user.findUnique({ where: { email: normalizedEmail } });
     if (!user) return res.status(404).json({ success: false, message: 'No account found with that email' });
-    if (!user.otp_code || !safeEqual(user.otp_code, String(otp).trim())) {
-      return res.status(400).json({ success: false, message: 'Invalid OTP' });
-    }
-    if (isExpired(user.otp_expires)) {
-      return res.status(400).json({ success: false, message: 'OTP expired. Request a new one.' });
+    if (!(await verifySupabaseOtp(normalizedEmail, otp))) {
+      if (!user.otp_code || !safeEqual(user.otp_code, String(otp).trim())) {
+        return res.status(400).json({ success: false, message: 'Invalid OTP' });
+      }
+      if (isExpired(user.otp_expires)) {
+        return res.status(400).json({ success: false, message: 'OTP expired. Request a new one.' });
+      }
     }
 
     // Proving control of the inbox also verifies the address and clears any

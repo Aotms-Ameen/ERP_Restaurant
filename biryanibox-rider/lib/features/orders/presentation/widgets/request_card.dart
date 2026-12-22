@@ -40,12 +40,34 @@ class RequestCard extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
           Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
               Expanded(
-                child: Text(
-                  orderNumber.isEmpty ? 'Delivery request' : '#$orderNumber',
-                  style: AppTypography.subheading,
-                  overflow: TextOverflow.ellipsis,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Text(
+                      orderNumber.isEmpty ? 'Delivery request' : '#$orderNumber',
+                      style: AppTypography.subheading,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    if (d.orderPlacedAt != null) ...<Widget>[
+                      const SizedBox(height: 2),
+                      Row(
+                        children: <Widget>[
+                          const Icon(Icons.schedule_rounded, size: 13, color: AppColors.grey400),
+                          const SizedBox(width: 4),
+                          Expanded(
+                            child: Text(
+                              'Placed ${formatClockTime(d.orderPlacedAt!)} · ${timeAgo(d.orderPlacedAt!)}',
+                              style: AppTypography.caption.copyWith(color: AppColors.grey400),
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ],
                 ),
               ),
               if (seconds != null) ...<Widget>[

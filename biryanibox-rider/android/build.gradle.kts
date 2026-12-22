@@ -19,6 +19,16 @@ subprojects {
     project.evaluationDependsOn(":app")
 }
 
+// AGP 9.3's release lint crashes on JDK 20 (NoSuchMethodError: List.removeLast),
+// so skip lint tasks (including plugin modules like firebase_core) for builds.
+subprojects {
+    tasks.configureEach {
+        if (name.startsWith("lintVital") || name.startsWith("lintAnalyze") || name == "lint") {
+            enabled = false
+        }
+    }
+}
+
 tasks.register<Delete>("clean") {
     delete(rootProject.layout.buildDirectory)
 }

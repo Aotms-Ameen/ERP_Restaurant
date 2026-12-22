@@ -6,6 +6,7 @@
 const prisma = require('../config/prisma');
 const { notify, notifyMany } = require('../utils/notify');
 const orderBooking = require('./orderBooking');
+const { ensureDeliveryRecord, notifyRidersNewDelivery } = require('./deliveryRecord');
 
 /**
  * Promote a paid delivery order from `awaiting_payment` to `pending` and hand
@@ -101,7 +102,17 @@ const promotePaidDeliveryOrder = async (orderId) => {
     }
   })();
 
-  await Promise.all([bumpCustomer, notifyStaff, notifyWaiter4]);
+  // Delivery row + rider alert: the paid order opens to riders right away.
+  const notifyRiders = (async () => {
+    try {
+      const deliveryRecord = await ensureDeliveryRecord(order);
+      await notifyRidersNewDelivery(order, deliveryRecord);
+    } catch (err) {
+      console.error('[OrderPlacement] The delivery record was not created:', err?.message || err);
+    }
+  })();
+
+  await Promise.all([bumpCustomer, notifyStaff, notifyWaiter4, notifyRiders]);
 
   // The lead and the team's copy — the customer's own WhatsApp update goes out
   // when the chef accepts the order and confirms the cook time.

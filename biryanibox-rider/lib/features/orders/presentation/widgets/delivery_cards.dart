@@ -39,12 +39,25 @@ class ActiveDeliveryCard extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
           Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
               Expanded(
-                child: Text(
-                  number.isEmpty ? 'Active delivery' : '#$number',
-                  style: AppTypography.subheading,
-                  overflow: TextOverflow.ellipsis,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Text(
+                      number.isEmpty ? 'Active delivery' : '#$number',
+                      style: AppTypography.subheading,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    if (d.orderPlacedAt != null) ...<Widget>[
+                      const SizedBox(height: 2),
+                      Text(
+                        'Placed ${formatClockTime(d.orderPlacedAt!)} · ${timeAgo(d.orderPlacedAt!)}',
+                        style: AppTypography.caption.copyWith(color: AppColors.grey400),
+                      ),
+                    ],
+                  ],
                 ),
               ),
               AppBadge(

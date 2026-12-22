@@ -94,9 +94,31 @@ const getSmtpTransport = () => {
       port:   Number(process.env.SMTP_PORT || 587),
       secure: process.env.SMTP_SECURE === 'true',
       auth:   { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS },
+      // Render's web services block outbound SMTP ports; without short deadlines
+      // a blocked port hung the request until nodemailer's 2-minute default and
+      // the browser gave up with a timeout error.
+      connectionTimeout: 8000,
+      greetingTimeout: 8000,
+      socketTimeout: 12000,
     });
   }
   return smtpTransport;
+};
+
+// Every provider attempt gets a hard deadline so a hanging network call can
+// never hold an OTP request open.
+const EMAIL_PROVIDER_TIMEOUT_MS = Number(process.env.EMAIL_PROVIDER_TIMEOUT_MS || 10000);
+const withEmailTimeout = (promise, label) => {
+  let timer;
+  return Promise.race([
+    promise.finally(() => clearTimeout(timer)),
+    new Promise((_, reject) => {
+      timer = setTimeout(
+        () => reject(new Error(`${label} timed out after ${EMAIL_PROVIDER_TIMEOUT_MS}ms`)),
+        EMAIL_PROVIDER_TIMEOUT_MS,
+      );
+    }),
+  ]);
 };
 
 // Resend reports API failures in the returned `error` field instead of throwing,
@@ -133,29 +155,53 @@ const sendViaSmtp = async ({ to, subject, html }) => {
   return true;
 };
 
+// Brevo (HTTPS API) — works on hosts that block SMTP ports. The sender address
+// only needs single-sender verification (no domain DNS needed) on brevo.com.
+const sendViaBrevo = async ({ to, subject, html }) => {
+  if (!process.env.BREVO_API_KEY) return false;
+
+  const res = await fetch('https://api.brevo.com/v3/smtp/email', {
+    method: 'POST',
+    headers: {
+      'api-key': process.env.BREVO_API_KEY,
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+    },
+    body: JSON.stringify({
+      sender:      { name: 'Biryani Box', email: process.env.BREVO_SENDER || process.env.SMTP_USER || 'maheshchoudare21@gmail.com' },
+      to:          [{ email: to }],
+      subject,
+      htmlContent: html,
+    }),
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.message || `Brevo rejected the request (${res.status})`);
+
+  console.log(`[Email] "${subject}" sent to ${to} via brevo (${body.messageId || 'no id'})`);
+  return true;
+};
+
 const sendEmail = async ({ to, subject, html }) => {
   const failures = [];
+  const attempts = [];
 
-  if (getResendClient()) {
-    try {
-      if (await sendViaResend({ to, subject, html })) return { provider: 'resend' };
-    } catch (err) {
-      failures.push(`resend: ${err.message}`);
-    }
-  }
+  if (getResendClient()) attempts.push(['resend', () => sendViaResend({ to, subject, html })]);
+  if (process.env.BREVO_API_KEY) attempts.push(['brevo', () => sendViaBrevo({ to, subject, html })]);
+  if (getSmtpTransport()) attempts.push(['smtp', () => sendViaSmtp({ to, subject, html })]);
 
-  if (getSmtpTransport()) {
+  for (const [name, send] of attempts) {
     try {
-      if (await sendViaSmtp({ to, subject, html })) return { provider: 'smtp' };
+      if (await withEmailTimeout(send(), name)) return { provider: name };
     } catch (err) {
-      failures.push(`smtp: ${err.message}`);
+      console.warn(`[Email] ${name} delivery failed: ${err.message}`);
+      failures.push(`${name}: ${err.message}`);
     }
   }
 
   // Nothing is configured at all — keep local development usable.
-  if (failures.length === 0) {
+  if (attempts.length === 0) {
     if (process.env.NODE_ENV === 'production') {
-      throw new Error('No email provider is configured (set RESEND_API_KEY or SMTP_HOST/SMTP_USER/SMTP_PASS)');
+      throw new Error('No email provider is configured (set RESEND_API_KEY, BREVO_API_KEY or SMTP_HOST/SMTP_USER/SMTP_PASS)');
     }
     console.warn(`[Email] No provider configured — "${subject}" was not sent to ${to}`);
     return { provider: null, skipped: true };

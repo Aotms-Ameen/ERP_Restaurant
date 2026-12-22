@@ -66,6 +66,7 @@ export const AuthProvider = ({ children }) => {
       rating:        data.driver_rating,
       deliveries:    data.delivery_count || 0,
       is_active:     data.is_active,
+      mfa_enabled:   !!data.mfa_enabled,
     };
   };
 
@@ -74,6 +75,25 @@ export const AuthProvider = ({ children }) => {
     setError(null);
     try {
       const res = await authAPI.login({ email: emailOrRole, password });
+      // Two-step login: the password was right but the session is not issued yet.
+      if (res.mfa_required) {
+        return {
+          success: true,
+          mfaRequired: true,
+          mfaToken: res.mfa_token,
+          factorId: res.factor_id,
+          challengeId: res.challenge_id,
+        };
+      }
+      // Privileged role without an authenticator yet — must enroll first.
+      if (res.mfa_setup_required) {
+        return {
+          success: true,
+          mfaSetupRequired: true,
+          setupToken: res.setup_token,
+          message: res.message,
+        };
+      }
       const u = normalizeUser(res.user);
       // NOTE: We do NOT call authAPI.me() here. The login response already
       // contains full user data. A background me() call would race with the
@@ -82,7 +102,24 @@ export const AuthProvider = ({ children }) => {
       return { success: true, user: u, token: res.token };
     } catch (err) {
       setError(err.message);
-      return { success: false, error: err.message };
+      return { success: false, error: err.message, code: err.code };
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // Second step of the two-step login: exchanges the 6-digit authenticator
+  // code (and the short-lived mfa_token from login) for a real session.
+  const verifyMfa = async (mfaToken, code) => {
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await authAPI.mfaVerify({ mfa_token: mfaToken, code });
+      const u = normalizeUser(res.user);
+      return { success: true, user: u, token: res.token };
+    } catch (err) {
+      setError(err.message);
+      return { success: false, error: err.message, code: err.code, data: err.data };
     } finally {
       setLoading(false);
     }
@@ -143,7 +180,7 @@ export const AuthProvider = ({ children }) => {
   };
 
   return (
-    <AuthContext.Provider value={{ user, loading, error, authReady, login, commitLogin, register, logout, updateUser }}>
+    <AuthContext.Provider value={{ user, loading, error, authReady, login, verifyMfa, commitLogin, register, logout, updateUser }}>
       {children}
     </AuthContext.Provider>
   );

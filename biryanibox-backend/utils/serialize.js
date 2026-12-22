@@ -34,7 +34,9 @@ function withIds(value) {
  */
 function publicUser(user) {
   if (!user) return user;
-  const { password_hash, ...rest } = user;
+  // supabase_uid is an internal link to Supabase Auth (two-step login) and is
+  // never part of the user contract.
+  const { password_hash, supabase_uid, ...rest } = user;
   return withId(rest);
 }
 

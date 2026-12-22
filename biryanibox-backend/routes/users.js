@@ -6,6 +6,7 @@ const { protect, authorize } = require('../middleware/auth');
 const { hashPassword, matchPassword, resolveNameFields } = require('../services/userService');
 const { withId, withIds } = require('../utils/serialize');
 const { notify } = require('../utils/notify');
+const supabaseMfa = require('../services/supabaseMfa');
 
 // All non-customer, non-owner staff roles a manager/owner can create
 const SUPPORT_ROLES = ['servant', 'helper', 'cleaner', 'security'];
@@ -58,7 +59,7 @@ const pickUserFields = (body = {}) => {
 // Mirrors `.select('-password_hash -reset_token -reset_expire')`
 const selectSafeUser = (user) => {
   if (!user) return user;
-  const { password_hash, reset_token, reset_expire, ...safe } = user;
+  const { password_hash, reset_token, reset_expire, otp_code, otp_expires, supabase_uid, ...safe } = user;
   return withId(safe);
 };
 
@@ -167,7 +168,9 @@ router.delete('/me/device-token', protect, async (req, res, next) => {
 router.get('/pending', protect, authorize('owner'), async (req, res, next) => {
   try {
     const users = await prisma.user.findMany({
-      where: { is_approved: false },
+      // Unverified signups are still waiting for their email OTP — not ready
+      // for the owner to review yet.
+      where: { is_approved: false, is_verified: true },
       orderBy: { created_at: 'desc' },
     });
     const data = users.map(selectSafeUser);
@@ -185,6 +188,9 @@ router.patch('/:id/approval', protect, authorize('owner'), async (req, res, next
     }
 
     const approved = req.body.approved !== false;
+    if (approved && !target.is_verified) {
+      return res.status(400).json({ success: false, message: 'This account has not verified its email address yet.' });
+    }
     if (!approved) {
       if (target.is_approved) {
         return res.status(400).json({ success: false, message: 'This account is already approved' });
@@ -343,6 +349,54 @@ router.patch('/:id/password', protect, async (req, res, next) => {
       data: { password_hash: await hashPassword(newPass) },
     });
     res.json({ success: true, message: 'Password updated' });
+  } catch (err) { next(err); }
+});
+
+// POST /api/users/:id/mfa-reset — owner-only: remove a staff member's
+// authenticator app so they can enroll a new device at next sign-in.
+router.post('/:id/mfa-reset', protect, authorize('owner'), async (req, res, next) => {
+  try {
+    const target = await prisma.user.findUnique({ where: { id: req.params.id } });
+    if (!target) return res.status(404).json({ success: false, message: 'User not found' });
+    if (target.role === 'owner' && req.body?.confirm_owner !== true) {
+      return res.status(400).json({ success: false, message: 'Ask the owner to reset their own authenticator from their profile instead.' });
+    }
+    if (!target.mfa_enabled) {
+      // Flag already off — drop any stray factor left behind, but do not notify.
+      if (supabaseMfa.isConfigured && target.supabase_uid) {
+        try { await supabaseMfa.removeAllTotpFactors(target); } catch { /* best-effort cleanup */ }
+      }
+      return res.json({ success: true, already_reset: true, message: `${target.name} does not have two-step login enabled.` });
+    }
+
+    if (supabaseMfa.isConfigured) {
+      try {
+        await supabaseMfa.removeAllTotpFactors(target);
+      } catch (err) {
+        if (err instanceof supabaseMfa.MfaError) {
+          return res.status(err.status || 502).json({ success: false, message: err.message, code: err.code });
+        }
+        throw err;
+      }
+    }
+
+    const updated = await prisma.user.update({
+      where: { id: target.id },
+      data: { mfa_enabled: false },
+    });
+
+    notify({
+      user_id: target.id,
+      type: 'account_security',
+      title: '🔐 Two-step login reset',
+      message: 'The owner reset your authenticator app. You will set up two-step login again at your next sign-in.',
+    }).catch(() => {});
+
+    res.json({
+      success: true,
+      message: `${target.name}'s authenticator app was reset.`,
+      data: selectSafeUser(updated),
+    });
   } catch (err) { next(err); }
 });
 

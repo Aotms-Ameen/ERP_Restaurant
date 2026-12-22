@@ -10,7 +10,12 @@ import {
   EyeOff,
   Loader,
   User,
-  UserPlus
+  UserPlus,
+  ShieldCheck,
+  Smartphone,
+  ArrowLeft,
+  Copy,
+  Check
 } from 'lucide-react';
 import { authAPI } from '../services/api';
 
@@ -52,7 +57,7 @@ const GoogleMark = ({ size = 18 }) => (
 );
 
 const Auth = () => {
-  const { login, commitLogin, loading } = useAuth();
+  const { login, verifyMfa, commitLogin, loading } = useAuth();
   const navigate = useNavigate();
 
   // Sign In states
@@ -60,7 +65,7 @@ const Auth = () => {
   const [password, setPassword] = useState('');
   const [showPass, setShowPass] = useState(false);
 
-  // Create Account states — account is created pending owner approval
+  // Create Account states — email OTP first, then pending owner approval
   const [mode, setMode] = useState('signin'); // 'signin' | 'signup'
   const [suName, setSuName] = useState('');
   const [suEmail, setSuEmail] = useState('');
@@ -68,6 +73,20 @@ const Auth = () => {
   const [suConfirm, setSuConfirm] = useState('');
   const [suShowPass, setSuShowPass] = useState(false);
   const [suBusy, setSuBusy] = useState(false);
+  const [suStep, setSuStep] = useState('form'); // 'form' | 'otp'
+  const [suOtp, setSuOtp] = useState('');
+
+  // Two-step login (authenticator app TOTP) states
+  const [mfaStage, setMfaStage] = useState(null); // null | 'verify' | 'setup'
+  const [mfaToken, setMfaToken] = useState('');
+  const [mfaCode, setMfaCode] = useState('');
+  const [mfaBusy, setMfaBusy] = useState(false);
+  const [setupToken, setSetupToken] = useState('');
+  const [setupData, setSetupData] = useState(null); // { factor_id, qr_code, secret, uri, account }
+  const [setupCode, setSetupCode] = useState('');
+  const [setupBusy, setSetupBusy] = useState(false);
+  const [setupLoading, setSetupLoading] = useState(false);
+  const [secretCopied, setSecretCopied] = useState(false);
 
   // Feedback states
   const [error, setError] = useState('');
@@ -94,6 +113,68 @@ const Auth = () => {
     }
   };
 
+  // ── TWO-STEP LOGIN HELPERS ──
+  const resetMfaFlow = () => {
+    setMfaStage(null);
+    setMfaToken('');
+    setMfaCode('');
+    setSetupToken('');
+    setSetupData(null);
+    setSetupCode('');
+    setSetupLoading(false);
+    setSecretCopied(false);
+  };
+
+  const finishLogin = (user, token) => {
+    resetMfaFlow();
+    setPassword('');
+    commitLogin(user, token);
+    redirectByRole(user?.role);
+  };
+
+  // Starts the forced authenticator enrollment with the short-lived setup token.
+  const beginMfaSetup = async (token) => {
+    setMfaStage('setup');
+    setSetupToken(token);
+    setSetupData(null);
+    setSetupCode('');
+    setSecretCopied(false);
+    setError('');
+    setMsg('');
+    setSetupLoading(true);
+    try {
+      const res = await authAPI.mfaSetup(token);
+      if (!res?.factor_id) throw new Error('Could not create the authenticator setup');
+      setSetupData(res);
+    } catch (err) {
+      resetMfaFlow();
+      if (err.code === 'MFA_ALREADY_ENROLLED' || err.code === 'MFA_ALREADY_ENABLED') {
+        setError('Two-step verification is already set up on this account. Sign in again to enter your code.');
+      } else {
+        setError(err.message || 'Could not start two-step verification setup. Please try again.');
+      }
+    } finally {
+      setSetupLoading(false);
+    }
+  };
+
+  // Shared gate for password + Google sign-in responses.
+  const enterMfa = async (res) => {
+    if (res?.mfa_required && res?.mfa_token) {
+      setMfaToken(res.mfa_token);
+      setMfaCode('');
+      setMfaStage('verify');
+      setError('');
+      setMsg('');
+      return true;
+    }
+    if (res?.mfa_setup_required && res?.setup_token) {
+      await beginMfaSetup(res.setup_token);
+      return true;
+    }
+    return false;
+  };
+
   // ── SIGN IN HANDLER ──
   const handleSignIn = async (e) => {
     e.preventDefault();
@@ -107,21 +188,132 @@ const Auth = () => {
       return;
     }
 
-    commitLogin(result.user, result.token);
-    redirectByRole(result.user?.role);
+    if (result.mfaRequired) {
+      setMfaToken(result.mfaToken || '');
+      setMfaCode('');
+      setMfaStage('verify');
+      setMsg('');
+      return;
+    }
+    if (result.mfaSetupRequired) {
+      await beginMfaSetup(result.setupToken);
+      return;
+    }
+
+    finishLogin(result.user, result.token);
+  };
+
+  // ── TWO-STEP VERIFY (login second step) ──
+  const handleMfaVerify = async (e) => {
+    e.preventDefault();
+    setError('');
+    const code = mfaCode.replace(/\D/g, '');
+    if (code.length !== 6) return setError('Enter the 6-digit code from your authenticator app.');
+    if (!mfaToken) {
+      resetMfaFlow();
+      return setError('Your sign-in session expired. Please sign in again.');
+    }
+
+    setMfaBusy(true);
+    try {
+      const result = await verifyMfa(mfaToken, code);
+      if (result.success) {
+        finishLogin(result.user, result.token);
+        return;
+      }
+
+      if (result.code === 'MFA_CHALLENGE_EXPIRED') {
+        // The Supabase challenge lapsed — swap it for a fresh one silently.
+        try {
+          const fresh = await authAPI.mfaChallenge({ mfa_token: mfaToken });
+          if (fresh?.mfa_token) {
+            setMfaToken(fresh.mfa_token);
+            setMfaCode('');
+            setError('The code window expired and was refreshed. Enter the current code from your authenticator app.');
+            return;
+          }
+        } catch (refreshErr) {
+          if (refreshErr.code === 'MFA_SESSION_EXPIRED' || refreshErr.status === 401) {
+            resetMfaFlow();
+            setError('Your sign-in session expired. Please sign in again.');
+            return;
+          }
+          setError(refreshErr.message || result.error || 'Could not verify the code. Please try again.');
+          return;
+        }
+      }
+
+      if (result.code === 'MFA_SESSION_EXPIRED') {
+        resetMfaFlow();
+        setError(result.error || 'Your sign-in session expired. Please sign in again.');
+        return;
+      }
+      setError(result.error || 'Invalid verification code. Check your authenticator app and try again.');
+    } finally {
+      setMfaBusy(false);
+    }
+  };
+
+  // ── FORCED SETUP VERIFY (first code from the authenticator) ──
+  const handleSetupVerify = async (e) => {
+    e.preventDefault();
+    setError('');
+    const code = setupCode.replace(/\D/g, '');
+    if (!setupData?.factor_id) return setError('Authenticator setup is not ready yet.');
+    if (code.length !== 6) return setError('Enter the 6-digit code shown in your authenticator app.');
+
+    setSetupBusy(true);
+    try {
+      const res = await authAPI.mfaSetupVerify({ factor_id: setupData.factor_id, code }, setupToken);
+      if (!res?.token || !res?.user) throw new Error('Two-step verification did not return a session');
+      finishLogin(res.user, res.token);
+    } catch (err) {
+      if (err.code === 'MFA_FACTOR_NOT_FOUND') {
+        setError('This setup expired. Start again to get a new QR code.');
+        resetMfaFlow();
+        return;
+      }
+      if (err.status === 401) {
+        resetMfaFlow();
+        setError('Your setup session expired. Please sign in again.');
+        return;
+      }
+      setError(err.message || 'Could not verify the code. Please try again.');
+    } finally {
+      setSetupBusy(false);
+    }
+  };
+
+  const copySetupSecret = async () => {
+    if (!setupData?.secret) return;
+    try {
+      await navigator.clipboard.writeText(setupData.secret);
+      setSecretCopied(true);
+      setTimeout(() => setSecretCopied(false), 1800);
+    } catch { /* clipboard blocked — the key is still visible */ }
+  };
+
+  const backToSignIn = () => {
+    resetMfaFlow();
+    setPassword('');
+    setError('');
+    setMsg('');
   };
 
   const switchMode = (next) => {
+    resetMfaFlow();
     setMode(next);
+    setSuStep('form');
+    setSuOtp('');
     setError('');
     setMsg('');
     setShowFP(false);
     setFpStep('email');
   };
 
-  // ── CREATE ACCOUNT HANDLER ──
-  // Creates a pending account on the server; the details go to the owner, who
-  // must grant access before this account can sign in.
+  // ── CREATE ACCOUNT HANDLER (step 1: validate + email OTP) ──
+  // Stores a pending account on the server and emails an OTP. The owner is
+  // only notified after the code is verified in step 2.
   const handleCreateAccount = async (e) => {
     e.preventDefault();
     setError('');
@@ -136,14 +328,38 @@ const Auth = () => {
 
     setSuBusy(true);
     try {
-      const res = await authAPI.registerRequest({
+      const res = await authAPI.registerRequestOTP({
         name,
         email: mail,
         password: suPassword,
         confirm_password: suConfirm,
       });
-      setMsg(res?.message || 'Account request submitted. The owner will review it and grant access — you can sign in once approved.');
+      setSuStep('otp');
+      setSuOtp('');
+      setMsg(res?.message || `We sent a 6-digit verification code to ${mail}.`);
+    } catch (err) {
+      setError(err.message || 'Could not send the verification code. Please try again.');
+    } finally {
+      setSuBusy(false);
+    }
+  };
+
+  // ── CREATE ACCOUNT OTP VERIFY (step 2: code → owner approval) ──
+  const handleVerifySignupOtp = async (e) => {
+    e.preventDefault();
+    setError('');
+    const mail = suEmail.trim();
+    const code = suOtp.replace(/\D/g, '');
+    if (!mail) return setError('Email is required');
+    if (code.length !== 6) return setError('Enter the 6-digit code sent to your email');
+
+    setSuBusy(true);
+    try {
+      const res = await authAPI.registerRequestVerifyOTP({ email: mail, otp: code });
+      setMsg(res?.message || 'Email verified. Your account request was sent to the owner — you can sign in once approved.');
       setMode('signin');
+      setSuStep('form');
+      setSuOtp('');
       setEmail(mail);
       setPassword('');
       setSuName('');
@@ -151,10 +367,39 @@ const Auth = () => {
       setSuPassword('');
       setSuConfirm('');
     } catch (err) {
-      setError(err.message || 'Could not create the account. Please try again.');
+      setError(err.message || 'Could not verify the code. Please try again.');
     } finally {
       setSuBusy(false);
     }
+  };
+
+  // Resends the OTP for the details already entered (expired or lost email).
+  const handleResendSignupOtp = async () => {
+    setError('');
+    setMsg('');
+    const mail = suEmail.trim();
+    setSuBusy(true);
+    try {
+      const res = await authAPI.registerRequestOTP({
+        name: suName.trim(),
+        email: mail,
+        password: suPassword,
+        confirm_password: suConfirm,
+      });
+      setSuOtp('');
+      setMsg(res?.message || `We sent a new 6-digit code to ${mail}.`);
+    } catch (err) {
+      setError(err.message || 'Could not resend the code. Please try again.');
+    } finally {
+      setSuBusy(false);
+    }
+  };
+
+  const backToSignupForm = () => {
+    setSuStep('form');
+    setSuOtp('');
+    setError('');
+    setMsg('');
   };
 
   // ── GOOGLE SIGN IN ──
@@ -170,9 +415,9 @@ const Auth = () => {
     setMsg('');
     try {
       const res = await authAPI.googleLogin({ credential: googleResponse.credential });
+      if (await enterMfa(res)) return;
       if (!res?.token || !res?.user) throw new Error('Google sign-in did not return a session');
-      commitLogin(res.user, res.token);
-      redirectByRole(res.user?.role);
+      finishLogin(res.user, res.token);
     } catch (err) {
       setError(err.message || 'Google sign-in failed. Please try again.');
     } finally {
@@ -272,12 +517,23 @@ const Auth = () => {
             <span className="text-amber-500">BIRYANI</span>
             <span className="text-gray-900">BOX</span>
           </h1>
-          <p className="text-gray-500 text-sm font-medium">{mode === 'signin' ? 'Welcome back!' : 'Create your account'}</p>
+          <p className="text-gray-500 text-sm font-medium">
+            {mfaStage === 'verify'
+              ? 'Two-step verification'
+              : mfaStage === 'setup'
+                ? 'Set up two-step verification'
+                : (mode === 'signin'
+                  ? 'Welcome back!'
+                  : suStep === 'otp'
+                    ? 'Verify your email'
+                    : 'Create your account')}
+          </p>
         </div>
 
         {/* Main White Card */}
         <div className="bg-white border border-gray-200 rounded-3xl shadow-sm p-7">
           {/* Sign In / Create Account switch */}
+          {!mfaStage && (
           <div className="grid grid-cols-2 gap-1 bg-gray-100 rounded-2xl p-1 mb-5" role="tablist" aria-label="Account access">
             <button
               type="button"
@@ -298,6 +554,7 @@ const Auth = () => {
               Create Account
             </button>
           </div>
+          )}
 
           {/* Alerts */}
           {error && (
@@ -311,7 +568,151 @@ const Auth = () => {
             </div>
           )}
 
-          {mode === 'signin' ? (
+          {mfaStage === 'verify' ? (
+          /* ── TWO-STEP VERIFY FORM ── */
+          <form onSubmit={handleMfaVerify} className="space-y-4">
+            <div className="flex flex-col items-center text-center gap-2">
+              <div className="w-14 h-14 rounded-2xl bg-amber-50 border border-amber-200 flex items-center justify-center text-amber-600">
+                <ShieldCheck size={26} />
+              </div>
+              <h2 className="text-lg font-black tracking-tight text-gray-900">Enter your authenticator code</h2>
+              <p className="text-xs text-gray-500 font-medium leading-relaxed">
+                Open your authenticator app (Google Authenticator, Authy, Microsoft Authenticator…) and enter the 6-digit code for Biryani Box.
+              </p>
+            </div>
+
+            <div>
+              <label htmlFor="mfa-code" className="text-[11px] font-bold uppercase tracking-wider text-gray-500 mb-1.5 block text-center">
+                6-digit code
+              </label>
+              <input
+                id="mfa-code"
+                name="code"
+                type="text"
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                maxLength={6}
+                value={mfaCode}
+                onChange={(e) => setMfaCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                placeholder="••••••"
+                autoFocus
+                className="w-full bg-gray-50 border border-gray-200 rounded-2xl px-4 py-3.5 text-2xl font-black tracking-[0.45em] text-center text-gray-900 placeholder-gray-300 focus:bg-white focus:outline-none focus:border-amber-500 transition-all"
+              />
+            </div>
+
+            <button
+              type="submit"
+              disabled={mfaBusy || mfaCode.length !== 6}
+              className="w-full py-4 bg-amber-500 hover:bg-amber-600 text-white font-extrabold uppercase tracking-wider text-xs rounded-2xl transition-all flex items-center justify-center gap-2 disabled:opacity-50 mt-2 shadow-sm"
+            >
+              {mfaBusy ? <Loader size={16} className="animate-spin" /> : <ShieldCheck size={16} />}
+              {mfaBusy ? 'Verifying…' : 'Verify & Sign In'}
+            </button>
+
+            <button
+              type="button"
+              onClick={backToSignIn}
+              className="w-full text-center text-[11px] text-gray-500 hover:text-amber-600 font-bold uppercase tracking-wider transition-colors pt-1 flex items-center justify-center gap-1.5"
+            >
+              <ArrowLeft size={13} /> Use another account
+            </button>
+          </form>
+          ) : mfaStage === 'setup' ? (
+          /* ── FORCED TWO-STEP SETUP ── */
+          <div className="space-y-4">
+            <div className="flex flex-col items-center text-center gap-2">
+              <div className="w-14 h-14 rounded-2xl bg-amber-50 border border-amber-200 flex items-center justify-center text-amber-600">
+                <Smartphone size={26} />
+              </div>
+              <h2 className="text-lg font-black tracking-tight text-gray-900">Set up two-step verification</h2>
+              <p className="text-xs text-gray-500 font-medium leading-relaxed">
+                Your role requires an authenticator app. Scan the QR code with your app (Google Authenticator, Authy, Microsoft Authenticator…), then enter the 6-digit code it shows.
+              </p>
+            </div>
+
+            {setupLoading ? (
+              <div className="flex flex-col items-center gap-2 py-8 text-gray-500 text-xs font-semibold">
+                <Loader size={22} className="animate-spin text-amber-500" />
+                Preparing your QR code…
+              </div>
+            ) : setupData?.factor_id ? (
+              <>
+                {setupData.qr_code && (
+                  <div className="flex justify-center">
+                    <img
+                      src={setupData.qr_code}
+                      alt="Authenticator QR code"
+                      className="w-48 h-48 rounded-2xl border border-gray-200 bg-white p-2"
+                    />
+                  </div>
+                )}
+
+                {setupData.secret && (
+                  <div className="bg-gray-50 border border-gray-200 rounded-2xl p-3">
+                    <p className="text-[10px] font-bold uppercase tracking-wider text-gray-500 mb-1">
+                      Can't scan? Enter this key manually
+                    </p>
+                    <div className="flex items-center justify-between gap-2">
+                      <code className="text-xs font-bold text-gray-900 break-all">{setupData.secret}</code>
+                      <button
+                        type="button"
+                        onClick={copySetupSecret}
+                        aria-label="Copy setup key"
+                        className="shrink-0 p-2 rounded-xl border border-gray-200 bg-white text-gray-600 hover:text-amber-600"
+                      >
+                        {secretCopied ? <Check size={14} /> : <Copy size={14} />}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                <form onSubmit={handleSetupVerify} className="space-y-4">
+                  <div>
+                    <label htmlFor="setup-code" className="text-[11px] font-bold uppercase tracking-wider text-gray-500 mb-1.5 block text-center">
+                      Code from your app
+                    </label>
+                    <input
+                      id="setup-code"
+                      name="code"
+                      type="text"
+                      inputMode="numeric"
+                      autoComplete="one-time-code"
+                      maxLength={6}
+                      value={setupCode}
+                      onChange={(e) => setSetupCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                      placeholder="••••••"
+                      className="w-full bg-gray-50 border border-gray-200 rounded-2xl px-4 py-3.5 text-2xl font-black tracking-[0.45em] text-center text-gray-900 placeholder-gray-300 focus:bg-white focus:outline-none focus:border-amber-500 transition-all"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={setupBusy || setupCode.length !== 6}
+                    className="w-full py-4 bg-amber-500 hover:bg-amber-600 text-white font-extrabold uppercase tracking-wider text-xs rounded-2xl transition-all flex items-center justify-center gap-2 disabled:opacity-50 shadow-sm"
+                  >
+                    {setupBusy ? <Loader size={16} className="animate-spin" /> : <ShieldCheck size={16} />}
+                    {setupBusy ? 'Verifying…' : 'Verify & Continue'}
+                  </button>
+                </form>
+              </>
+            ) : (
+              <button
+                type="button"
+                onClick={() => beginMfaSetup(setupToken)}
+                className="w-full py-3.5 bg-amber-50 border border-amber-300 text-amber-700 font-bold text-xs uppercase tracking-wider rounded-2xl hover:bg-amber-100 transition-all"
+              >
+                Try Again
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={backToSignIn}
+              className="w-full text-center text-[11px] text-gray-500 hover:text-amber-600 font-bold uppercase tracking-wider transition-colors pt-1 flex items-center justify-center gap-1.5"
+            >
+              <ArrowLeft size={13} /> Use another account
+            </button>
+          </div>
+          ) : mode === 'signin' ? (
           /* ── SIGN IN FORM ── */
           <form onSubmit={handleSignIn} className="space-y-4">
             {/* Google first — one click instead of typing a password */}
@@ -400,6 +801,65 @@ const Auth = () => {
             >
               Forgot Password?
             </button>
+          </form>
+          ) : suStep === 'otp' ? (
+          /* ── CREATE ACCOUNT — EMAIL OTP STEP ── */
+          <form onSubmit={handleVerifySignupOtp} className="space-y-4">
+            <div className="flex flex-col items-center text-center gap-2">
+              <div className="w-14 h-14 rounded-2xl bg-amber-50 border border-amber-200 flex items-center justify-center text-amber-600">
+                <ShieldCheck size={26} />
+              </div>
+              <h2 className="text-lg font-black tracking-tight text-gray-900">Verify your email</h2>
+              <p className="text-xs text-gray-500 font-medium leading-relaxed">
+                Enter the 6-digit code we sent to <strong className="text-gray-700">{suEmail.trim()}</strong> to finish creating your account.
+              </p>
+            </div>
+
+            <div>
+              <label htmlFor="su-otp" className="text-[11px] font-bold uppercase tracking-wider text-gray-500 mb-1.5 block text-center">
+                Email OTP
+              </label>
+              <input
+                id="su-otp"
+                name="otp"
+                type="text"
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                maxLength={6}
+                value={suOtp}
+                onChange={(e) => setSuOtp(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                placeholder="••••••"
+                autoFocus
+                className="w-full bg-gray-50 border border-gray-200 rounded-2xl px-4 py-3.5 text-2xl font-black tracking-[0.45em] text-center text-gray-900 placeholder-gray-300 focus:bg-white focus:outline-none focus:border-amber-500 transition-all"
+              />
+            </div>
+
+            <button
+              type="submit"
+              disabled={suBusy || suOtp.length !== 6}
+              className="w-full py-4 bg-amber-500 hover:bg-amber-600 text-white font-extrabold uppercase tracking-wider text-xs rounded-2xl transition-all flex items-center justify-center gap-2 disabled:opacity-50 mt-2 shadow-sm"
+            >
+              {suBusy ? <Loader size={16} className="animate-spin" /> : <ShieldCheck size={16} />}
+              {suBusy ? 'Verifying…' : 'Verify & Create Account'}
+            </button>
+
+            <div className="flex items-center justify-between pt-1">
+              <button
+                type="button"
+                onClick={backToSignupForm}
+                className="text-[11px] text-gray-500 hover:text-amber-600 font-bold uppercase tracking-wider transition-colors flex items-center gap-1.5"
+              >
+                <ArrowLeft size={13} /> Edit details
+              </button>
+              <button
+                type="button"
+                onClick={handleResendSignupOtp}
+                disabled={suBusy}
+                className="text-[11px] text-amber-600 hover:text-amber-700 font-bold uppercase tracking-wider transition-colors disabled:opacity-50"
+              >
+                Resend OTP
+              </button>
+            </div>
           </form>
           ) : (
           /* ── CREATE ACCOUNT FORM ── */
@@ -495,16 +955,16 @@ const Auth = () => {
               className="w-full py-4 bg-amber-500 hover:bg-amber-600 text-white font-extrabold uppercase tracking-wider text-xs rounded-2xl transition-all flex items-center justify-center gap-2 disabled:opacity-50 mt-2 shadow-sm"
             >
               {suBusy ? <Loader size={16} className="animate-spin" /> : <UserPlus size={16} />}
-              {suBusy ? 'Creating Account…' : 'Create Account'}
+              {suBusy ? 'Sending OTP…' : 'Create Account'}
             </button>
             <p className="text-center text-[11px] text-gray-500 font-medium pt-1">
-              Your account details will be sent to the owner for access approval.
+              We'll email you a 6-digit OTP to verify your email. After verification, your account details go to the owner for access approval.
             </p>
           </form>
           )}
 
           {/* ── FORGOT PASSWORD PANEL ── */}
-          {showFP && mode === 'signin' && (
+          {showFP && mode === 'signin' && !mfaStage && (
             <div className="mt-5 bg-gray-50 border border-gray-200 rounded-2xl p-4 space-y-3">
               <div className="flex items-center justify-between">
                 <h3 className="text-xs font-extrabold uppercase tracking-wider text-gray-700">

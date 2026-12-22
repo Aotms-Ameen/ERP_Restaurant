@@ -64,11 +64,18 @@ const request = async (path, options = {}) => {
 
   // 401 = token expired or invalid — clear it to stop cascade errors
   if (res.status === 401) {
-    if (path.includes('/auth/login') || path.includes('/auth/staff-login') || path.includes('/auth/google')) {
-      // For login routes: read the actual error message from the response
+    // Pre-auth endpoints (login / Google / two-step login) carry their own error
+    // message and must not wipe an unrelated session.
+    const preAuth = path.includes('/auth/login') || path.includes('/auth/staff-login') || path.includes('/auth/google')
+      || path.includes('/auth/mfa/verify') || path.includes('/auth/mfa/challenge')
+      || path.includes('/auth/mfa/setup') || path.includes('/auth/mfa/setup-verify');
+    if (preAuth) {
       let errData;
       try { errData = await res.json(); } catch { errData = {}; }
-      throw new Error(errData.message || 'Invalid credentials. Please check your email and password.');
+      const err = new Error(errData.message || 'Invalid credentials. Please check your email and password.');
+      err.code = errData.code;
+      err.status = 401;
+      throw err;
     }
     if (!path.includes('/auth/register')) {
       clearAuthOnUnauthorized();
@@ -125,6 +132,10 @@ export const authAPI = {
   // "Create Account" on the sign-in portal — stores a pending account and
   // alerts the owner, who must grant access before it can sign in.
   registerRequest:(body)         => request('/auth/register-request', { method: 'POST', body: JSON.stringify(body) }),
+  // "Create Account" with email OTP: step 1 emails the code, step 2 verifies
+  // it and forwards the request to the owner for approval.
+  registerRequestOTP:       (body) => request('/auth/register-request/send-otp',   { method: 'POST', body: JSON.stringify(body) }),
+  registerRequestVerifyOTP: (body) => request('/auth/register-request/verify-otp', { method: 'POST', body: JSON.stringify(body) }),
   sendOTP:        (email, name)  => request('/auth/send-otp',       { method: 'POST', body: JSON.stringify({ email, name }) }),
   verifyOTP:      (body)         => request('/auth/verify-otp',     { method: 'POST', body: JSON.stringify(body) }),
   // Two-step registration: step 1 emails the code, step 2 verifies and signs in
@@ -136,6 +147,23 @@ export const authAPI = {
   // OTP-based forgot password (used in Edit Profile)
   forgotPasswordOTP: (email)         => request('/auth/forgot-password-otp',  { method: 'POST', body: JSON.stringify({ email }) }),
   resetPasswordOTP:  (body)          => request('/auth/reset-password-otp',   { method: 'POST', body: JSON.stringify(body) }),
+  // Two-step login (authenticator app TOTP)
+  mfaVerify:         (body)          => request('/auth/mfa/verify',          { method: 'POST', body: JSON.stringify(body) }),
+  mfaChallenge:      (body)          => request('/auth/mfa/challenge',       { method: 'POST', body: JSON.stringify(body) }),
+  // `token` overrides the Authorization header during the forced-setup flow
+  // (a short-lived mfa_setup token is not stored in localStorage).
+  mfaSetup:          (token)         => request('/auth/mfa/setup',           {
+    method: 'POST',
+    body: JSON.stringify({}),
+    ...(token ? { headers: { Authorization: `Bearer ${token}` } } : {}),
+  }),
+  mfaSetupVerify:    (body, token)   => request('/auth/mfa/setup-verify',    {
+    method: 'POST',
+    body: JSON.stringify(body),
+    ...(token ? { headers: { Authorization: `Bearer ${token}` } } : {}),
+  }),
+  mfaStatus:         ()              => request('/auth/mfa/status'),
+  mfaDisable:        (body = {})     => request('/auth/mfa/disable',         { method: 'POST', body: JSON.stringify(body) }),
 };
 
 // ── MENU ──────────────────────────────────────────────────────────
@@ -232,6 +260,7 @@ export const usersAPI = {
   getCustomers:    (params = '') => request(`/users?role=customer${params}`),
   addRewardCoupon: (id, body)    => request(`/users/${id}/reward-coupon`, { method: 'POST', body: JSON.stringify(body) }),
   useRewardCoupon: (id, code)    => request(`/users/${id}/use-coupon`,    { method: 'POST', body: JSON.stringify({ code }) }),
+  resetMfa:        (id)          => request(`/users/${id}/mfa-reset`,    { method: 'POST', body: JSON.stringify({}) }),
 };
 
 // ── CART ──────────────────────────────────────────────────────────

@@ -9,6 +9,11 @@ const { publicUser } = require('../utils/serialize');
 // and adds the `_id` alias, so req.user._id keeps working across all routes.
 const resolveUser = async (token) => {
   const decoded = jwt.verify(token, process.env.JWT_SECRET);
+  // Sign-in intermediate tokens (purpose mfa_login / mfa_setup) must never
+  // authenticate normal API calls. Access tokens predating the claim pass.
+  if (decoded.purpose && decoded.purpose !== 'access') {
+    throw new Error('Not an access token');
+  }
   const user = await prisma.user.findUnique({ where: { id: decoded.id } });
   return user ? publicUser(user) : null;
 };

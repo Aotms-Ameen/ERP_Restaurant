@@ -1,6 +1,7 @@
 const express = require('express');
 const router  = express.Router();
 const crypto  = require('crypto');
+const jwt     = require('jsonwebtoken');
 const nodemailer = require('nodemailer');
 const { Resend } = require('resend');
 const prisma = require('../config/prisma');
@@ -14,6 +15,7 @@ const {
 } = require('../services/userService');
 const { withId } = require('../utils/serialize');
 const { notifyMany } = require('../utils/notify');
+const supabaseMfa = require('../services/supabaseMfa');
 
 // ─── Roles ────────────────────────────────────────────────────────────────────
 // Roles the rest of the API actually authorizes (see middleware/auth.js and the
@@ -68,6 +70,7 @@ const authPayload = (user) => ({
   total_spent:    user.total_spent,
   reward_coupons: user.reward_coupons,
   avatar_url:     user.avatar_url,
+  mfa_enabled:    !!user.mfa_enabled,
 });
 
 // ─── Email delivery ───────────────────────────────────────────────────────────
@@ -381,10 +384,55 @@ router.post('/register', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+// Tells every active owner about a new account request (in-app bell + an email
+// copy when a mail provider is configured). Never fails the request itself.
+async function notifyOwnersOfAccountRequest(user) {
+  try {
+    const owners = await prisma.user.findMany({
+      where: { role: 'owner', is_active: true },
+      select: { id: true, email: true, name: true },
+    });
+    if (!owners.length) return;
+
+    await notifyMany(owners.map((o) => ({
+      user_id: o.id,
+      type: 'account_request',
+      title: '👤 New Account Request',
+      message: `${user.name} (${user.email}) requested a new account from the sign-in portal. Open Staff Management to approve or reject it.`,
+    })));
+
+    const emailOwners = owners.filter((o) => o.email);
+    if (!emailOwners.length) return;
+
+    const html = `
+      <div style="font-family:sans-serif;max-width:480px;margin:auto;padding:32px;background:#111;color:#fff;border-radius:16px;">
+        <h2 style="color:#f97316;">Biryani Box 🍛</h2>
+        <p>A new account requested access from the sign-in portal:</p>
+        <table style="width:100%;font-size:14px;margin:16px 0;">
+          <tr><td style="color:#888;padding:4px 0;">Name</td><td style="text-align:right;">${escapeHtml(user.name)}</td></tr>
+          <tr><td style="color:#888;padding:4px 0;">Email</td><td style="text-align:right;">${escapeHtml(user.email)}</td></tr>
+          <tr><td style="color:#888;padding:4px 0;">Requested</td><td style="text-align:right;">${new Date(user.created_at).toLocaleString('en-IN')}</td></tr>
+        </table>
+        <p style="color:#888;font-size:12px;">Approve or reject this request in the ERP dashboard → Staff Management → Account Requests. The account cannot sign in until approved.</p>
+      </div>
+    `;
+    for (const owner of emailOwners) {
+      try {
+        await sendEmail({ to: owner.email, subject: 'New account request — Biryani Box', html });
+      } catch (mailErr) {
+        console.warn('[Auth] Owner email for account request failed:', mailErr.message);
+      }
+    }
+  } catch (notifyErr) {
+    console.error('[Auth] Account request notification failed:', notifyErr.message);
+  }
+}
+
 // ─── POST /api/auth/register-request ──────────────────────────────────────────
 // "Create Account" on the sign-in portal. Stores a PENDING account (no session
 // is issued) and sends the details to the owner, who must grant access before
-// the account can sign in (login checks is_approved).
+// the account can sign in (login checks is_approved). Legacy clients only — the
+// portal now verifies the email first via /register-request/send-otp + verify-otp.
 router.post('/register-request', async (req, res, next) => {
   try {
     const { name, email, password, confirm_password } = req.body;
@@ -429,48 +477,7 @@ router.post('/register-request', async (req, res, next) => {
       },
     });
 
-    // Send the new account's details to every active owner (in-app bell) and
-    // try an email copy when a mail provider is configured. Neither may fail
-    // the signup itself.
-    try {
-      const owners = await prisma.user.findMany({
-        where: { role: 'owner', is_active: true },
-        select: { id: true, email: true, name: true },
-      });
-      if (owners.length) {
-        await notifyMany(owners.map((o) => ({
-          user_id: o.id,
-          type: 'account_request',
-          title: '👤 New Account Request',
-          message: `${user.name} (${user.email}) requested a new account from the sign-in portal. Open Staff Management to approve or reject it.`,
-        })));
-
-        const emailOwners = owners.filter((o) => o.email);
-        if (emailOwners.length) {
-          const html = `
-            <div style="font-family:sans-serif;max-width:480px;margin:auto;padding:32px;background:#111;color:#fff;border-radius:16px;">
-              <h2 style="color:#f97316;">Biryani Box 🍛</h2>
-              <p>A new account requested access from the sign-in portal:</p>
-              <table style="width:100%;font-size:14px;margin:16px 0;">
-                <tr><td style="color:#888;padding:4px 0;">Name</td><td style="text-align:right;">${escapeHtml(user.name)}</td></tr>
-                <tr><td style="color:#888;padding:4px 0;">Email</td><td style="text-align:right;">${escapeHtml(user.email)}</td></tr>
-                <tr><td style="color:#888;padding:4px 0;">Requested</td><td style="text-align:right;">${new Date(user.created_at).toLocaleString('en-IN')}</td></tr>
-              </table>
-              <p style="color:#888;font-size:12px;">Approve or reject this request in the ERP dashboard → Staff Management → Account Requests. The account cannot sign in until approved.</p>
-            </div>
-          `;
-          for (const owner of emailOwners) {
-            try {
-              await sendEmail({ to: owner.email, subject: 'New account request — Biryani Box', html });
-            } catch (mailErr) {
-              console.warn('[Auth] Owner email for account request failed:', mailErr.message);
-            }
-          }
-        }
-      }
-    } catch (notifyErr) {
-      console.error('[Auth] Account request notification failed:', notifyErr.message);
-    }
+    await notifyOwnersOfAccountRequest(user);
 
     res.status(201).json({
       success: true,
@@ -482,6 +489,454 @@ router.post('/register-request', async (req, res, next) => {
     }
     next(err);
   }
+});
+
+// ─── POST /api/auth/register-request/send-otp ─────────────────────────────────
+// Step 1 of "Create Account": validates the form, stores a PENDING account
+// (is_verified=false, is_approved=false) and emails an OTP. The owner is only
+// notified once the address is verified in step 2.
+router.post('/register-request/send-otp', async (req, res, next) => {
+  try {
+    const { name, email, password, confirm_password } = req.body || {};
+
+    const fullName = String(name || '').trim();
+    const normalizedEmail = normalizeEmail(email);
+    if (!fullName) return res.status(400).json({ success: false, message: 'Name is required' });
+    if (!normalizedEmail) return res.status(400).json({ success: false, message: 'Email is required' });
+    if (!isValidEmail(normalizedEmail)) {
+      return res.status(400).json({ success: false, message: 'Enter a valid email address' });
+    }
+    if (typeof password !== 'string' || password.length < 6) {
+      return res.status(400).json({ success: false, message: 'Password must be at least 6 characters' });
+    }
+    if (confirm_password !== undefined && password !== confirm_password) {
+      return res.status(400).json({ success: false, message: 'Passwords do not match' });
+    }
+
+    const existing = await prisma.user.findUnique({ where: { email: normalizedEmail } });
+    // Only a half-finished signup (unverified AND unapproved) may be refreshed;
+    // every real account or already-verified request is rejected.
+    if (existing && (existing.is_verified || existing.is_approved !== false)) {
+      return res.status(409).json({
+        success: false,
+        message: existing.is_approved === false
+          ? 'An account request for this email is already awaiting owner approval.'
+          : 'Email already registered. Please sign in instead.',
+      });
+    }
+
+    const otp = generateOtp();
+    const nameFields = resolveNameFields({ name: fullName });
+    const data = {
+      name:          nameFields.name || fullName,
+      first_name:    nameFields.first_name,
+      last_name:     nameFields.last_name,
+      password_hash: await hashPassword(password),
+      role:          'customer',
+      is_verified:   false,
+      is_active:     true,
+      // Access is only granted by the owner after the email is verified.
+      is_approved:   false,
+      otp_code:      otp.otp_code,
+      otp_expires:   otp.otp_expires,
+    };
+
+    if (existing) {
+      await prisma.user.update({ where: { id: existing.id }, data });
+    } else {
+      await prisma.user.create({ data: { email: normalizedEmail, ...data } });
+    }
+
+    try {
+      await sendOTPEmail(normalizedEmail, otp.otp_code, fullName, 'Verify your email — Biryani Box');
+    } catch (mailErr) {
+      console.error('[Email] Signup OTP delivery failed:', mailErr.message);
+      return res.status(502).json({
+        success: false,
+        message: 'Could not send the verification email. Please try again in a moment.',
+      });
+    }
+
+    res.json({ success: true, message: `OTP sent to ${normalizedEmail}` });
+  } catch (err) {
+    if (err?.code === 'P2002') {
+      return res.status(409).json({ success: false, message: 'Email already registered. Please sign in instead.' });
+    }
+    next(err);
+  }
+});
+
+// ─── POST /api/auth/register-request/verify-otp ───────────────────────────────
+// Step 2 of "Create Account": checks the emailed OTP, marks the address verified
+// and hands the request to the owner for access approval.
+router.post('/register-request/verify-otp', async (req, res, next) => {
+  try {
+    const { email, otp } = req.body || {};
+    const normalizedEmail = normalizeEmail(email);
+    if (!normalizedEmail || !otp) {
+      return res.status(400).json({ success: false, message: 'Email and OTP required' });
+    }
+
+    const pending = await prisma.user.findUnique({ where: { email: normalizedEmail } });
+    if (!pending || pending.is_approved !== false) {
+      return res.status(400).json({ success: false, message: 'Please request an OTP first' });
+    }
+    if (pending.is_verified) {
+      return res.status(409).json({ success: false, message: 'This account request is already awaiting owner approval.' });
+    }
+    if (!pending.otp_code || !safeEqual(pending.otp_code, String(otp).trim())) {
+      return res.status(400).json({ success: false, message: 'Invalid OTP' });
+    }
+    if (isExpired(pending.otp_expires)) {
+      return res.status(400).json({ success: false, message: 'OTP expired. Request a new one.' });
+    }
+
+    const user = await prisma.user.update({
+      where: { id: pending.id },
+      data: { is_verified: true, otp_code: null, otp_expires: null },
+    });
+
+    await notifyOwnersOfAccountRequest(user);
+
+    res.json({
+      success: true,
+      message: 'Email verified. Your account request was sent to the owner — you can sign in once approved.',
+    });
+  } catch (err) { next(err); }
+});
+
+// ─── Two-step login (authenticator app TOTP) ──────────────────────────────────
+const MFA_LOGIN_TTL = '10m';
+const MFA_SETUP_TTL = '15m';
+const MFA_MAX_FAILURES = 5;
+const MFA_LOCK_MS = 10 * 60 * 1000;
+
+// Wrong-code counters per user id; keeps a 6-digit code from being brute-forced.
+const mfaFailures = new Map();
+const mfaFailureCount = (userId) => {
+  const now = Date.now();
+  for (const [k, v] of mfaFailures) if (now - v.first >= MFA_LOCK_MS) mfaFailures.delete(k);
+  return mfaFailures.get(userId)?.count || 0;
+};
+const noteMfaFailure = (userId) => {
+  const now = Date.now();
+  const cur = mfaFailures.get(userId);
+  const next = !cur || now - cur.first >= MFA_LOCK_MS
+    ? { count: 1, first: now }
+    : { count: cur.count + 1, first: cur.first };
+  mfaFailures.set(userId, next);
+  return next.count;
+};
+const clearMfaFailures = (userId) => mfaFailures.delete(userId);
+
+const signMfaToken = (user, extra = {}) =>
+  jwt.sign(
+    { id: user.id, purpose: 'mfa_login', ...extra },
+    process.env.JWT_SECRET,
+    { expiresIn: MFA_LOGIN_TTL, jwtid: crypto.randomUUID() },
+  );
+
+const verifyPurposeJwt = (token, purpose) => {
+  const decoded = jwt.verify(token, process.env.JWT_SECRET);
+  if (decoded.purpose !== purpose) throw new Error('Invalid token purpose');
+  return decoded;
+};
+
+const mfaUnavailable = () =>
+  new supabaseMfa.MfaError('Two-step verification is temporarily unavailable. Please try again shortly.', 503, 'MFA_UNAVAILABLE');
+
+// Starts a TOTP challenge for a user that already has an authenticator linked.
+async function beginMfaChallenge(user) {
+  const authUserId = await supabaseMfa.ensureAuthUser(user);
+  const factors = await supabaseMfa.listUserFactors(authUserId);
+  const factor = factors.find((f) => f.factor_type === 'totp' && f.status === 'verified');
+  if (!factor) return null;
+  const session = await supabaseMfa.createAal1Session(user.email);
+  const challenge = await supabaseMfa.createChallenge(session.accessToken, factor.id);
+  return {
+    success: true,
+    mfa_required: true,
+    mfa_token: signMfaToken(user, { factor_id: factor.id, challenge_id: challenge.id }),
+    factor_id: factor.id,
+    challenge_id: challenge.id,
+  };
+}
+
+// After the password (or Google) is verified, decide whether the login must
+// stop for a second step: verify an existing authenticator code, or force
+// setup for roles listed in MFA_REQUIRED_ROLES. Returns null to log in now.
+async function twoStepLoginGate(user) {
+  if (!supabaseMfa.isConfigured) {
+    if (supabaseMfa.roleRequiresMfa(user.role)) throw mfaUnavailable();
+    return null;
+  }
+
+  if (user.mfa_enabled) {
+    try {
+      const challenge = await beginMfaChallenge(user);
+      if (challenge) return challenge;
+    } catch (err) {
+      console.error('[MFA] could not start challenge:', err.message);
+      throw mfaUnavailable();
+    }
+    // Flag says enabled but no verified factor exists in Supabase — repair it.
+    await prisma.user.update({ where: { id: user.id }, data: { mfa_enabled: false } });
+    user.mfa_enabled = false;
+  }
+
+  if (supabaseMfa.roleRequiresMfa(user.role)) {
+    return {
+      success: true,
+      mfa_setup_required: true,
+      setup_token: jwt.sign(
+        { id: user.id, purpose: 'mfa_setup' },
+        process.env.JWT_SECRET,
+        { expiresIn: MFA_SETUP_TTL, jwtid: crypto.randomUUID() },
+      ),
+      message: 'Set up two-step verification with an authenticator app to continue.',
+    };
+  }
+  return null;
+}
+
+// Auth for the setup endpoints: accepts a full access token (enabling from
+// profile) or the short-lived mfa_setup token issued by a paused login.
+const mfaActorAuth = async (req, res, next) => {
+  try {
+    const header = req.headers.authorization || '';
+    const token = header.startsWith('Bearer ') ? header.slice(7).trim() : null;
+    if (!token) return res.status(401).json({ success: false, message: 'Not authorized' });
+    const decoded = jwt.verify(token, process.env.JWT_SECRET);
+    const purpose = decoded.purpose || 'access';
+    if (purpose !== 'access' && purpose !== 'mfa_setup') {
+      return res.status(401).json({ success: false, message: 'Not authorized' });
+    }
+    const user = await prisma.user.findUnique({ where: { id: decoded.id } });
+    if (!user) return res.status(401).json({ success: false, message: 'Not authorized' });
+    if (!user.is_active) return res.status(403).json({ success: false, message: 'Account deactivated' });
+    if (user.is_approved === false) return res.status(403).json({ success: false, message: 'Your account is awaiting owner approval.' });
+    req.mfaUser = user;
+    req.mfaTokenPurpose = purpose;
+    next();
+  } catch {
+    return res.status(401).json({ success: false, message: 'Token invalid or expired' });
+  }
+};
+
+const sendMfaError = (res, err) => {
+  if (err instanceof supabaseMfa.MfaError) {
+    return res.status(err.status || 400).json({ success: false, message: err.message, code: err.code || undefined });
+  }
+  console.error('[MFA] unexpected error:', err?.message || err);
+  const fallback = mfaUnavailable();
+  return res.status(503).json({ success: false, message: fallback.message, code: fallback.code });
+};
+
+// ─── POST /api/auth/mfa/verify ────────────────────────────────────────────────
+// Second step of login: checks the 6-digit authenticator code against the
+// challenge issued by /login and only then issues the normal session token.
+router.post('/mfa/verify', async (req, res, next) => {
+  try {
+    const { mfa_token, code } = req.body || {};
+    const cleanCode = String(code || '').replace(/\D/g, '');
+    if (!mfa_token) {
+      return res.status(400).json({ success: false, code: 'MFA_SESSION_EXPIRED', message: 'Verification session missing. Please sign in again.' });
+    }
+    if (cleanCode.length !== 6) {
+      return res.status(400).json({ success: false, message: 'Enter the 6-digit code from your authenticator app.' });
+    }
+
+    let decoded;
+    try {
+      decoded = verifyPurposeJwt(mfa_token, 'mfa_login');
+      if (!decoded.factor_id || !decoded.challenge_id) throw new Error('incomplete');
+    } catch {
+      return res.status(401).json({ success: false, code: 'MFA_SESSION_EXPIRED', message: 'Verification session expired. Please sign in again.' });
+    }
+
+    const user = await prisma.user.findUnique({ where: { id: decoded.id } });
+    if (!user) return res.status(401).json({ success: false, message: 'Account not found' });
+    if (!user.is_active) return res.status(403).json({ success: false, message: 'Account deactivated' });
+    if (user.is_approved === false) return res.status(403).json({ success: false, message: 'Your account is awaiting owner approval.' });
+    if (!user.email) return res.status(400).json({ success: false, message: 'This account has no email address for two-step login.' });
+
+    if (mfaFailureCount(user.id) >= MFA_MAX_FAILURES) {
+      return res.status(429).json({ success: false, code: 'MFA_TOO_MANY_ATTEMPTS', message: 'Too many wrong codes. Please wait a few minutes and sign in again.' });
+    }
+
+    try {
+      const session = await supabaseMfa.createAal1Session(user.email);
+      await supabaseMfa.verifyChallenge(session.accessToken, decoded.factor_id, decoded.challenge_id, cleanCode);
+    } catch (err) {
+      if (err instanceof supabaseMfa.MfaError && err.code === 'MFA_INVALID_CODE') {
+        const failures = noteMfaFailure(user.id);
+        if (failures >= MFA_MAX_FAILURES) {
+          return res.status(429).json({ success: false, code: 'MFA_TOO_MANY_ATTEMPTS', message: 'Too many wrong codes. Please wait a few minutes and sign in again.' });
+        }
+        return res.status(400).json({ success: false, code: err.code, message: err.message, attempts_left: MFA_MAX_FAILURES - failures });
+      }
+      return sendMfaError(res, err);
+    }
+
+    clearMfaFailures(user.id);
+    res.json({ success: true, token: signToken(user), user: authPayload(user) });
+  } catch (err) { next(err); }
+});
+
+// ─── POST /api/auth/mfa/challenge ─────────────────────────────────────────────
+// The authenticator challenge lapses after a few minutes. The sign-in screen
+// swaps its expired session for a fresh challenge without asking the password
+// again, as long as the short-lived mfa_token is still valid.
+router.post('/mfa/challenge', async (req, res, next) => {
+  try {
+    const { mfa_token } = req.body || {};
+    let decoded;
+    try {
+      decoded = verifyPurposeJwt(mfa_token, 'mfa_login');
+      if (!decoded.factor_id) throw new Error('incomplete');
+    } catch {
+      return res.status(401).json({ success: false, code: 'MFA_SESSION_EXPIRED', message: 'Verification session expired. Please sign in again.' });
+    }
+    const user = await prisma.user.findUnique({ where: { id: decoded.id } });
+    if (!user) return res.status(401).json({ success: false, message: 'Account not found' });
+    if (!user.is_active) return res.status(403).json({ success: false, message: 'Account deactivated' });
+    if (user.is_approved === false) return res.status(403).json({ success: false, message: 'Your account is awaiting owner approval.' });
+    if (!user.email) return res.status(400).json({ success: false, message: 'This account has no email address for two-step login.' });
+
+    try {
+      const session = await supabaseMfa.createAal1Session(user.email);
+      const challenge = await supabaseMfa.createChallenge(session.accessToken, decoded.factor_id);
+      res.json({
+        success: true,
+        mfa_required: true,
+        mfa_token: signMfaToken(user, { factor_id: decoded.factor_id, challenge_id: challenge.id }),
+        factor_id: decoded.factor_id,
+        challenge_id: challenge.id,
+      });
+    } catch (err) { return sendMfaError(res, err); }
+  } catch (err) { next(err); }
+});
+
+// ─── POST /api/auth/mfa/setup ─────────────────────────────────────────────────
+// Starts authenticator-app enrollment for the signed-in user, or for a login
+// paused on the forced-setup step (Authorization: Bearer <setup_token>).
+router.post('/mfa/setup', mfaActorAuth, async (req, res, next) => {
+  try {
+    if (!supabaseMfa.isConfigured) throw mfaUnavailable();
+    const user = req.mfaUser;
+    if (user.mfa_enabled) {
+      return res.status(400).json({ success: false, code: 'MFA_ALREADY_ENABLED', message: 'Two-step login is already enabled on this account.' });
+    }
+    if (!user.email) return res.status(400).json({ success: false, message: 'This account has no email address for two-step login.' });
+
+    const authUserId = await supabaseMfa.ensureAuthUser(user);
+    const existing = await supabaseMfa.listUserFactors(authUserId);
+    const verified = existing.find((f) => f.factor_type === 'totp' && f.status === 'verified');
+    if (verified) {
+      await prisma.user.update({ where: { id: user.id }, data: { mfa_enabled: true } });
+      return res.status(409).json({ success: false, code: 'MFA_ALREADY_ENROLLED', message: 'An authenticator is already linked to this account. Sign in again and enter its code.' });
+    }
+    // Drop abandoned attempts so Supabase's limit on unverified factors never trips.
+    for (const factor of existing) {
+      if (factor.factor_type === 'totp' && factor.status === 'unverified') {
+        try { await supabaseMfa.deleteFactor(authUserId, factor.id); } catch {}
+      }
+    }
+
+    const session = await supabaseMfa.createAal1Session(user.email);
+    const enrolled = await supabaseMfa.enrollTotp(session.accessToken, req.body?.device_name || 'Authenticator app');
+    res.json({
+      success: true,
+      factor_id: enrolled.factorId,
+      qr_code: enrolled.qrCode,
+      secret: enrolled.secret,
+      uri: enrolled.uri,
+      issuer: 'Biryani Box',
+      account: user.email,
+    });
+  } catch (err) { return sendMfaError(res, err); }
+});
+
+// ─── POST /api/auth/mfa/setup-verify ──────────────────────────────────────────
+// Confirms enrollment with the first 6-digit code from the app, turns two-step
+// login on, and returns a session (finishing a paused login or refreshing it).
+router.post('/mfa/setup-verify', mfaActorAuth, async (req, res, next) => {
+  try {
+    if (!supabaseMfa.isConfigured) throw mfaUnavailable();
+    const user = req.mfaUser;
+    const factorId = String(req.body?.factor_id || '').trim();
+    const cleanCode = String(req.body?.code || '').replace(/\D/g, '');
+    if (!factorId) return res.status(400).json({ success: false, message: 'Restart the authenticator setup.' });
+    if (cleanCode.length !== 6) return res.status(400).json({ success: false, message: 'Enter the 6-digit code shown in your authenticator app.' });
+
+    const authUserId = await supabaseMfa.ensureAuthUser(user);
+    const factors = await supabaseMfa.listUserFactors(authUserId);
+    const factor = factors.find((f) => f.id === factorId && f.factor_type === 'totp');
+    if (!factor) {
+      return res.status(400).json({ success: false, code: 'MFA_FACTOR_NOT_FOUND', message: 'This setup expired. Please start again.' });
+    }
+
+    const session = await supabaseMfa.createAal1Session(user.email);
+    const challenge = await supabaseMfa.createChallenge(session.accessToken, factorId);
+    await supabaseMfa.verifyChallenge(session.accessToken, factorId, challenge.id, cleanCode);
+
+    const updated = await prisma.user.update({ where: { id: user.id }, data: { mfa_enabled: true } });
+    res.json({
+      success: true,
+      mfa_enabled: true,
+      message: 'Two-step verification enabled.',
+      token: signToken(updated),
+      user: authPayload(updated),
+    });
+  } catch (err) { return sendMfaError(res, err); }
+});
+
+// ─── GET /api/auth/mfa/status ─────────────────────────────────────────────────
+router.get('/mfa/status', protect, async (req, res, next) => {
+  try {
+    const row = await prisma.user.findUnique({ where: { id: req.user.id }, select: { mfa_enabled: true, role: true } });
+    if (!row) return res.status(404).json({ success: false, message: 'User not found' });
+    res.json({
+      success: true,
+      enabled: !!row.mfa_enabled,
+      required: supabaseMfa.roleRequiresMfa(row.role),
+      available: supabaseMfa.isConfigured,
+    });
+  } catch (err) { next(err); }
+});
+
+// ─── POST /api/auth/mfa/disable ───────────────────────────────────────────────
+router.post('/mfa/disable', protect, async (req, res, next) => {
+  try {
+    const user = await prisma.user.findUnique({ where: { id: req.user.id } });
+    if (!user) return res.status(404).json({ success: false, message: 'User not found' });
+    if (user.password_hash) {
+      const pw = req.body?.password;
+      if (typeof pw !== 'string' || !pw) {
+        return res.status(400).json({ success: false, message: 'Enter your current password to turn off two-step login.' });
+      }
+      const ok = await matchPassword(pw, user.password_hash);
+      if (!ok) return res.status(401).json({ success: false, message: 'Current password is incorrect.' });
+    }
+
+    if (supabaseMfa.isConfigured && (user.supabase_uid || user.mfa_enabled)) {
+      try {
+        await supabaseMfa.removeAllTotpFactors(user);
+      } catch (err) {
+        console.error('[MFA] disable cleanup failed:', err.message);
+        return sendMfaError(res, err);
+      }
+    }
+    await prisma.user.update({ where: { id: user.id }, data: { mfa_enabled: false } });
+    const forced = supabaseMfa.roleRequiresMfa(user.role);
+    res.json({
+      success: true,
+      mfa_enabled: false,
+      message: forced
+        ? 'Two-step login turned off. Your role requires it, so you will be asked to set it up again at next sign-in.'
+        : 'Two-step login turned off.',
+    });
+  } catch (err) { next(err); }
 });
 
 // ─── POST /api/auth/login ─────────────────────────────────────────────────────
@@ -513,16 +968,30 @@ router.post('/login', async (req, res, next) => {
     }
 
     if (!user.is_active) return res.status(403).json({ success: false, message: 'Account deactivated' });
+    if (!user.is_verified && user.is_approved === false) {
+      return res.status(403).json({
+        success: false,
+        message: 'Please verify your email address with the OTP we sent to finish creating your account.',
+      });
+    }
     if (user.is_approved === false) {
       return res.status(403).json({ success: false, message: 'Your account is awaiting owner approval.' });
     }
+
+    // Two-step login (authenticator app TOTP): pauses login until the code is
+    // verified, or asks privileged roles to set up an authenticator first.
+    const mfaGate = await twoStepLoginGate(user);
+    if (mfaGate) return res.json(mfaGate);
 
     res.json({
       success: true,
       token:   signToken(user),
       user:    authPayload(user),
     });
-  } catch (err) { next(err); }
+  } catch (err) {
+    if (err instanceof supabaseMfa.MfaError) return sendMfaError(res, err);
+    next(err);
+  }
 });
 
 // ─── POST /api/auth/google ────────────────────────────────────────────────────
@@ -596,12 +1065,20 @@ router.post('/google', async (req, res, next) => {
       return res.status(403).json({ success: false, message: 'Your account is awaiting owner approval.' });
     }
 
+    // Same two-step gate as password login — Google proves the email, the
+    // authenticator code still protects the account.
+    const mfaGate = await twoStepLoginGate(user);
+    if (mfaGate) return res.json(mfaGate);
+
     res.json({
       success: true,
       token:   signToken(user),
       user:    authPayload(user),
     });
-  } catch (err) { next(err); }
+  } catch (err) {
+    if (err instanceof supabaseMfa.MfaError) return sendMfaError(res, err);
+    next(err);
+  }
 });
 
 // ─── POST /api/auth/logout ────────────────────────────────────────────────────
@@ -615,7 +1092,7 @@ router.get('/me', protect, async (req, res, next) => {
     const user = await prisma.user.findUnique({ where: { id: req.user.id } });
     if (!user) return res.status(404).json({ success: false, message: 'User not found' });
     // Mirrors `.select('-password_hash -reset_token -reset_expire -otp_code')`
-    const { password_hash, reset_token, reset_expire, otp_code, ...safe } = user;
+    const { password_hash, reset_token, reset_expire, otp_code, supabase_uid, ...safe } = user;
     res.json({ success: true, data: withId(safe) });
   } catch (err) { next(err); }
 });

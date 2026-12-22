@@ -12,6 +12,7 @@ import {
 import Navbar from '../components/Navbar';
 import Footer from '../components/Footer';
 import OrderCountdown from '../components/OrderCountdown';
+import TwoStepSecurity from '../components/TwoStepSecurity';
 import { ordersAPI, addressesAPI, announcementsAPI, feedbackAPI, loyaltyAPI, usersAPI, authAPI } from '../services/api';
 import '../styles/cart-light.css';
 
@@ -1412,6 +1413,9 @@ const ProfileHub = () => {
                     </form>
                   )}
                 </div>
+
+                {/* Two-step login (authenticator app TOTP) */}
+                <TwoStepSecurity variant="glass" />
               </div>
             </MotionDiv>
           )}

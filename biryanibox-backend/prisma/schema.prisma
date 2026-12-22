@@ -94,6 +94,11 @@ model User {
   reset_token  String?
   reset_expire DateTime?
 
+  // Two-step login (authenticator app TOTP via Supabase Auth).
+  // supabase_uid links this row to the matching auth.users record.
+  supabase_uid String? @unique
+  mfa_enabled  Boolean @default(false)
+
   // Mongoose timestamps: { createdAt: 'created_at' } (updatedAt keeps its default name)
   created_at DateTime @default(now())
   updatedAt  DateTime @updatedAt

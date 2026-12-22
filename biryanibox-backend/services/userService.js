@@ -69,7 +69,9 @@ function generateOtp() {
 /** JWT payload key stays `id` so existing tokens and decoded shapes are unchanged. */
 function signToken(user) {
   return jwt.sign(
-    { id: user.id || user._id, role: user.role },
+    // purpose marks this as a real access token so the short-lived two-step
+    // tokens (mfa_login / mfa_setup) can never pass protect.
+    { id: user.id || user._id, role: user.role, purpose: 'access' },
     process.env.JWT_SECRET,
     { expiresIn: process.env.JWT_EXPIRE },
   );

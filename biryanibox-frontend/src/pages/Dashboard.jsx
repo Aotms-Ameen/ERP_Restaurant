@@ -26,6 +26,7 @@ import POS from '../components/POS';
 import WhatsAppAutomation, { AUTOMATION_SUBS } from '../components/whatsapp/WhatsAppAutomation';
 import TableQRModal, { TableQRThumb } from '../components/TableQR';
 import { SpiceMeter, SpicePicker } from '../components/SpiceMeter';
+import TwoStepSecurity from '../components/TwoStepSecurity';
 import { resolveMenuImage } from '../utils/menuImage';
 import '../styles/admin-theme.css';
 import '../styles/glass-system.css';
@@ -5881,6 +5882,7 @@ const StaffManagement = ({ currentUserRole, onViewProfile }) => {
   const [pendingAccounts, setPendingAccounts] = useState([]);
   const [pendingRoles, setPendingRoles] = useState({});
   const [pendingBusy, setPendingBusy] = useState('');
+  const [mfaBusy, setMfaBusy] = useState('');
   const [allTables, setAllTables] = useState([]);
   const [activeShiftIds, setActiveShiftIds] = useState(new Set()); // user IDs currently on shift
   const [waiterTableMap, setWaiterTableMap] = useState({}); // waiterId → [tableIds]
@@ -5957,6 +5959,19 @@ const StaffManagement = ({ currentUserRole, onViewProfile }) => {
       if (approved) load(true);
     } catch (err) { flash(err.message || 'Could not update the account', 'error'); }
     finally { setPendingBusy(''); }
+  };
+
+  // Owner removes a staff member's authenticator app so they can enroll a new
+  // device at their next sign-in (two-step login TOTP reset).
+  const resetUserMfa = async (u) => {
+    if (!window.confirm(`Reset the authenticator app for ${u.name}? They will set up two-step verification again at their next sign-in.`)) return;
+    setMfaBusy(u._id);
+    try {
+      const res = await usersAPI.resetMfa(u._id);
+      flash(res?.message || `${u.name}'s authenticator app was reset`);
+      load(true);
+    } catch (err) { flash(err.message || 'Could not reset the authenticator app', 'error'); }
+    finally { setMfaBusy(''); }
   };
 
   const openAdd = () => {
@@ -6403,6 +6418,13 @@ const StaffManagement = ({ currentUserRole, onViewProfile }) => {
                       title={u.is_active ? 'Disable' : 'Enable'} aria-label={u.is_active ? `Disable ${u.name}` : `Enable ${u.name}`}>
                       {u.is_active ? <ToggleLeft size={13} /> : <ToggleRight size={13} />}
                     </button>
+                    {currentUserRole === 'owner' && u.mfa_enabled && (
+                      <button onClick={() => resetUserMfa(u)} disabled={mfaBusy === u._id}
+                        className="p-2 flex items-center justify-center rounded-lg border bg-violet-50 text-violet-700 border-violet-200 hover:bg-violet-600 hover:text-white transition-all disabled:opacity-50"
+                        title="Reset 2FA" aria-label={`Reset two-step login for ${u.name}`}>
+                        <Shield size={13} />
+                      </button>
+                    )}
                     {currentUserRole === 'owner' && (
                       <button onClick={() => setDelConfirm(u)} className="p-2 flex items-center justify-center rounded-lg border bg-red-50 text-red-600 border-red-200 hover:bg-red-600 hover:text-white transition-all" title="Delete" aria-label={`Remove ${u.name}`}><Trash2 size={13} /></button>
                     )}
@@ -11753,6 +11775,7 @@ const MyProfilePanel = ({ user }) => {
 
       {/* ── SECURITY TAB ────────────────────────────────────────── */}
       {tab === 'security' && (
+        <div className="space-y-4">
         <div className="gl-panel">
           <div className="gl-panel-head">
             <div>
@@ -11801,6 +11824,8 @@ const MyProfilePanel = ({ user }) => {
               </ul>
             </div>
           </div>
+        </div>
+        <TwoStepSecurity variant="gl" />
         </div>
       )}
 

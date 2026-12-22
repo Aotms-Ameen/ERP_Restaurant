@@ -131,6 +131,36 @@ router.patch('/me/password', protect, async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+// POST /api/users/me/device-token — register this phone for push alerts
+router.post('/me/device-token', protect, async (req, res, next) => {
+  try {
+    const token = typeof req.body.token === 'string' ? req.body.token.trim() : '';
+    if (!token) return res.status(400).json({ success: false, message: 'Device token required' });
+    const platform = ['android', 'ios', 'web'].includes(req.body.platform) ? req.body.platform : 'android';
+    const deviceInfo = req.body.device_info ? String(req.body.device_info).slice(0, 200) : null;
+
+    // FCM tokens are unique per install: a phone that signs into another account
+    // must move the token to that user rather than leave alerts on the old owner.
+    const saved = await prisma.deviceToken.upsert({
+      where: { token },
+      update: { user_id: req.user.id, platform, device_info: deviceInfo },
+      create: { user_id: req.user.id, token, platform, device_info: deviceInfo },
+    });
+    res.json({ success: true, data: withId(saved) });
+  } catch (err) { next(err); }
+});
+
+// DELETE /api/users/me/device-token — clear this phone on logout (or every phone)
+router.delete('/me/device-token', protect, async (req, res, next) => {
+  try {
+    const raw = req.body?.token !== undefined ? req.body.token : req.query.token;
+    const token = typeof raw === 'string' ? raw.trim() : '';
+    const where = { user_id: req.user.id, ...(token ? { token } : {}) };
+    const result = await prisma.deviceToken.deleteMany({ where });
+    res.json({ success: true, message: 'Device token removed', deleted: result.count });
+  } catch (err) { next(err); }
+});
+
 // GET /api/users/:id
 router.get('/:id', protect, async (req, res, next) => {
   try {

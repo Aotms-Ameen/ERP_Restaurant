@@ -906,9 +906,13 @@ export default function DeliveryDashboard() {
   };
 
   const handleDeliver = async (id) => {
+    // Riders must enter the customer's delivery OTP (sent on WhatsApp) before
+    // the backend accepts the delivery as completed.
+    const otp = (window.prompt('Enter the delivery OTP sent to the customer on WhatsApp') || '').trim();
+    if (!otp) return;
     setActLoading(true);
     try {
-      await deliveryAPI.updateStatus(id, 'delivered');
+      await deliveryAPI.updateStatus(id, 'delivered', '', { delivery_otp: otp });
       showFlash('🎉 Delivered! Thank-you & review request sent to the customer on WhatsApp.', 'success');
       await loadAll();
       setTab('active'); // Stay on active tab so rider can see the Paid button

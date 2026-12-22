@@ -110,7 +110,17 @@ model User {
   deliveriesDispatched Delivery[] @relation("DeliveryDispatchedBy")
 
   notifications Notification[]
+  deviceTokens  DeviceToken[]
   reviews       Review[]
+
+  // Rider mobile app (Step 3): profile extras, status history, issues, cash handovers.
+  riderProfile           RiderProfile?
+  deliveryStatusHistory  DeliveryStatusHistory[] @relation("DeliveryHistoryRider")
+  deliveryIssues         DeliveryIssue[]         @relation("RiderIssues")
+  deliverySkips          DeliverySkip[]          @relation("RiderDeliverySkips")
+  cashReconciliations    CashReconciliation[]     @relation("RiderCashReconciliations")
+  supportTickets         SupportTicket[]          @relation("RiderSupportTickets")
+  sosAlerts              SosAlert[]               @relation("RiderSosAlerts")
 
   // Feedback tracks an owner reply and a manager reply separately, so the same
   // user can appear in five different roles on one row.
@@ -453,6 +463,32 @@ model Delivery {
   delivered_at    DateTime?
   paid_at         DateTime?
 
+  // ── Rider app (Step 3) ──────────────────────────────────────────────────
+  // When the rider request stops being offered in /available. Null = no expiry.
+  expires_at              DateTime?
+  // Stamped once when a pending request passes expires_at (auto-expire audit).
+  expired_at              DateTime?
+  // Prompt sub-states mapped onto timestamps (see STEP1_ANALYSIS.md §6).
+  reached_restaurant_at   DateTime?
+  reached_customer_at     DateTime?
+  // One-time codes are generated server-side (pickup: counter screen, delivery:
+  // customer WhatsApp). The plain code is never returned to the rider app.
+  pickup_otp              String?   @db.VarChar(10)
+  pickup_otp_expires      DateTime?
+  pickup_otp_verified_at  DateTime?
+  delivery_otp            String?   @db.VarChar(10)
+  delivery_otp_expires    DateTime?
+  delivery_otp_verified_at DateTime?
+  // Failed / return flow and proof-of-delivery photo.
+  failure_reason          String?   @db.VarChar(200)
+  proof_of_delivery_url   String?   @db.VarChar(500)
+  // Return-to-restaurant workflow after a failed delivery (status stays
+  // 'failed'): null | return_initiated | returned.
+  return_status           String?   @db.VarChar(30)
+  // Rider earnings beyond delivery_fee (incentives / bonuses).
+  incentive               Float     @default(0)
+  bonus                   Float     @default(0)
+
   // Mongoose timestamps: true -> createdAt/updatedAt, NOT snake_case.
   // deliveries.js sorts on updatedAt, so the names must survive.
   createdAt DateTime @default(now())
@@ -463,7 +499,12 @@ model Delivery {
   customer     User? @relation("DeliveryCustomer", fields: [customer_id], references: [id], onDelete: SetNull)
   dispatchedBy User? @relation("DeliveryDispatchedBy", fields: [dispatched_by], references: [id], onDelete: SetNull)
 
+  statusHistory DeliveryStatusHistory[]
+  issues        DeliveryIssue[]
+  skips         DeliverySkip[]
+
   @@index([status])
+  @@index([status, expires_at])
   @@index([driver_id])
   @@map("deliveries")
 }
@@ -502,6 +543,233 @@ model Notification {
   @@index([user_id, is_read])
   @@index([user_id, created_at])
   @@map("notifications")
+}
+
+// FCM registration for the mobile apps. One row per installed device; the
+// rider app registers after login and removes the row on logout. `token` is
+// unique because a phone that signs into another account must move its token
+// to the new user instead of leaving alerts on the previous owner.
+model DeviceToken {
+  id String @id @default(dbgenerated("substr(replace(gen_random_uuid()::text, '-', ''), 1, 24)"))
+
+  user_id     String
+  token       String  @unique
+  // android | ios | web
+  platform    String  @default("android")
+  device_info String? @db.VarChar(200)
+
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  user User @relation(fields: [user_id], references: [id], onDelete: Cascade)
+
+  @@index([user_id])
+  @@map("device_tokens")
+}
+
+// One row per rider: the registration extras that do not already live on users
+// (licence, vehicle registration, document URLs, availability). `is_approved`
+// on users stays the single approval flag; `status` mirrors it for the app UI.
+model RiderProfile {
+  id String @id @default(dbgenerated("substr(replace(gen_random_uuid()::text, '-', ''), 1, 24)"))
+
+  user_id String @unique
+
+  // Vehicle
+  vehicle_registration_number String? @db.VarChar(30)
+  vehicle_model               String? @db.VarChar(80)
+
+  // Driving licence
+  licence_number String?   @db.VarChar(40)
+  licence_expiry DateTime?
+
+  // Document URLs (profile photo, licence, government ID, RC)
+  profile_photo_url    String? @db.VarChar(500)
+  licence_document_url String? @db.VarChar(500)
+  id_document_url      String? @db.VarChar(500)
+  rc_document_url      String? @db.VarChar(500)
+
+  // Bank details (account number / IFSC stay on users)
+  bank_account_holder String? @db.VarChar(100)
+  bank_name           String? @db.VarChar(100)
+  upi_id              String? @db.VarChar(100)
+
+  // Availability
+  is_online      Boolean   @default(false)
+  last_online_at DateTime?
+
+  // pending | approved | rejected
+  status      String  @default("pending") @db.VarChar(20)
+  review_note String? @db.VarChar(300)
+
+  // Dashboard metric
+  total_distance_km Float @default(0)
+
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  user User @relation(fields: [user_id], references: [id], onDelete: Cascade)
+
+  @@map("rider_profiles")
+}
+
+// Every delivery status transition (and counter dispatch) appends a row here.
+// Written fire-and-forget so a logging failure can never fail the transition.
+model DeliveryStatusHistory {
+  id String @id @default(dbgenerated("substr(replace(gen_random_uuid()::text, '-', ''), 1, 24)"))
+
+  delivery_id    String
+  previous_status String?
+  new_status     String
+  // Rider who performed the transition (null for counter/manager actions).
+  rider_id String?
+  lat      Float?
+  lng      Float?
+  remarks  String? @db.VarChar(300)
+
+  created_at DateTime @default(now())
+
+  delivery Delivery @relation(fields: [delivery_id], references: [id], onDelete: Cascade)
+  rider    User?    @relation("DeliveryHistoryRider", fields: [rider_id], references: [id], onDelete: SetNull)
+
+  @@index([delivery_id, created_at])
+  @@map("delivery_status_history")
+}
+
+// Issues reported by a rider at pickup or delivery (missing items, damaged box,
+// wrong order, restaurant delay, ...).
+model DeliveryIssue {
+  id String @id @default(dbgenerated("substr(replace(gen_random_uuid()::text, '-', ''), 1, 24)"))
+
+  delivery_id String
+  order_id    String?
+  rider_id    String
+  // missing_items | damaged_package | wrong_order | restaurant_delay | other
+  issue_type  String  @db.VarChar(50)
+  description String?
+  image_url   String? @db.VarChar(500)
+  // open | in_review | resolved | rejected
+  status      String  @default("open") @db.VarChar(20)
+
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  delivery Delivery @relation(fields: [delivery_id], references: [id], onDelete: Cascade)
+  rider    User     @relation("RiderIssues", fields: [rider_id], references: [id], onDelete: Cascade)
+
+  @@index([delivery_id])
+  @@index([rider_id, created_at])
+  @@map("delivery_issues")
+}
+
+// One rider's reason for rejecting a delivery request. `rejected_by` on
+// deliveries stays the fast "do not offer again" flag; this table keeps the
+// reason and when the rider skipped it (one row per rider per delivery).
+model DeliverySkip {
+  id String @id @default(dbgenerated("substr(replace(gen_random_uuid()::text, '-', ''), 1, 24)"))
+
+  delivery_id String
+  rider_id    String
+  reason      String? @db.VarChar(200)
+
+  created_at DateTime @default(now())
+
+  delivery Delivery @relation(fields: [delivery_id], references: [id], onDelete: Cascade)
+  rider    User     @relation("RiderDeliverySkips", fields: [rider_id], references: [id], onDelete: Cascade)
+
+  @@unique([delivery_id, rider_id])
+  @@index([rider_id, created_at])
+  @@map("delivery_skips")
+}
+
+// Cash handover from a rider to the counter/manager at the end of a shift.
+model CashReconciliation {
+  id String @id @default(dbgenerated("substr(replace(gen_random_uuid()::text, '-', ''), 1, 24)"))
+
+  rider_id String
+  // Deliveries settled in this handover.
+  delivery_ids     String[] @default([])
+  collected_amount Float    @default(0)
+  submitted_amount Float    @default(0)
+  difference       Float    @default(0)
+  // pending | verified | mismatch
+  verification_status String  @default("pending") @db.VarChar(20)
+  notes               String? @db.VarChar(300)
+  reconciled_by       String?
+  reconciled_at       DateTime?
+
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  rider User @relation("RiderCashReconciliations", fields: [rider_id], references: [id], onDelete: Cascade)
+
+  @@index([rider_id, created_at])
+  @@map("cash_reconciliations")
+}
+
+// Rider support tickets (Step 9): delivery/restaurant issues, payment, account
+// or app problems. Managers reply and move the status; the rider sees the
+// reply in Support History.
+model SupportTicket {
+  id String @id @default(dbgenerated("substr(replace(gen_random_uuid()::text, '-', ''), 1, 24)"))
+
+  rider_id    String
+  // Optional link to the trip the issue is about (no FK so old deliveries can be deleted).
+  delivery_id String?
+  order_id    String?
+  // delivery_issue | restaurant_issue | payment | account | app | other
+  category    String  @default("other") @db.VarChar(30)
+  subject     String  @db.VarChar(150)
+  description String
+  // low | normal | high | urgent
+  priority    String  @default("normal") @db.VarChar(20)
+  // open | in_review | resolved | closed
+  status      String  @default("open") @db.VarChar(20)
+
+  reply      String?
+  replied_by String?
+  replied_at DateTime?
+  resolved_at DateTime?
+
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  rider User @relation("RiderSupportTickets", fields: [rider_id], references: [id], onDelete: Cascade)
+
+  @@index([rider_id, created_at])
+  @@index([status])
+  @@map("support_tickets")
+}
+
+// Emergency SOS alerts (Step 9): created from the rider app and pushed to
+// owner/manager/counter inboxes. Managers acknowledge and resolve them.
+model SosAlert {
+  id String @id @default(dbgenerated("substr(replace(gen_random_uuid()::text, '-', ''), 1, 24)"))
+
+  rider_id    String
+  delivery_id String?
+  order_id    String?
+  lat         Float?
+  lng         Float?
+  address     String? @db.VarChar(300)
+  message     String? @db.VarChar(300)
+  // open | acknowledged | resolved | false_alarm
+  status      String  @default("open") @db.VarChar(20)
+
+  acknowledged_by String?
+  acknowledged_at DateTime?
+  resolved_by     String?
+  resolved_at     DateTime?
+  resolution_note String? @db.VarChar(300)
+
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  rider User @relation("RiderSosAlerts", fields: [rider_id], references: [id], onDelete: Cascade)
+
+  @@index([rider_id, created_at])
+  @@index([status])
+  @@map("sos_alerts")
 }
 
 model Review {
@@ -880,6 +1148,9 @@ model ShiftLog {
   // YYYY-MM-DD, stored as a string exactly as Mongo did.
   date             String?
   duration_minutes Int?
+  // Step 10: break tracking (accumulated completed minutes + live break start).
+  break_started_at DateTime?
+  break_minutes    Int     @default(0)
   notes            String? @db.VarChar(300)
 
   // active | completed

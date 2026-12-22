@@ -427,6 +427,9 @@ const startedTemplateNames = () => templateNamesFor('DELIVERY_STARTED_WA_TEMPLAT
 const thankYouTemplateNames = () => templateNamesFor('ORDER_THANKYOU_WA_TEMPLATE', [
   'delivery_thankyou', 'order_thankyou', 'thank_you', 'order_feedback',
 ]);
+const deliveryOtpTemplateNames = () => templateNamesFor('DELIVERY_OTP_WA_TEMPLATE', [
+  'delivery_otp', 'order_delivery_otp', 'delivery_verification',
+]);
 
 /** The language preference: en_US, then en, then anything else English. */
 const languageRank = (language) => {
@@ -1915,6 +1918,12 @@ const sendOrderStartedToCustomer = async ({ order, delivery = null, rider = null
   } else {
     parts.push('📍 Live location: your rider will share it shortly.');
   }
+  // The delivery OTP travels with the same message so the customer has it by
+  // the time the rider arrives. It is never included once already verified.
+  const deliveryOtp = String(delivery?.delivery_otp || '').trim();
+  if (deliveryOtp && !delivery?.delivery_otp_verified_at) {
+    parts.push('', `🔐 *Delivery OTP:* ${deliveryOtp} — share this code with your rider at handover.`);
+  }
   parts.push('', `Thank you for ordering from ${RESTAURANT_NAME}!`);
 
   const text = parts.join('\n');
@@ -2003,6 +2012,135 @@ const sendOrderStartedToCustomer = async ({ order, delivery = null, rider = null
     });
   } catch (err) {
     console.error('[Leads] the delivery-started stamp was not written:', err.message);
+  }
+  try { inboxBus.publish(conversation.id); } catch { /* nobody listening */ }
+
+  return result;
+};
+
+/**
+ * Sent when the rider reaches the customer or taps "Resend OTP": the code the
+ * customer reads out at handover so the delivery can be completed. Follows the
+ * same 24-hour window rule as the other customer updates (free-form while the
+ * window is open, an approved template otherwise). The plain code is never
+ * returned to the rider app.
+ */
+const sendDeliveryOtpToCustomer = async ({ order, delivery = null } = {}) => {
+  if (!order) return { sent: false, reason: 'no-order' };
+  const otp = String(delivery?.delivery_otp || '').trim();
+  if (!otp) return { sent: false, reason: 'no-otp' };
+
+  const contactInfo = await resolveOrderContact(order);
+  const phone = withCountry(normaliseWaId(contactInfo.phone));
+  if (!phone) return { sent: false, reason: 'no-phone' };
+
+  const contact = await upsertContact({ phone, name: contactInfo.name, email: contactInfo.email });
+  if (!contact) return { sent: false, reason: 'error', error: 'The lead could not be stored' };
+
+  let conversation = await prisma.whatsAppConversation.findFirst({
+    where: { contact_id: contact.id, status: 'open' },
+    orderBy: { last_message_at: 'desc' },
+  });
+  if (!conversation) conversation = await prisma.whatsAppConversation.create({ data: { contact_id: contact.id } });
+
+  const orderNumber = order.order_number || order.id;
+  const expiresAt = delivery?.delivery_otp_expires ? new Date(delivery.delivery_otp_expires) : null;
+  const hoursLeft = expiresAt && !Number.isNaN(expiresAt.getTime())
+    ? Math.max(1, Math.round((expiresAt.getTime() - Date.now()) / 3600000))
+    : null;
+
+  const parts = [
+    contactInfo.name ? `🔐 *${contactInfo.name}, your delivery OTP*` : '🔐 *Your delivery OTP*',
+    `Order #${orderNumber} is arriving. Share this code with your rider at handover: *${otp}*`,
+  ];
+  if (hoursLeft) parts.push(`This code is valid for the next ${hoursLeft} hour${hoursLeft === 1 ? '' : 's'}.`);
+  parts.push('', 'Do not share this code before your order is handed over.');
+
+  const text = parts.join('\n');
+  const payload = {
+    source: 'delivery-otp',
+    order_id: String(order.id),
+    order_number: order.order_number || null,
+    delivery_id: delivery?.id || null,
+    customer_name: contactInfo.name || null,
+    otp_expires: delivery?.delivery_otp_expires || null,
+  };
+
+  const note = await prisma.whatsAppMessage.create({
+    data: {
+      conversation_id: conversation.id,
+      direction: 'out',
+      message_type: 'note',
+      kind: 'note',
+      status: 'sent',
+      meta_id: null,
+      body: text,
+      payload,
+    },
+  });
+  await prisma.whatsAppConversation.update({
+    where: { id: conversation.id },
+    data: { last_message_at: note.created_at, status: 'open' },
+  }).catch(() => {});
+
+  const lastInbound = await prisma.whatsAppMessage.findFirst({
+    where: { direction: 'in', conversation: { is: { contact_id: contact.id } } },
+    orderBy: { created_at: 'desc' },
+    select: { created_at: true },
+  });
+  if (!lastInbound || Date.now() - lastInbound.created_at.getTime() > WINDOW_MS) {
+    // Outside the window only an approved template can reach the customer.
+    let byTemplate = null;
+    try {
+      byTemplate = await sendByApprovedTemplate({
+        contact,
+        conversation,
+        noteId: note.id,
+        source: 'delivery-otp',
+        orderId: order.id,
+        facts: {
+          name: contactInfo.name || 'there',
+          order_number: String(orderNumber),
+          details: `Delivery OTP: ${otp}`,
+          total: RUPEES.format(money(order.total)),
+          eta: '',
+          order_type: 'Home delivery',
+        },
+        templateNames: deliveryOtpTemplateNames(),
+      });
+    } catch (err) {
+      console.error('[Leads] The delivery-otp template was not sent:', err?.message || err);
+    }
+    const result = byTemplate ?? { sent: false, reason: 'outside-24h' };
+    await prisma.whatsAppMessage.update({
+      where: { id: note.id },
+      data: { payload: { ...payload, delivery: result } },
+    }).catch(() => {});
+    try { inboxBus.publish(conversation.id); } catch { /* nobody listening */ }
+    return result;
+  }
+
+  const account = await wa.getAccount();
+  if (!wa.canSend(account)) return { sent: false, reason: 'cannot-send' };
+
+  const outcome = await botFlowService.sendLine({
+    account,
+    contact,
+    conversation,
+    text,
+    payload: { ...payload, note_id: note.id },
+  });
+
+  const result = outcome.status === 'sent'
+    ? { sent: true, meta_id: outcome.metaId }
+    : { sent: false, reason: 'refused', error: outcome.error ?? null };
+  try {
+    await prisma.whatsAppMessage.update({
+      where: { id: note.id },
+      data: { payload: { ...payload, delivery: result } },
+    });
+  } catch (err) {
+    console.error('[Leads] the delivery-otp stamp was not written:', err.message);
   }
   try { inboxBus.publish(conversation.id); } catch { /* nobody listening */ }
 
@@ -2152,6 +2290,7 @@ module.exports = {
   sendKitchenConfirmation,
   sendTakeawayReadyToCustomer,
   sendOrderStartedToCustomer,
+  sendDeliveryOtpToCustomer,
   sendOrderBill,
   handleBillTap,
   sendThankYouToCustomer,

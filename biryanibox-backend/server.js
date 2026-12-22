@@ -68,6 +68,9 @@ app.use('/api/reservations',  require('./routes/reservations'));
 app.use('/api/catering',      require('./routes/catering'));
 app.use('/api/gift-cards',    require('./routes/giftCards'));
 app.use('/api/deliveries',    require('./routes/deliveries'));
+app.use('/api/support',       require('./routes/support'));
+app.use('/api/reconciliation', require('./routes/reconciliation'));
+app.use('/api/riders',        require('./routes/riders'));
 app.use('/api/addresses',     require('./routes/addresses'));
 app.use('/api/tables',        require('./routes/tables'));
 app.use('/api/notifications', require('./routes/notifications'));
@@ -148,6 +151,14 @@ app.listen(PORT, () => {
   const secretBox = require('./utils/secretBox');
   if (!secretBox.isConfigured()) {
     console.warn('[WhatsApp] WHATSAPP_ENCRYPTION_KEY is not set — the app secret cannot be stored and /api/whatsapp-automation/webhook rejects every delivery');
+  }
+
+  // Rider app push is optional: without a Firebase service account every push
+  // is skipped and the in-app notification row still reaches the phone's inbox.
+  const push = require('./services/push');
+  console.log(`[Push] FCM mode: ${push.isConfigured() ? 'configured' : 'not configured'}`);
+  if (!push.isConfigured()) {
+    console.warn('[Push] Firebase service account missing — rider push disabled (set FIREBASE_SERVICE_ACCOUNT, FIREBASE_SERVICE_ACCOUNT_PATH or place mobile app/firebase-service-account.json)');
   }
 
   // Start reservation auto-reserve background job

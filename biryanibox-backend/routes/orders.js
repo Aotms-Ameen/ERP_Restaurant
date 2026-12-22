@@ -11,6 +11,7 @@ const { Resend } = require('resend');
 const { protect, optionalProtect, authorize, requireCheckIn } = require('../middleware/auth');
 const { normalizeSpiceWord, cleanInstructions } = require('../utils/spice');
 const { releaseTableAfterPayment, findActiveTableOrder } = require('../utils/tableSession');
+const { requestExpiry } = require('../utils/restaurant');
 const orderBooking = require('../services/orderBooking');
 
 // ── Email (Resend) ─────────────────────────────────────────────────────────
@@ -83,6 +84,8 @@ const ensureDeliveryRecord = async (order) => {
         delivery_fee:     order.delivery_fee    || 0,
         status:           'pending',
         order_placed_at:  new Date(),
+        // Rider request window: auto-expires unless a rider claims it in time.
+        expires_at:       requestExpiry(),
         waiter_dispatched: false,
       },
     });
@@ -544,8 +547,9 @@ router.get('/', protect, async (req, res, next) => {
       ? (await prisma.delivery.findMany({
           where: { order_id: { in: deliveryOrderIds } },
           select: {
-            order_id: true, status: true, driver_id: true, waiter_dispatched: true,
+            id: true, order_id: true, status: true, driver_id: true, waiter_dispatched: true,
             rider_lat: true, rider_lng: true, dispatched_by: true,
+            pickup_otp_verified_at: true,
             dispatchedBy: { select: { id: true, name: true } },
             driver: { select: { id: true, name: true } },
           },
@@ -1342,6 +1346,7 @@ const createOrder = async (req, res, next) => {
         await notifyMany(riders.map(u => ({
           user_id: u.id, type: 'delivery', title: '🚴 New Delivery Order',
           message: `Order #${order.order_number} — ${order.delivery_address || 'Address not set'}. Fee: ₹${order.delivery_fee || 0}`,
+          data: { event: 'new_delivery', order_id: order.id },
         })));
       }
     }
@@ -2034,6 +2039,13 @@ router.patch('/:id/status', protect, requireCheckIn, async (req, res, next) => {
       } catch (err) {
         console.error('[Orders] The delivery record was not created:', err?.message || err);
       }
+      // Chef accepted: (re)start the rider request window and reopen an expired request.
+      if (deliveryRecord?.id && status === 'start_cooking') {
+        await prisma.delivery.updateMany({
+          where: { id: deliveryRecord.id, status: 'pending' },
+          data: { expires_at: requestExpiry(), expired_at: null },
+        }).catch((err) => console.error('[Orders] The delivery request window was not refreshed:', err?.message || err));
+      }
     }
 
     // ── Loyalty points on paid ─────────────────────────────────────────────
@@ -2121,6 +2133,8 @@ router.patch('/:id/status', protect, requireCheckIn, async (req, res, next) => {
           user_id: u.id, type: 'delivery',
           title: `🛵 Delivery Order Accepted — Accept Now (${updated.order_number})`,
           message: `Chef accepted Order #${updated.order_number} (about ${eta} min). Open Rider Hub and accept it — collect from the counter once it is handed over.${collectCash ? ` Collect ₹${updated.total} cash on delivery.` : ''}`,
+          // FCM deep-link hint for the rider app (never stored in notifications).
+          data: { event: 'delivery_request', order_id: updated.id, delivery_id: deliveryRecord?.id },
         })));
       }
     }
@@ -2222,6 +2236,7 @@ router.patch('/:id/status', protect, requireCheckIn, async (req, res, next) => {
         await notifyMany(riders.map(u => ({
           user_id: u.id, type: 'delivery', title: `🍱 Order Cooked — Counter Handover Next (${updated.order_number})`,
           message: `Order #${updated.order_number} is cooked and packed. The counter is collecting it from the chef — once it is handed over at the counter, collect it and tap Picked Up in Rider Hub to start the delivery.${collectCash ? ` Collect ₹${updated.total} cash from the customer on delivery.` : ''}`,
+          data: { event: 'counter_ready', order_id: updated.id, delivery_id: deliveryRecord?.id },
         })));
       } else if (isTakeaway) {
         // Waiter4 handles the counter handover on takeaway orders too and gets

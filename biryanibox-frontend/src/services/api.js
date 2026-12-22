@@ -429,9 +429,12 @@ export const deliveryAPI = {
   skip:         (id)          => request(`/deliveries/${id}/skip`,     { method: 'POST',  body: '{}' }),
   reject:       (id)          => request(`/deliveries/${id}/skip`,     { method: 'POST',  body: '{}' }),
   dispatch:     (id)          => request(`/deliveries/${id}/dispatch`, { method: 'PATCH', body: '{}' }),
+  // Counter handover OTP — staff (waiter/manager/owner) read the code and share it with the rider.
+  pickupOtp:          (id) => request(`/deliveries/${id}/pickup-otp`),
+  regeneratePickupOtp:(id) => request(`/deliveries/${id}/pickup-otp/regenerate`, { method: 'POST', body: '{}' }),
   geocode:      (q)           => request(`/deliveries/geocode?q=${encodeURIComponent(q)}`),
-  updateStatus: (id, status, location = '') =>
-    request(`/deliveries/${id}/status`, { method: 'PATCH', body: JSON.stringify({ status, current_location: location }) }),
+  updateStatus: (id, status, location = '', extra = {}) =>
+    request(`/deliveries/${id}/status`, { method: 'PATCH', body: JSON.stringify({ status, current_location: location, ...extra }) }),
   assign: (id, driver_id) =>
     request(`/deliveries/${id}/assign`, { method: 'PATCH', body: JSON.stringify({ driver_id }) }),
   create: (body) => request('/deliveries', { method: 'POST', body: JSON.stringify(body) }),

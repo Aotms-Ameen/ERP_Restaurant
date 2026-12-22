@@ -7,7 +7,12 @@
 //   Notification.create({...})            ->  notify({...})
 //   Notification.insertMany([{...}, ...]) ->  notifyMany([{...}, ...])
 //
+// Every row written here is mirrored to FCM by services/push.js when the
+// recipient has a registered device token (the rider mobile app). The optional
+// `data` key is passed to FCM only for deep links and is never stored.
+//
 const prisma = require('../config/prisma');
+const push = require('../services/push');
 
 // The columns that actually exist on the notifications table.
 //
@@ -36,13 +41,60 @@ function swallow(scope, err) {
   return { count: 0 };
 }
 
+// Mirror freshly written notification rows to FCM. Fire-and-forget: one lookup
+// for all recipients, then one multicast per distinct title/message so a fan-out
+// to every rider is a single push call. Rows with no registered device are
+// skipped silently — the web ERP has no phones attached.
+function pushForRows(sources, rows) {
+  try {
+    const userIds = [...new Set(rows.map((r) => r.user_id).filter(Boolean))];
+    if (!userIds.length) return;
+    push.pushAsync((async () => {
+      const devices = await prisma.deviceToken.findMany({
+        where: { user_id: { in: userIds } },
+        select: { user_id: true, token: true },
+      });
+      if (!devices.length) return;
+
+      const tokensByUser = new Map();
+      for (const d of devices) {
+        if (!tokensByUser.has(d.user_id)) tokensByUser.set(d.user_id, []);
+        tokensByUser.get(d.user_id).push(d.token);
+      }
+
+      const groups = new Map();
+      rows.forEach((row, idx) => {
+        const tokens = tokensByUser.get(row.user_id);
+        if (!tokens || !tokens.length) return;
+        const extra = sources[idx]?.data || {};
+        const data = { type: row.type || 'info', ...extra };
+        const key = JSON.stringify([row.title, row.message, data]);
+        if (!groups.has(key)) {
+          groups.set(key, { title: row.title, message: row.message, data, tokens: new Set() });
+        }
+        for (const token of tokens) groups.get(key).tokens.add(token);
+      });
+
+      for (const group of groups.values()) {
+        await push.sendToTokens([...group.tokens], group);
+      }
+    })());
+  } catch (err) {
+    console.error('[notify] push hook failed:', err.message);
+  }
+}
+
 /** Insert one notification. */
 async function notify(data) {
+  const row = pick(data);
+  let created;
   try {
-    return await prisma.notification.create({ data: pick(data) });
+    created = await prisma.notification.create({ data: row });
   } catch (err) {
     return swallow('create', err);
   }
+  pushForRows([data], [row]);
+  return created;
 }
 
 /**
@@ -51,13 +103,17 @@ async function notify(data) {
  * error, matching what insertMany([]) did.
  */
 async function notifyMany(rows) {
-  const data = (rows || []).filter(Boolean).map(pick);
+  const sources = (rows || []).filter(Boolean);
+  const data = sources.map(pick);
   if (!data.length) return { count: 0 };
+  let created;
   try {
-    return await prisma.notification.createMany({ data });
+    created = await prisma.notification.createMany({ data });
   } catch (err) {
     return swallow('createMany', err);
   }
+  pushForRows(sources, data);
+  return created;
 }
 
 module.exports = { notify, notifyMany };

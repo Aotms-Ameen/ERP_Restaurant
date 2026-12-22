@@ -27,6 +27,62 @@ const pickShift = (body) => {
   return data;
 };
 
+// ── Step 10: working hours + break helpers ──────────────────────────────────
+const startOfDay = (date = new Date()) => {
+  const d = new Date(date);
+  d.setHours(0, 0, 0, 0);
+  return d;
+};
+
+const minutesBetween = (from, to) => {
+  if (!from) return 0;
+  const ms = new Date(to).getTime() - new Date(from).getTime();
+  return Number.isFinite(ms) && ms > 0 ? Math.round(ms / 60000) : 0;
+};
+
+const liveBreakMinutes = (shift, now = new Date()) => {
+  let total = Number(shift.break_minutes) || 0;
+  if (shift.break_started_at) {
+    total += minutesBetween(shift.break_started_at, now);
+  }
+  return Math.max(0, total);
+};
+
+const shiftElapsedMinutes = (shift, now = new Date()) => {
+  if (shift.status === 'active') return minutesBetween(shift.check_in || shift.created_at, now);
+  return Number(shift.duration_minutes) || 0;
+};
+
+const shiftWorkingMinutes = (shift, now = new Date()) => {
+  return Math.max(0, shiftElapsedMinutes(shift, now) - liveBreakMinutes(shift, now));
+};
+
+// Fold a still-running break into break_minutes (used on break end + checkout).
+const closeOpenBreak = (shift, at = new Date()) => {
+  const base = Number(shift.break_minutes) || 0;
+  if (!shift.break_started_at) return base;
+  return base + minutesBetween(shift.break_started_at, at);
+};
+
+const shapeShift = (shift, now = new Date()) => ({
+  ...shift,
+  on_break: shift.status === 'active' && !!shift.break_started_at,
+  duration_minutes: shiftElapsedMinutes(shift, now),
+  break_minutes: liveBreakMinutes(shift, now),
+  working_minutes: shiftWorkingMinutes(shift, now),
+});
+
+const sumShiftBucket = (shifts, now) => {
+  const bucket = { shifts: 0, working_minutes: 0, break_minutes: 0, total_minutes: 0 };
+  for (const shift of shifts) {
+    bucket.shifts += 1;
+    bucket.working_minutes += shiftWorkingMinutes(shift, now);
+    bucket.break_minutes += liveBreakMinutes(shift, now);
+    bucket.total_minutes += shiftElapsedMinutes(shift, now);
+  }
+  return bucket;
+};
+
 // GET /api/shifts — list shifts (owner/manager see all, others see own)
 router.get('/', protect, async (req, res, next) => {
   try {
@@ -113,6 +169,94 @@ router.post('/checkin', protect, async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+// GET /api/shifts/summary — Step 10 rider working-hours dashboard: active
+// shift with live break state, today/week/month/all buckets and shift history.
+router.get('/summary', protect, async (req, res, next) => {
+  try {
+    const now = new Date();
+    const today = startOfDay(now);
+    const weekStart = new Date(today); weekStart.setDate(weekStart.getDate() - 6);
+    const monthStart = new Date(today); monthStart.setDate(monthStart.getDate() - 29);
+
+    const shifts = await prisma.shiftLog.findMany({
+      where: { user_id: req.user.id },
+      orderBy: [{ check_in: 'desc' }, { created_at: 'desc' }],
+    });
+
+    // Mongo-era rows may have a null check_in: fall back to created_at.
+    const startedAt = (shift) => new Date(shift.check_in || shift.created_at);
+    const activeRow = shifts.find((shift) => shift.status === 'active') || null;
+    const inRange = (from) => shifts.filter((shift) => !from || startedAt(shift) >= from);
+
+    const history = shifts.slice(0, 30).map((shift) => {
+      const shaped = shapeShift(shift, now);
+      return {
+        id: shaped.id,
+        date: shaped.date,
+        role: shaped.role,
+        status: shaped.status,
+        check_in: shaped.check_in,
+        check_out: shaped.check_out,
+        notes: shaped.notes,
+        on_break: shaped.on_break,
+        duration_minutes: shaped.duration_minutes,
+        break_minutes: shaped.break_minutes,
+        working_minutes: shaped.working_minutes,
+        created_at: shaped.created_at,
+      };
+    });
+
+    res.json({ success: true, data: withIds({
+      is_checked_in: !!activeRow,
+      active: activeRow ? shapeShift(activeRow, now) : null,
+      summary: {
+        today: sumShiftBucket(inRange(today), now),
+        week: sumShiftBucket(inRange(weekStart), now),
+        month: sumShiftBucket(inRange(monthStart), now),
+        all: sumShiftBucket(shifts, now),
+      },
+      history,
+      server_time: now.toISOString(),
+    }) });
+  } catch (err) { next(err); }
+});
+
+// POST /api/shifts/break/start — pause the caller's active shift
+router.post('/break/start', protect, async (req, res, next) => {
+  try {
+    const shift = await prisma.shiftLog.findFirst({ where: { user_id: req.user.id, status: 'active' } });
+    if (!shift) return res.status(400).json({ success: false, message: 'Not checked in' });
+    if (shift.break_started_at) {
+      return res.json({ success: true, data: withId(shapeShift(shift)), message: 'Already on break' });
+    }
+    const updated = await prisma.shiftLog.update({
+      where: { id: shift.id },
+      data: { break_started_at: new Date() },
+    });
+    res.json({ success: true, data: withId(shapeShift(updated)), message: 'Break started' });
+  } catch (err) { next(err); }
+});
+
+// POST /api/shifts/break/end — resume the caller's active shift
+router.post('/break/end', protect, async (req, res, next) => {
+  try {
+    const shift = await prisma.shiftLog.findFirst({ where: { user_id: req.user.id, status: 'active' } });
+    if (!shift) return res.status(400).json({ success: false, message: 'Not checked in' });
+    if (!shift.break_started_at) {
+      return res.json({ success: true, data: withId(shapeShift(shift)), message: 'Not on break' });
+    }
+    const now = new Date();
+    const updated = await prisma.shiftLog.update({
+      where: { id: shift.id },
+      data: {
+        break_minutes: closeOpenBreak(shift, now),
+        break_started_at: null,
+      },
+    });
+    res.json({ success: true, data: withId(shapeShift(updated, now)), message: 'Break ended' });
+  } catch (err) { next(err); }
+});
+
 // PATCH /api/shifts/:id/checkout
 router.patch('/:id/checkout', protect, async (req, res, next) => {
   try {
@@ -125,13 +269,16 @@ router.patch('/:id/checkout', protect, async (req, res, next) => {
     }
 
     const checkOut = new Date();
-    const duration = Math.round((checkOut - shift.check_in) / 60000); // minutes
+    const duration = minutesBetween(shift.check_in || shift.created_at, checkOut); // minutes
 
     const updated = await prisma.shiftLog.update({
       where: { id: req.params.id },
       data: {
         check_out: checkOut,
         duration_minutes: duration,
+        // Step 10: a running break ends with the shift.
+        break_minutes: closeOpenBreak(shift, checkOut),
+        break_started_at: null,
         status: 'completed',
         notes: req.body.notes || shift.notes,
       },
@@ -190,7 +337,10 @@ router.post('/checkout', protect, async (req, res, next) => {
       where: { id: shift.id },
       data: {
         check_out: checkOut,
-        duration_minutes: Math.round((checkOut - shift.check_in) / 60000),
+        duration_minutes: minutesBetween(shift.check_in || shift.created_at, checkOut),
+        // Step 10: a running break ends with the shift.
+        break_minutes: closeOpenBreak(shift, checkOut),
+        break_started_at: null,
         status: 'completed',
         ...(req.body?.notes ? { notes: req.body.notes } : {}),
       },

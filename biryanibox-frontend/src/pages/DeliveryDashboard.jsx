@@ -2,7 +2,7 @@ import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useAuth } from '../context/useContextHooks';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { deliveryAPI, notificationsAPI, ordersAPI } from '../services/api';
+import { deliveryAPI, notificationsAPI, ordersAPI, usersAPI } from '../services/api';
 import {
   Package, MapPin, Clock, CheckCircle, XCircle, LogOut, Bell, RefreshCw,
   Truck, DollarSign, TrendingUp, Loader, Navigation, Phone, User,
@@ -511,13 +511,13 @@ const DeliveryCard = ({ delivery, onAccept, onSkip, onPickup, onTransit, onDeliv
           </div>
         )}
 
-        {/* Dispatch status alert */}
+        {/* Counter handover status alert */}
         {canPickup && !dispatched && (
           <div className="flex items-start gap-2 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2.5">
             <AlertTriangle size={13} className="text-amber-500 mt-0.5 flex-shrink-0" />
             <div>
-              <p className="text-xs text-amber-800 font-bold">Waiting for Dispatch</p>
-              <p className="text-[10px] text-amber-700 mt-0.5 leading-relaxed">Manager must dispatch this order from the counter before you can pick it up. You'll get a notification.</p>
+              <p className="text-xs text-amber-800 font-bold">Waiting for Counter Dispatch</p>
+              <p className="text-[10px] text-amber-700 mt-0.5 leading-relaxed">The counter has not dispatched this order yet. Once the packed order is dispatched to riders, collect it at the counter with the 4-digit pickup OTP.</p>
             </div>
           </div>
         )}
@@ -525,8 +525,8 @@ const DeliveryCard = ({ delivery, onAccept, onSkip, onPickup, onTransit, onDeliv
           <div className="flex items-start gap-2 bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2.5">
             <CheckCircle size={13} className="text-emerald-600 mt-0.5 flex-shrink-0" />
             <div>
-              <p className="text-xs text-emerald-800 font-bold">Dispatched! Head to the counter 🏍️</p>
-              <p className="text-[10px] text-emerald-700 mt-0.5 leading-relaxed">Order is packed and waiting at the counter. Collect it and mark Picked Up.</p>
+              <p className="text-xs text-emerald-800 font-bold">Dispatched! Collect from the counter 🏍️</p>
+              <p className="text-[10px] text-emerald-700 mt-0.5 leading-relaxed">Ask counter staff for the 4-digit pickup OTP, tap Mark Picked Up and enter it. The customer will then get the "order started" WhatsApp with your live map link.</p>
             </div>
           </div>
         )}
@@ -614,7 +614,7 @@ const DeliveryCard = ({ delivery, onAccept, onSkip, onPickup, onTransit, onDeliv
             onClick={() => onRefresh && onRefresh()}
             className="flex-1 flex items-center justify-center gap-2 bg-amber-50 border border-amber-200 text-amber-700 text-xs font-black py-3 px-4 rounded-xl hover:bg-amber-100 transition-all">
             <RefreshCw size={13} className="animate-spin" style={{ animationDuration: '3s' }} />
-            🔒 Waiting for Dispatch — Tap to Check
+            🔒 Waiting for Counter Handover — Tap to Check
           </button>
         )}
         {canPickup && dispatched && (
@@ -694,7 +694,7 @@ const SkippedCard = ({ delivery }) => {
 
 // ── Main Component ─────────────────────────────────────────────────────────
 export default function DeliveryDashboard() {
-  const { user, logout } = useAuth();
+  const { user, logout, updateUser } = useAuth();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const [tab, setTabState] = useState(searchParams.get('tab') || 'available');
@@ -716,6 +716,10 @@ export default function DeliveryDashboard() {
   const [actLoading, setActLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [flash, setFlash] = useState({ text: '', type: '' });
+  const [phoneInput, setPhoneInput] = useState('');
+  const [phoneSaving, setPhoneSaving] = useState(false);
+  const autoAcceptRef = useRef('');
+  const acceptParam = searchParams.get('accept');
 
   const showFlash = (text, type = 'success') => {
     setFlash({ text, type });
@@ -839,10 +843,35 @@ export default function DeliveryDashboard() {
     setActLoading(true);
     try {
       await deliveryAPI.accept(id);
-      showFlash('✅ Accepted! Head to the counter to collect the packed order.', 'success');
+      showFlash('✅ Accepted! You will be notified when the counter hands over the packed order.', 'success');
       await loadAll(); setTab('active');
     } catch (e) { showFlash(e.message || 'Failed to accept', 'error'); }
     finally { setActLoading(false); }
+  };
+
+  // Deep link from the chef-accepted WhatsApp: /rider?tab=available&accept=<id>
+  // claims that delivery automatically when it is in the rider's Available list.
+  useEffect(() => {
+    if (!acceptParam || !user || !['delivery', 'rider'].includes(user.role)) return;
+    if (autoAcceptRef.current === acceptParam) return;
+    const target = available.find((d) => (d._id || d.id) === acceptParam);
+    if (!target) return;
+    autoAcceptRef.current = acceptParam;
+    handleAccept(acceptParam);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [acceptParam, available, user]);
+
+  const handleSavePhone = async () => {
+    const digits = String(phoneInput || '').replace(/\D/g, '');
+    if (digits.length < 10) { showFlash('Enter a valid 10-digit WhatsApp number', 'error'); return; }
+    setPhoneSaving(true);
+    try {
+      await usersAPI.updateMe({ phone: digits });
+      updateUser?.({ phone: digits });
+      setPhoneInput('');
+      showFlash('✅ WhatsApp number saved — order alerts will come to this number.', 'success');
+    } catch (e) { showFlash(e.message || 'Could not save the phone number', 'error'); }
+    finally { setPhoneSaving(false); }
   };
 
   const handleSkip = async (id) => {
@@ -854,15 +883,19 @@ export default function DeliveryDashboard() {
   };
 
   const handlePickup = async (id) => {
+    // Counter staff show a 4-digit pickup OTP on the counter screen — the rider
+    // must enter it here so the backend verifies the counter handover.
+    const otp = (window.prompt('Enter the 4-digit pickup OTP shown by counter staff') || '').trim();
+    if (!otp) return;
     setActLoading(true);
     try {
       // Push the current GPS fix first so the customer's "order started"
       // WhatsApp already includes the rider's live location.
       await pushCurrentLocation(id);
-      await deliveryAPI.updateStatus(id, 'picked_up');
-      showFlash('📦 Picked up! Customer got a WhatsApp with your live location.', 'success');
+      await deliveryAPI.updateStatus(id, 'picked_up', '', { pickup_otp: otp });
+      showFlash('📦 Pickup OTP verified — picked up! Customer got a WhatsApp with your live location.', 'success');
       await loadAll();
-    } catch (e) { showFlash(e.message || 'Cannot pick up yet — manager must dispatch first!', 'error'); }
+    } catch (e) { showFlash(e.message || 'Cannot pick up yet — check the pickup OTP with counter staff.', 'error'); }
     finally { setActLoading(false); }
   };
 
@@ -877,9 +910,23 @@ export default function DeliveryDashboard() {
   };
 
   const handleDeliver = async (id) => {
+    // Riders must enter the customer's delivery OTP (sent on WhatsApp) before
+    // the backend accepts the delivery as completed.
+    const otp = (window.prompt('Enter the delivery OTP sent to the customer on WhatsApp') || '').trim();
+    if (!otp) return;
     setActLoading(true);
     try {
-      await deliveryAPI.updateStatus(id, 'delivered');
+      await deliveryAPI.updateStatus(id, 'delivered', '', { delivery_otp: otp });
+      // Correct customer OTP completes the whole delivery — close the trip as paid too.
+      try {
+        await deliveryAPI.updateStatus(id, 'paid');
+        showFlash('🎉 Delivery OTP verified — delivery completed! Thank-you & review request sent to the customer.', 'success');
+        await loadAll();
+        setTab('done');
+        return;
+      } catch {
+        // Payment closing failed — fall back to the Paid button on the card.
+      }
       showFlash('🎉 Delivered! Thank-you & review request sent to the customer on WhatsApp.', 'success');
       await loadAll();
       setTab('active'); // Stay on active tab so rider can see the Paid button
@@ -968,6 +1015,30 @@ export default function DeliveryDashboard() {
           )}
         </AnimatePresence>
 
+        {/* WhatsApp number — rider alerts are skipped without a phone on file */}
+        {user && !user.phone && (
+          <div className="mt-4 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 shadow-sm">
+            <p className="text-[11px] font-black uppercase tracking-widest text-amber-800">Add your WhatsApp number</p>
+            <p className="text-[11px] text-amber-700 mt-1 leading-relaxed">New delivery alerts and counter-handover notifications are sent on WhatsApp. Save your number once to receive them.</p>
+            <div className="mt-3 flex gap-2">
+              <input
+                type="tel"
+                inputMode="numeric"
+                value={phoneInput}
+                onChange={(e) => setPhoneInput(e.target.value)}
+                placeholder="10-digit mobile number"
+                className="flex-1 min-w-0 rounded-xl border border-amber-300 bg-white px-3 py-2 text-sm text-slate-800 outline-none focus:border-amber-500"
+              />
+              <button
+                onClick={handleSavePhone}
+                disabled={phoneSaving}
+                className="rounded-xl bg-amber-500 px-4 py-2 text-xs font-black text-white hover:bg-amber-600 disabled:opacity-50 transition-all">
+                {phoneSaving ? 'Saving…' : 'Save'}
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Stats Cards */}
         <div className="grid grid-cols-2 gap-3 mt-5">
           <StatCard icon={DollarSign} label="Today's Earnings" value={`₹${(stats.today_earnings||0).toFixed(2)}`} tone="green" />
@@ -1018,7 +1089,7 @@ export default function DeliveryDashboard() {
                 <motion.div key="empty" initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="text-center py-24">
                   <div className="w-20 h-20 bg-white border border-slate-200 shadow-sm rounded-full flex items-center justify-center mx-auto mb-4 text-4xl">📭</div>
                   <p className="text-slate-600 font-bold text-sm">No available deliveries</p>
-                  <p className="text-slate-400 text-xs mt-1">Dispatched orders ready at the counter appear here</p>
+                  <p className="text-slate-400 text-xs mt-1">Orders dispatched by the counter appear here — accept to reserve one</p>
                 </motion.div>
               ) : available.map(d => (
                 <DeliveryCard key={d._id} delivery={d} onAccept={handleAccept} onSkip={handleSkip}
@@ -1153,12 +1224,12 @@ export default function DeliveryDashboard() {
                 <p className="text-xs font-black uppercase tracking-widest text-slate-500 mb-4">How Delivery Works</p>
                 <div className="space-y-3">
                   {[
-                    { icon: '👨‍🍳', step: 'Chef marks cooking done',  desc: 'Food is packed at the counter — you get a notification to head to the hotel' },
-                    { icon: '📲', step: 'Manager dispatches',       desc: 'You get a notification — the order opens in Available' },
-                    { icon: '✋', step: 'Accept the order',         desc: 'Reserved for you — collect the packed order at the counter' },
-                    { icon: '📦', step: 'Mark Picked Up',           desc: 'Customer gets a WhatsApp with your live location' },
-                    { icon: '🛵', step: 'Mark "On the Way"',        desc: 'Your GPS keeps updating for the customer & manager' },
-                    { icon: '🏠', step: 'Mark Delivered',           desc: 'Customer gets a thank-you & review request on WhatsApp' },
+                    { icon: '👨‍🍳', step: 'Chef accepts & cooks the order', desc: 'Kitchen prepares your order — riders are alerted only when the counter dispatches' },
+                    { icon: '🏪', step: 'Counter marks AT Counter & dispatches', desc: 'Order appears in Available — accept it to reserve it for yourself' },
+                    { icon: '🔐', step: 'Pickup from counter with OTP',      desc: 'Mark Picked Up and enter the 4-digit pickup OTP shown by counter staff' },
+                    { icon: '🗺️', step: 'Navigate to the customer',         desc: 'Tap Directions for maps — customer gets the "order started" WhatsApp with live tracking' },
+                    { icon: '🛵', step: 'Mark "On the Way"',             desc: 'Your GPS keeps updating for the customer & manager' },
+                    { icon: '🏠', step: 'Customer OTP completes the delivery', desc: 'Enter the OTP the customer received on WhatsApp — correct OTP completes the delivery' },
                   ].map((s, i) => (
                     <div key={i} className="flex items-start gap-3">
                       <div className="w-8 h-8 bg-slate-50 border border-slate-200 rounded-xl flex items-center justify-center text-base flex-shrink-0">{s.icon}</div>

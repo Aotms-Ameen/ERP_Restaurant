@@ -22,8 +22,8 @@ const stepOf = (order) => {
   const ds = String(d.status || '');
   const os = String(order.status || '');
   if (os === 'paid' || os === 'delivered' || ds === 'delivered' || ds === 'paid') return 4;
-  if (ds === 'picked_up' || ds === 'in_transit' || os === 'dispatched') return 3;
-  if (os === 'completed_cooking' || d.waiter_dispatched) return 2;
+  if (ds === 'picked_up' || ds === 'in_transit') return 3;
+  if (os === 'completed_cooking' || os === 'at_counter' || os === 'dispatched' || d.waiter_dispatched) return 2;
   if (os === 'start_cooking') return 1;
   return 0;
 };
@@ -35,9 +35,11 @@ const statusCopy = (order) => {
   if (ds === 'delivered' || ds === 'paid' || ['delivered', 'paid'].includes(order.status)) {
     return 'Delivered — enjoy your meal!';
   }
-  if (ds === 'picked_up' || ds === 'in_transit' || order.status === 'dispatched') {
+  if (ds === 'picked_up' || ds === 'in_transit') {
     return 'Your order has started — it is on the way to you!';
   }
+  if (order.status === 'dispatched') return 'Your order is dispatched — our rider is picking it up from the counter.';
+  if (order.status === 'at_counter') return 'Your order is packed and at the counter — our rider will pick it up shortly.';
   if (order.status === 'completed_cooking') return 'Your order is packed — our rider will pick it up shortly.';
   if (order.status === 'start_cooking') return 'Chef is preparing your order.';
   return 'Order received — the kitchen will start shortly.';

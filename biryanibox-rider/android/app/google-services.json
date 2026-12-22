@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "1045866050745",
+    "project_id": "erp-restaurant-ba932",
+    "storage_bucket": "erp-restaurant-ba932.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:1045866050745:android:bc017ff4e8a8f29a135768",
+        "android_client_info": {
+          "package_name": "Erp.Restaurant1_"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBm3BOzuvHJZzrcja1CGb0xm96e_rUwr0E"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

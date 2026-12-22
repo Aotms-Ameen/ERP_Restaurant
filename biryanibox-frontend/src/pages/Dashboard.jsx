@@ -48,6 +48,7 @@ const STATUS_COLORS = {
   awaiting_payment:  'bg-slate-100 text-slate-700 border-slate-300',
   start_cooking:     'bg-orange-50 text-orange-700 border-orange-200',
   completed_cooking: 'bg-blue-50 text-blue-700 border-blue-200',
+  at_counter:        'bg-cyan-50 text-cyan-700 border-cyan-200',
   dispatched:        'bg-indigo-50 text-indigo-700 border-indigo-200',
   delivered:         'bg-teal-50 text-teal-700 border-teal-200',
   served:            'bg-emerald-50 text-emerald-700 border-emerald-200',
@@ -61,6 +62,7 @@ const STATUS_LABELS = {
   awaiting_payment:  '💳 Awaiting Payment',
   start_cooking:     'Cooking',
   completed_cooking: 'Ready',
+  at_counter:        '🏪 At Counter',
   dispatched:        '🚗 Dispatched',
   delivered:         '🏠 Delivered',
   served:            'Served',
@@ -1202,6 +1204,111 @@ const ConfirmDialog = ({ open, title, message, confirmText = 'Confirm', cancelTe
 };
 
 
+// ── Pickup OTP modal ───────────────────────────────────────────────────────
+// The rider app never receives the plain code: counter staff (waiter/manager/
+// owner) read the 4-digit handover OTP here and share it with the rider.
+const PickupOtpModal = ({ deliveryId, orderNumber, onClose }) => {
+  const [loading,   setLoading]   = useState(true);
+  const [regenBusy, setRegenBusy] = useState(false);
+  const [error,     setError]     = useState('');
+  const [otp,       setOtp]       = useState(null);
+
+  const fetchOtp = useCallback(async (regen = false) => {
+    if (!deliveryId) return;
+    if (regen) setRegenBusy(true);
+    else { setLoading(true); setError(''); }
+    try {
+      const res = regen
+        ? await deliveryAPI.regeneratePickupOtp(deliveryId)
+        : await deliveryAPI.pickupOtp(deliveryId);
+      setOtp(res.data || null);
+      setError('');
+    } catch (err) {
+      setError(err?.message || 'Could not load the pickup OTP. Please try again.');
+    } finally {
+      setLoading(false);
+      if (regen) setRegenBusy(false);
+    }
+  }, [deliveryId]);
+
+  useEffect(() => { fetchOtp(false); }, [fetchOtp]);
+
+  const verifiedAt = otp?.pickup_otp_verified_at ? new Date(otp.pickup_otp_verified_at) : null;
+  const expiresAt  = otp?.pickup_otp_expires ? new Date(otp.pickup_otp_expires) : null;
+  const expired    = !!expiresAt && !verifiedAt && expiresAt.getTime() <= Date.now();
+
+  return createPortal(
+    <div className="gl-modal-backdrop" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <motion.div initial={{ scale: 0.92, opacity: 0 }} animate={{ scale: 1, opacity: 1 }}
+        className="gl-modal" style={{ maxWidth: 400 }}>
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <span className="gl-eyebrow">Counter handover</span>
+            <h3 className="gl-h3" style={{ marginTop: 2 }}>Pickup OTP{orderNumber ? ` · #${orderNumber}` : ''}</h3>
+          </div>
+          <button onClick={onClose} aria-label="Close pickup OTP" className="shrink-0"
+            style={{ width: 32, height: 32, display: 'grid', placeItems: 'center', borderRadius: 10, background: 'var(--gl-surface-sunken)', border: '1px solid var(--gl-line)', color: 'var(--gl-ink-muted)' }}>
+            <X size={16} />
+          </button>
+        </div>
+
+        {loading ? (
+          <div className="flex justify-center py-8">
+            <Loader size={24} className="animate-spin" style={{ color: 'var(--gl-accent)' }} />
+          </div>
+        ) : error ? (
+          <div className="mt-4 rounded-xl px-3 py-2.5" style={{ background: 'var(--gl-error-soft)', border: '1px solid rgba(220,38,38,.22)' }}>
+            <p style={{ fontSize: 12, fontWeight: 700, color: 'var(--gl-error)' }}>{error}</p>
+          </div>
+        ) : verifiedAt ? (
+          <div className="mt-4 text-center rounded-2xl px-4 py-5" style={{ background: 'var(--gl-success-soft)', border: '1px solid rgba(22,163,74,.24)' }}>
+            <CheckCircle size={26} style={{ color: '#15803d', margin: '0 auto 6px' }} />
+            <p style={{ fontSize: 14, fontWeight: 800, color: '#15803d' }}>Pickup already verified</p>
+            <p className="gl-muted" style={{ fontSize: 11, marginTop: 4 }}>
+              Rider entered the OTP at {verifiedAt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}.
+            </p>
+          </div>
+        ) : otp?.pickup_otp ? (
+          <div className="mt-4">
+            <div className="text-center rounded-2xl px-4 py-5" style={{ background: 'var(--gl-surface-sunken)', border: '1px solid var(--gl-line)' }}>
+              <p className="gl-eyebrow">Read this code to the rider</p>
+              <p style={{ fontSize: 38, fontWeight: 900, letterSpacing: '.32em', paddingLeft: '.32em', fontVariantNumeric: 'tabular-nums', color: 'var(--gl-ink-strong)', marginTop: 4 }}>
+                {otp.pickup_otp}
+              </p>
+              <p style={{ fontSize: 11, fontWeight: 700, marginTop: 6, color: expired ? 'var(--gl-error)' : 'var(--gl-ink-muted)' }}>
+                {expired
+                  ? 'This code has expired — generate a new one.'
+                  : expiresAt
+                    ? `Valid until ${expiresAt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+                    : 'Code active'}
+              </p>
+            </div>
+            <p className="gl-muted" style={{ fontSize: 11, marginTop: 10, lineHeight: 1.5 }}>
+              The rider enters this 4-digit code in the BiryaniBox Rider app to confirm pickup. Share it only when the rider is at the counter.
+            </p>
+          </div>
+        ) : (
+          <p className="gl-muted" style={{ fontSize: 12, marginTop: 12 }}>No pickup OTP is active for this delivery yet.</p>
+        )}
+
+        <div className="flex gap-3" style={{ marginTop: 18 }}>
+          {!loading && !verifiedAt && (
+            error ? (
+              <button onClick={() => fetchOtp(false)} className="gl-btn gl-btn-secondary gl-btn-block">Try again</button>
+            ) : (
+              <button onClick={() => fetchOtp(true)} disabled={regenBusy} className="gl-btn gl-btn-secondary gl-btn-block">
+                {regenBusy ? <><Loader size={12} className="animate-spin" /> Generating…</> : '↻ New code'}
+              </button>
+            )
+          )}
+          <button onClick={onClose} className="gl-btn gl-btn-primary gl-btn-block">Close</button>
+        </div>
+      </motion.div>
+    </div>,
+    document.body,
+  );
+};
+
 const OrderTable = ({ orders, user, onStatusUpdate, onConfirmOrder, onDelete, statusColors, waiterTableNumbers, focusOrder, onGenerateBill }) => {
   const chefStatuses     = ['start_cooking', 'completed_cooking'];
   const waiterStatuses  = ['served', 'paid'];
@@ -1213,6 +1320,8 @@ const OrderTable = ({ orders, user, onStatusUpdate, onConfirmOrder, onDelete, st
   const [highlightOrderId, setHighlightOrderId] = useState(null);
   const handledFocusRef = useRef(null);
   const highlightTimerRef = useRef(null);
+  // Pickup OTP modal target for the delivery row being shared with a rider
+  const [otpTarget, setOtpTarget] = useState(null);
   // Bill hand-off after Serve: which row is sending, and the latest WhatsApp verdict
   const [billBusyId, setBillBusyId] = useState(null);
   const [billMsg, setBillMsg] = useState(null); // { id, ok, text }
@@ -1279,12 +1388,14 @@ const OrderTable = ({ orders, user, onStatusUpdate, onConfirmOrder, onDelete, st
     const isPickup   = ['pickup', 'takeaway'].includes(order.order_type);
 
     if (isDelivery) {
-      // After cooking done the manager dispatches from the counter; the rider
-      // accepts, picks up, delivers and completes the order in Rider Hub.
+      // After cooking done the counter marks AT Counter, then dispatches to
+      // riders; the rider accepts, verifies the pickup OTP, delivers and
+      // completes the order in Rider Hub.
       const map = {
         pending:           'start_cooking',
         start_cooking:     'completed_cooking',
-        completed_cooking: 'dispatched',
+        completed_cooking: 'at_counter',
+        at_counter:        'dispatched',
       };
       return map[order.status] || null;
     }
@@ -1326,8 +1437,8 @@ const OrderTable = ({ orders, user, onStatusUpdate, onConfirmOrder, onDelete, st
     if (user.role === 'chef') return chefStatuses.includes(next);
     if (user.role === 'waiter') {
       if (isDeliveryWaiter) {
-        // Delivery waiter: ONLY dispatch + paid actions — chef handles cooking
-        if (isDelivery) return ['dispatched'].includes(next); // delivery orders: dispatch only (rider marks paid)
+        // Delivery waiter: AT Counter + Dispatch — chef handles cooking, rider completes
+        if (isDelivery) return ['at_counter', 'dispatched'].includes(next); // delivery orders: at counter → dispatch only
         if (isPickup)   return ['dispatched', 'paid'].includes(next); // pickup: at counter + completed
         return false;
       }
@@ -1335,9 +1446,9 @@ const OrderTable = ({ orders, user, onStatusUpdate, onConfirmOrder, onDelete, st
       return waiterStatuses.includes(next);
     }
     if (['manager', 'owner'].includes(user.role)) {
-      // For delivery orders: managers/owners only dispatch; the rider delivers
-      // and completes the order in Rider Hub.
-      if (isDelivery) return ['dispatched'].includes(next);
+      // For delivery orders: managers/owners only mark AT Counter and dispatch;
+      // the rider delivers and completes the order in Rider Hub.
+      if (isDelivery) return ['at_counter', 'dispatched'].includes(next);
       return managerStatuses.includes(next);
     }
     return false;
@@ -1349,6 +1460,7 @@ const OrderTable = ({ orders, user, onStatusUpdate, onConfirmOrder, onDelete, st
     if (!next) return '';
     const isDelivery = order.order_type === 'delivery';
     const isPickup   = ['pickup', 'takeaway'].includes(order.order_type);
+    if (next === 'at_counter' && isDelivery) return '🏪 At Counter';
     if (next === 'dispatched' && isDelivery) return '🚗 Dispatch';
     if (next === 'dispatched' && isPickup)   return '🏪 At Counter';
     if (next === 'paid' && isDelivery)       return '💰 Mark Collected';
@@ -1361,6 +1473,7 @@ const OrderTable = ({ orders, user, onStatusUpdate, onConfirmOrder, onDelete, st
     if (nextSt === 'served') return 'Serving…';
     if (nextSt === 'paid') return 'Marking Paid…';
     if (nextSt === 'dispatched') return 'Updating…';
+    if (nextSt === 'at_counter') return 'Saving…';
     if (nextSt === 'start_cooking') return 'Starting…';
     if (nextSt === 'completed_cooking') return 'Saving…';
     return 'Updating…';
@@ -1604,6 +1717,29 @@ const OrderTable = ({ orders, user, onStatusUpdate, onConfirmOrder, onDelete, st
                       className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-100 border border-slate-200 rounded-lg transition-all">
                       <Eye size={13} />
                     </button>
+                    {/* Pickup OTP — counter shares the 4-digit code with the rider at handover */}
+                    {ord.order_type === 'delivery' && ['owner', 'manager', 'waiter'].includes(user.role) && ord.delivery && (() => {
+                      const dv = ord.delivery;
+                      const dvId = dv._id || dv.id;
+                      if (dv.pickup_otp_verified_at) {
+                        return (
+                          <span title="Rider verified the pickup OTP"
+                            className="px-2 py-1 bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-lg text-[9px] font-black uppercase whitespace-nowrap">
+                            🔓 OTP ✓
+                          </span>
+                        );
+                      }
+                      const handedOver = ['picked_up', 'in_transit', 'delivered', 'paid', 'failed', 'cancelled'].includes(String(dv.status || ''));
+                      const ready = ord.status === 'dispatched' || !!dv.waiter_dispatched;
+                      if (!dvId || handedOver || !ready) return null;
+                      return (
+                        <button onClick={() => setOtpTarget({ deliveryId: dvId, orderNumber: ord.order_number })}
+                          title="Show the pickup OTP to share with the rider"
+                          className="px-2 py-1 bg-amber-50 text-amber-700 border border-amber-200 rounded-lg text-[9px] font-black uppercase hover:bg-amber-500 hover:text-white transition-all whitespace-nowrap">
+                          🔐 Pickup OTP
+                        </button>
+                      );
+                    })()}
                     {/* pending_confirmation: Accept / Reject (owner + manager + dine-in waiter for their tables) */}
                     {ord.status === 'pending_confirmation' && onConfirmOrder && (() => {
                       const isOwnerManager = ['owner', 'manager'].includes(user.role);
@@ -1688,6 +1824,7 @@ const OrderTable = ({ orders, user, onStatusUpdate, onConfirmOrder, onDelete, st
                       }
                       // Color the button based on next status and order type
                       const btnClass = (() => {
+                        if (nextSt === 'at_counter') return 'bg-cyan-50 text-cyan-700 border border-cyan-200 hover:bg-cyan-600 hover:text-white';
                         if (nextSt === 'dispatched') return 'bg-blue-50 text-blue-700 border border-blue-200 hover:bg-blue-600 hover:text-white';
                         if (nextSt === 'served')     return 'bg-green-50 text-green-700 border border-green-200 hover:bg-green-600 hover:text-white';
                         if (nextSt === 'paid' && isDelivery) return 'bg-amber-50 text-amber-700 border border-amber-200 hover:bg-amber-500 hover:text-white';
@@ -1736,6 +1873,13 @@ const OrderTable = ({ orders, user, onStatusUpdate, onConfirmOrder, onDelete, st
         </tbody>
       </table>
       {detailOrder && <OrderDetailModal order={detailOrder} onClose={() => setDetailOrder(null)} />}
+      {otpTarget && (
+        <PickupOtpModal
+          deliveryId={otpTarget.deliveryId}
+          orderNumber={otpTarget.orderNumber}
+          onClose={() => setOtpTarget(null)}
+        />
+      )}
     </div>
   );
 };
@@ -8296,7 +8440,7 @@ const OrderBookingPanel = ({ orders, user, updateOrderStatus, confirmOrder, dele
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
-          {['all', 'pending_confirmation', 'pending', 'start_cooking', 'completed_cooking', 'served', 'paid', 'cancelled'].map(s => (
+          {['all', 'pending_confirmation', 'pending', 'start_cooking', 'completed_cooking', 'at_counter', 'dispatched', 'served', 'paid', 'cancelled'].map(s => (
             <button key={s} onClick={() => setFilterStatus(s)}
               className={`gl-chip gl-chip--interactive ${filterStatus === s ? 'is-active' : ''}`}>
               {s === 'pending_confirmation' ? `Confirm${pendingConfirmCount > 0 ? ` (${pendingConfirmCount})` : ''}` : (STATUS_LABELS[s] || s)}
@@ -8317,7 +8461,7 @@ const OrderBookingPanel = ({ orders, user, updateOrderStatus, confirmOrder, dele
             </p>
             <p className="gl-muted" style={{ fontSize: 10, marginTop: 2 }}>
               {isDeliveryWaiter
-                ? 'Delivery orders: Start → Done → Dispatch → Paid. Pickup/Takeaway orders: Start → Done → At Counter → Mark Collected.'
+                ? 'Delivery orders: Start → Done → AT Counter → Dispatch → Paid. Pickup/Takeaway orders: Start → Done → At Counter → Mark Collected.'
                 : `You see and manage orders for your assigned tables only. Flow: Serve → Generate Bill → Bill Paid. Buttons on other-zone tables are locked.`}
             </p>
           </div>
@@ -9686,6 +9830,7 @@ const RidersPanel = ({ currentUserRole }) => {
   const [delConfirm,   setDelConfirm]  = useState(null);
   const [msg,          setMsg]         = useState({ text: '', type: '' });
   const [activeRider,  setActiveRider] = useState(null);
+  const [otpTarget,    setOtpTarget]   = useState(null);
   const [riderDels,    setRiderDels]   = useState([]);
   const [riderDelLoad, setRiderDelLoad] = useState(false);
   const [liveDeliveries, setLiveDeliveries] = useState([]);
@@ -9863,14 +10008,14 @@ const RidersPanel = ({ currentUserRole }) => {
   const pendingPickups    = deliveries.filter(d => d.status === 'pending' && ['pickup','takeaway'].includes(d.order_id?.order_type));
   const activeDeliveries  = deliveries.filter(d => ['assigned','picked_up','in_transit'].includes(d.status));
   const totalEarnings     = deliveries.filter(d => d.status === 'delivered').reduce((s, d) => s + (d.delivery_fee || 0), 0);
-  // Delivery orders the chef marked done at the counter and the manager hasn't
-  // dispatched yet. The delivery row is created at cooking-done (may be unassigned)
-  // — dispatch opens it to riders, who then accept and pick up.
+  // Delivery orders the counter marked AT Counter and hasn't dispatched yet.
+  // The delivery row is created at cooking-done (may be unassigned) — dispatch
+  // opens it to riders and issues the pickup OTP, then riders accept and pick up.
   const awaitingDispatch  = deliveries.filter(d =>
     !d.waiter_dispatched &&
     ['pending', 'assigned'].includes(d.status) &&
     d.order_id?.order_type === 'delivery' &&
-    d.order_id?.status === 'completed_cooking'
+    d.order_id?.status === 'at_counter'
   );
   // Dispatched by the manager, now waiting for a rider to accept.
   const pendingDeliveries = deliveries.filter(d =>
@@ -9958,13 +10103,19 @@ const RidersPanel = ({ currentUserRole }) => {
                     )}
                   </div>
                   <p className="gl-muted truncate" style={{ fontSize: 11 }}>{d.delivery_address || d.order_id?.delivery_address}</p>
-                  <p style={{ fontSize: 10, fontWeight: 700, color: '#1d4ed8' }}>Rider: {d.driver_id?.name || 'Unassigned'} · Ready at counter — dispatch to riders</p>
+                  <p style={{ fontSize: 10, fontWeight: 700, color: '#1d4ed8' }}>Rider: {d.driver_id?.name || 'Unassigned'} · Packed order is AT COUNTER — dispatch to riders</p>
                   {isCod && (
                     <p style={{ fontSize: 10, fontWeight: 800, color: '#b45309', marginTop: 2 }}>⚠ Rider must collect ₹{(d.order_id?.total || 0).toFixed(2)} cash on delivery</p>
                   )}
                 </div>
                 <button onClick={async () => {
-                  try { await deliveryAPI.dispatch(d._id); flash('Order dispatched! Riders can now accept and pick up.'); load(); await loadOrders(); }
+                  try {
+                    const res = await deliveryAPI.dispatch(d._id);
+                    const otp = res?.data?.pickup_otp;
+                    flash(res?.message || `Order dispatched!${otp ? ` Pickup OTP: ${otp}.` : ''}`);
+                    setOtpTarget({ deliveryId: d._id || d.id, orderNumber: d.order_id?.order_number });
+                    load(); await loadOrders();
+                  }
                   catch (err) { flash(err.message || 'Failed to dispatch', 'error'); }
                 }} className="gl-btn gl-btn-sm" style={{ background: '#2563eb', borderColor: '#2563eb', color: '#fff' }}>
                   <Truck size={12} /> Dispatch order
@@ -10000,10 +10151,63 @@ const RidersPanel = ({ currentUserRole }) => {
                 </div>
                 <div className="flex items-center gap-3 shrink-0">
                   <span className="gl-muted" style={{ fontSize: 11 }}>{d.customer_name}</span>
+                  <button onClick={() => setOtpTarget({ deliveryId: d._id || d.id, orderNumber: d.order_id?.order_number })}
+                    className="gl-btn gl-btn-sm" style={{ background: '#b45309', borderColor: '#b45309', color: '#fff' }}>
+                    <Shield size={12} /> Pickup OTP
+                  </button>
                   <span className="gl-badge gl-badge--warning">Waiting for rider</span>
                 </div>
               </div>
             ))}
+          </div>
+        </div>
+      )}
+
+      {/* Active deliveries — counter shares the pickup OTP once the rider arrives */}
+      {activeDeliveries.length > 0 && (
+        <div className="gl-panel" style={{ background: 'var(--gl-success-soft)', borderColor: 'rgba(22,163,74,.24)' }}>
+          <div className="gl-panel-head">
+            <h3 className="gl-h3" style={{ display: 'flex', alignItems: 'center', gap: 8, color: '#15803d' }}>
+              <Shield size={15} />Pickup OTP — {activeDeliveries.length} active deliver{activeDeliveries.length === 1 ? 'y' : 'ies'}
+            </h3>
+            <span className="gl-badge gl-badge--success">Counter handover</span>
+          </div>
+          <div className="space-y-2">
+            {activeDeliveries.map(d => {
+              const dvId = d._id || d.id;
+              const assigned = d.status === 'assigned';
+              return (
+                <div key={dvId} className="flex items-center justify-between gap-4 flex-wrap" style={{
+                  background: 'var(--gl-surface)', border: '1px solid var(--gl-line)',
+                  borderRadius: 'var(--gl-r-md)', padding: '12px 16px',
+                }}>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2 mb-0.5 flex-wrap">
+                      <p style={{ fontSize: 13, fontWeight: 800, color: 'var(--gl-ink-strong)' }}>Order #{d.order_id?.order_number || '—'}</p>
+                      <span className={`gl-badge ${d.status === 'in_transit' ? 'gl-badge--success' : d.status === 'picked_up' ? 'gl-badge--warning' : 'gl-badge--info'}`}>
+                        {d.status === 'in_transit' ? '🛵 On the way' : d.status === 'picked_up' ? '📦 Picked up' : '🏍️ Rider assigned'}
+                      </span>
+                    </div>
+                    <p className="gl-muted" style={{ fontSize: 11 }}>
+                      {d.driver_id?.name || 'Rider'}
+                      {d.reached_restaurant_at ? ` · reached the restaurant at ${new Date(d.reached_restaurant_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : ''}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {d.pickup_otp_verified_at ? (
+                      <span className="gl-badge gl-badge--success">✅ Pickup OTP verified</span>
+                    ) : assigned ? (
+                      <button onClick={() => setOtpTarget({ deliveryId: dvId, orderNumber: d.order_id?.order_number })}
+                        className="gl-btn gl-btn-sm" style={{ background: '#b45309', borderColor: '#b45309', color: '#fff' }}>
+                        <Shield size={12} /> Show pickup OTP
+                      </button>
+                    ) : (
+                      <span className="gl-badge gl-badge--neutral">Picked up</span>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
           </div>
         </div>
       )}
@@ -10243,6 +10447,14 @@ const RidersPanel = ({ currentUserRole }) => {
             </div>
           )}
         </div>
+      )}
+
+      {otpTarget && (
+        <PickupOtpModal
+          deliveryId={otpTarget.deliveryId}
+          orderNumber={otpTarget.orderNumber}
+          onClose={() => setOtpTarget(null)}
+        />
       )}
 
       {/* Delete confirm */}
@@ -11674,7 +11886,7 @@ const navigate = useNavigate();
   // waiter/manager/owner can do served / paid / dispatched
   const updateOrderStatus = useCallback(async (id, status, extra = null) => {
     const CHEF_OK    = ['start_cooking', 'completed_cooking'];
-    const WAITER_OK = ['start_cooking', 'completed_cooking', 'dispatched', 'served', 'paid', 'cancelled'];
+    const WAITER_OK = ['start_cooking', 'completed_cooking', 'at_counter', 'dispatched', 'served', 'paid', 'cancelled'];
     if (user.role === 'chef'    && !CHEF_OK.includes(status))    return;
     if (user.role === 'waiter' && !WAITER_OK.includes(status)) return;
 

@@ -5,3 +5,6 @@ dist
 .env
 .env.*
 !.env.example
+
+# Rider mobile app secrets (service account for FCM sending)
+mobile app/firebase-service-account.json

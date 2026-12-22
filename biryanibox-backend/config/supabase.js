@@ -29,6 +29,11 @@ const WHATSAPP_MEDIA_BUCKET = process.env.SUPABASE_WHATSAPP_BUCKET || 'whatsapp-
 // of kinds a card may carry.
 const BOT_MEDIA_BUCKET = process.env.SUPABASE_BOT_BUCKET || 'whatsapp-bot-media';
 
+// Rider KYC uploads (profile photo, licence, ID proof, RC). Public like the menu
+// bucket so the owner can open a document straight from the ERP review screen;
+// paths carry a random suffix so an object cannot be guessed from another one.
+const RIDER_DOCUMENT_BUCKET = process.env.SUPABASE_RIDER_BUCKET || 'rider-documents';
+
 const isConfigured = Boolean(SUPABASE_URL && SERVICE_KEY);
 
 // Service role: uploads must bypass the bucket's row-level policies. This client
@@ -128,6 +133,36 @@ const ensureBotMediaBucket = async () => {
     });
   }
   return botBucketReady;
+};
+
+/**
+ * The rider app's upload bucket. Mirrors the menu bucket lifecycle: created on
+ * first upload, public URLs, capped at 5 MB and limited to the file kinds a
+ * rider can submit (photos of documents plus PDFs).
+ */
+let riderDocsBucketReady = null;
+const ensureRiderDocumentBucket = async () => {
+  if (!client) throw new Error('Supabase Storage is not configured');
+  if (!riderDocsBucketReady) {
+    riderDocsBucketReady = (async () => {
+      const { error } = await client.storage.getBucket(RIDER_DOCUMENT_BUCKET);
+      if (!error) return true;
+
+      const created = await client.storage.createBucket(RIDER_DOCUMENT_BUCKET, {
+        public: true,
+        fileSizeLimit: '5MB',
+        allowedMimeTypes: ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'],
+      });
+      if (created.error && !/exist/i.test(created.error.message)) {
+        throw new Error(created.error.message);
+      }
+      return true;
+    })().catch((err) => {
+      riderDocsBucketReady = null; // allow a retry on the next upload
+      throw err;
+    });
+  }
+  return riderDocsBucketReady;
 };
 
 /** Stores one card asset and answers its public address. */
@@ -269,4 +304,6 @@ module.exports = {
   putBotMediaObject,
   listBotMediaObjects,
   removeBotMediaObject,
+  RIDER_DOCUMENT_BUCKET,
+  ensureRiderDocumentBucket,
 };

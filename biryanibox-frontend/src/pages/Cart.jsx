@@ -14,7 +14,6 @@ import {
 import { resolveMenuImage, getLocalMenuImage } from '../utils/menuImage';
 import OrderCountdown from '../components/OrderCountdown';
 import CancelWindow from '../components/CancelWindow';
-import LocationMap from '../components/LocationMap';
 import { openRazorpayCheckout } from '../utils/razorpay';
 import { rupees } from '../utils/orderBooking';
 import {
@@ -908,7 +907,7 @@ const Cart = () => {
   const [addToOrder, setAddToOrder] = useState(() => loadAddToOrder());
   const [deliveryAddr,  setDeliveryAddr]  = useState('');
   const [deliveryNotes, setDeliveryNotes] = useState('');
-  // "Current Location" delivery picker — GPS pin shown on a small map
+  // "Current Location" delivery picker — GPS address fetched from coordinates (no map shown)
   const [locating,      setLocating]      = useState(false);
   const [locationError, setLocationError] = useState('');
   const [locCoords,     setLocCoords]     = useState(null); // { lat, lng } | null
@@ -2224,14 +2223,6 @@ const Cart = () => {
                       <p className="text-[10px] text-red-400 font-bold flex items-start gap-1.5">
                         <XCircle size={12} className="mt-px shrink-0" /> {locationError}
                       </p>
-                    )}
-                    {locCoords && (
-                      <div className="rounded-xl overflow-hidden border border-primary/20">
-                        <LocationMap lat={locCoords.lat} lng={locCoords.lng} height={180} />
-                        <p className="flex items-center gap-1.5 px-3 py-2 bg-primary/5 text-[10px] font-bold text-text-muted">
-                          <MapPin size={11} className="text-primary shrink-0" /> Pinned at your current location on the map
-                        </p>
-                      </div>
                     )}
                     <input id="cart-delivery-landmark" name="delivery_landmark" autoComplete="off" aria-label="Delivery landmark" value={deliveryNotes} onChange={e => setDeliveryNotes(e.target.value)}
                       placeholder="Landmark, floor, gate number... (optional)"

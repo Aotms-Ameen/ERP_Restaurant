@@ -128,9 +128,11 @@ class _OrdersScreenState extends ConsumerState<OrdersScreen> {
         ..hideCurrentSnackBar()
         ..showSnackBar(
           const SnackBar(
-            content: Text('Delivery accepted. Open it and collect from the counter with the pickup OTP.'),
+            content: Text('Delivery accepted. Collect from the counter with the pickup OTP.'),
           ),
         );
+      // Take the rider straight to the next step: pickup at the counter.
+      context.push('${AppRoutes.pickup}?id=${delivery.id}');
     } on AppException catch (err) {
       if (!mounted) return;
       messenger

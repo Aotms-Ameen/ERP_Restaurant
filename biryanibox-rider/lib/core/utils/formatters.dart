@@ -43,6 +43,9 @@ String greetingForHour(int hour) {
 /// Short date + time used on detail rows ("21 Dec, 4:05 PM").
 String formatDateTime(DateTime when) => DateFormat('d MMM, h:mm a').format(when.toLocal());
 
+/// Time of day used on order cards ("4:05 PM").
+String formatClockTime(DateTime when) => DateFormat('h:mm a').format(when.toLocal());
+
 /// Countdown clock for delivery request timers: `03:00`, `00:42`.
 String formatCountdown(int seconds) {
   final int safe = seconds < 0 ? 0 : seconds;

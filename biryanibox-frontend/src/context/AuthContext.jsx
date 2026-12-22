@@ -70,11 +70,11 @@ export const AuthProvider = ({ children }) => {
     };
   };
 
-  const login = async (emailOrRole, password) => {
+  const login = async (emailOrRole, password, rememberMe = false) => {
     setLoading(true);
     setError(null);
     try {
-      const res = await authAPI.login({ email: emailOrRole, password });
+      const res = await authAPI.login({ email: emailOrRole, password, remember_me: !!rememberMe });
       // Two-step login: the password was right but the session is not issued yet.
       if (res.mfa_required) {
         return {
@@ -110,11 +110,11 @@ export const AuthProvider = ({ children }) => {
 
   // Second step of the two-step login: exchanges the 6-digit authenticator
   // code (and the short-lived mfa_token from login) for a real session.
-  const verifyMfa = async (mfaToken, code) => {
+  const verifyMfa = async (mfaToken, code, rememberMe = false) => {
     setLoading(true);
     setError(null);
     try {
-      const res = await authAPI.mfaVerify({ mfa_token: mfaToken, code });
+      const res = await authAPI.mfaVerify({ mfa_token: mfaToken, code, remember_me: !!rememberMe });
       const u = normalizeUser(res.user);
       return { success: true, user: u, token: res.token };
     } catch (err) {

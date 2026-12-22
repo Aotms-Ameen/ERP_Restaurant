@@ -358,7 +358,7 @@ router.post('/verify-otp', async (req, res, next) => {
 
     res.json({
       success: true,
-      token:   signToken(user),
+      token:   signToken(user, req.body?.remember_me === true),
       user:    authPayload(user),
     });
   } catch (err) { next(err); }
@@ -585,7 +585,7 @@ router.post('/register-request/verify-otp', async (req, res, next) => {
 // sends the details to the owner, who must grant access before sign-in.
 router.post('/register-request', async (req, res, next) => {
   try {
-    const { name, email, password, confirm_password } = req.body || {};
+    const { name, email, password, confirm_password, agreed_terms } = req.body || {};
 
     const fullName = String(name || '').trim();
     const normalizedEmail = normalizeEmail(email);
@@ -599,6 +599,9 @@ router.post('/register-request', async (req, res, next) => {
     }
     if (confirm_password !== undefined && password !== confirm_password) {
       return res.status(400).json({ success: false, message: 'Passwords do not match' });
+    }
+    if (agreed_terms !== true) {
+      return res.status(400).json({ success: false, message: 'You must agree to the Terms & Conditions to create an account.' });
     }
 
     const existing = await prisma.user.findUnique({ where: { email: normalizedEmail } });
@@ -685,7 +688,7 @@ const mfaUnavailable = () =>
   new supabaseMfa.MfaError('Two-step verification is temporarily unavailable. Please try again shortly.', 503, 'MFA_UNAVAILABLE');
 
 // Starts a TOTP challenge for a user that already has an authenticator linked.
-async function beginMfaChallenge(user) {
+async function beginMfaChallenge(user, remember = false) {
   const authUserId = await supabaseMfa.ensureAuthUser(user);
   const factors = await supabaseMfa.listUserFactors(authUserId);
   const factor = factors.find((f) => f.factor_type === 'totp' && f.status === 'verified');
@@ -695,7 +698,7 @@ async function beginMfaChallenge(user) {
   return {
     success: true,
     mfa_required: true,
-    mfa_token: signMfaToken(user, { factor_id: factor.id, challenge_id: challenge.id }),
+    mfa_token: signMfaToken(user, { factor_id: factor.id, challenge_id: challenge.id, remember_me: remember === true }),
     factor_id: factor.id,
     challenge_id: challenge.id,
   };
@@ -704,7 +707,7 @@ async function beginMfaChallenge(user) {
 // After the password (or Google) is verified, decide whether the login must
 // stop for a second step: verify an existing authenticator code, or force
 // setup for roles listed in MFA_REQUIRED_ROLES. Returns null to log in now.
-async function twoStepLoginGate(user) {
+async function twoStepLoginGate(user, remember = false) {
   if (!supabaseMfa.isConfigured) {
     if (supabaseMfa.roleRequiresMfa(user.role)) throw mfaUnavailable();
     return null;
@@ -712,7 +715,7 @@ async function twoStepLoginGate(user) {
 
   if (user.mfa_enabled) {
     try {
-      const challenge = await beginMfaChallenge(user);
+      const challenge = await beginMfaChallenge(user, remember);
       if (challenge) return challenge;
     } catch (err) {
       console.error('[MFA] could not start challenge:', err.message);
@@ -728,7 +731,7 @@ async function twoStepLoginGate(user) {
       success: true,
       mfa_setup_required: true,
       setup_token: jwt.sign(
-        { id: user.id, purpose: 'mfa_setup' },
+        { id: user.id, purpose: 'mfa_setup', remember_me: remember === true },
         process.env.JWT_SECRET,
         { expiresIn: MFA_SETUP_TTL, jwtid: crypto.randomUUID() },
       ),
@@ -756,6 +759,7 @@ const mfaActorAuth = async (req, res, next) => {
     if (user.is_approved === false) return res.status(403).json({ success: false, message: 'Your account is awaiting owner approval.' });
     req.mfaUser = user;
     req.mfaTokenPurpose = purpose;
+    req.mfaRemember = decoded.remember_me === true;
     next();
   } catch {
     return res.status(401).json({ success: false, message: 'Token invalid or expired' });
@@ -818,7 +822,8 @@ router.post('/mfa/verify', async (req, res, next) => {
     }
 
     clearMfaFailures(user.id);
-    res.json({ success: true, token: signToken(user), user: authPayload(user) });
+    const rememberMe = decoded.remember_me === true || req.body?.remember_me === true;
+    res.json({ success: true, token: signToken(user, rememberMe), user: authPayload(user) });
   } catch (err) { next(err); }
 });
 
@@ -848,7 +853,7 @@ router.post('/mfa/challenge', async (req, res, next) => {
       res.json({
         success: true,
         mfa_required: true,
-        mfa_token: signMfaToken(user, { factor_id: decoded.factor_id, challenge_id: challenge.id }),
+        mfa_token: signMfaToken(user, { factor_id: decoded.factor_id, challenge_id: challenge.id, remember_me: decoded.remember_me === true }),
         factor_id: decoded.factor_id,
         challenge_id: challenge.id,
       });
@@ -924,7 +929,7 @@ router.post('/mfa/setup-verify', mfaActorAuth, async (req, res, next) => {
       success: true,
       mfa_enabled: true,
       message: 'Two-step verification enabled.',
-      token: signToken(updated),
+      token: signToken(updated, req.mfaRemember === true),
       user: authPayload(updated),
     });
   } catch (err) { return sendMfaError(res, err); }
@@ -982,6 +987,7 @@ router.post('/mfa/disable', protect, async (req, res, next) => {
 router.post('/login', async (req, res, next) => {
   try {
     const { email, password } = req.body;
+    const rememberMe = req.body?.remember_me === true;
 
     const normalizedEmail = normalizeEmail(email);
     if (!normalizedEmail || !password) {
@@ -1019,12 +1025,12 @@ router.post('/login', async (req, res, next) => {
 
     // Two-step login (authenticator app TOTP): pauses login until the code is
     // verified, or asks privileged roles to set up an authenticator first.
-    const mfaGate = await twoStepLoginGate(user);
+    const mfaGate = await twoStepLoginGate(user, rememberMe);
     if (mfaGate) return res.json(mfaGate);
 
     res.json({
       success: true,
-      token:   signToken(user),
+      token:   signToken(user, rememberMe),
       user:    authPayload(user),
     });
   } catch (err) {
@@ -1106,12 +1112,13 @@ router.post('/google', async (req, res, next) => {
 
     // Same two-step gate as password login — Google proves the email, the
     // authenticator code still protects the account.
-    const mfaGate = await twoStepLoginGate(user);
+    const rememberMe = req.body?.remember_me === true;
+    const mfaGate = await twoStepLoginGate(user, rememberMe);
     if (mfaGate) return res.json(mfaGate);
 
     res.json({
       success: true,
-      token:   signToken(user),
+      token:   signToken(user, rememberMe),
       user:    authPayload(user),
     });
   } catch (err) {

@@ -19,6 +19,37 @@ import {
   X
 } from 'lucide-react';
 import { authAPI } from '../services/api';
+import TermsModal from '../components/TermsModal';
+
+// "Keep me signed in" preference — stored so the checkbox keeps its state,
+// and sent to the backend so the session token lives for 30 days.
+const REMEMBER_KEY = 'bb_remember_me';
+const readRememberPref = () => {
+  try { return localStorage.getItem(REMEMBER_KEY) !== '0'; } catch { return true; }
+};
+const saveRememberPref = (value) => {
+  try { localStorage.setItem(REMEMBER_KEY, value ? '1' : '0'); } catch { /* storage blocked */ }
+};
+
+// Custom orange checkbox matching the sign-in portal's look.
+const CheckBox = ({ id, checked, onChange, children }) => (
+  <label htmlFor={id} className="flex items-start gap-3 cursor-pointer select-none">
+    <input
+      id={id}
+      type="checkbox"
+      checked={checked}
+      onChange={(e) => onChange(e.target.checked)}
+      className="peer sr-only"
+    />
+    <span
+      aria-hidden="true"
+      className={`mt-0.5 w-5 h-5 shrink-0 rounded-md border flex items-center justify-center transition-all peer-focus-visible:ring-2 peer-focus-visible:ring-amber-300 ${checked ? 'bg-amber-500 border-amber-500 text-white' : 'bg-white border-gray-300 text-transparent'}`}
+    >
+      <Check size={14} strokeWidth={3} />
+    </span>
+    <span className="text-sm text-gray-700 font-medium leading-snug">{children}</span>
+  </label>
+);
 
 // Google Identity Services — loaded on demand so the page stays fast and simply
 // reports "not configured" when no client id is present.
@@ -80,6 +111,16 @@ const Auth = () => {
   const [suOtpMsg, setSuOtpMsg] = useState('');
   const [suEmailVerified, setSuEmailVerified] = useState(false);
   const [suSendingOtp, setSuSendingOtp] = useState(false);
+
+  // "Keep me signed in" (30-day session) + Terms & Conditions acceptance
+  const [rememberMe, setRememberMe] = useState(readRememberPref);
+  const [agreedTerms, setAgreedTerms] = useState(false);
+  const [showTerms, setShowTerms] = useState(false);
+
+  const toggleRememberMe = (value) => {
+    setRememberMe(value);
+    saveRememberPref(value);
+  };
 
   // Two-step login (authenticator app TOTP) states
   const [mfaStage, setMfaStage] = useState(null); // null | 'verify' | 'setup'
@@ -187,7 +228,7 @@ const Auth = () => {
     if (!email.trim()) return setError('Email is required');
     if (!password.trim()) return setError('Password is required');
 
-    const result = await login(email.trim(), password);
+    const result = await login(email.trim(), password, rememberMe);
     if (!result.success) {
       setError(result.error || 'Invalid credentials. Please check your email and password.');
       return;
@@ -221,7 +262,7 @@ const Auth = () => {
 
     setMfaBusy(true);
     try {
-      const result = await verifyMfa(mfaToken, code);
+      const result = await verifyMfa(mfaToken, code, rememberMe);
       if (result.success) {
         finishLogin(result.user, result.token);
         return;
@@ -269,7 +310,7 @@ const Auth = () => {
 
     setSetupBusy(true);
     try {
-      const res = await authAPI.mfaSetupVerify({ factor_id: setupData.factor_id, code }, setupToken);
+      const res = await authAPI.mfaSetupVerify({ factor_id: setupData.factor_id, code, remember_me: rememberMe }, setupToken);
       if (!res?.token || !res?.user) throw new Error('Two-step verification did not return a session');
       finishLogin(res.user, res.token);
     } catch (err) {
@@ -328,7 +369,7 @@ const Auth = () => {
   const suEmailValid = /^\S+@\S+\.\S+$/.test(suEmailClean);
   const suPasswordOk = suPassword.length >= 6;
   const suPasswordsMatch = suConfirm.length > 0 && suPassword === suConfirm && suPasswordOk;
-  const suCanCreate = !!suName.trim() && suEmailVerified && suPasswordOk && suPasswordsMatch && !suBusy && !suSendingOtp;
+  const suCanCreate = !!suName.trim() && suEmailVerified && suPasswordOk && suPasswordsMatch && agreedTerms && !suBusy && !suSendingOtp;
 
   // Editing the email after verification invalidates it — the OTP was for the old address.
   const handleSuEmailChange = (value) => {
@@ -392,6 +433,7 @@ const Auth = () => {
     if (!suEmailVerified) return setError('Please verify your email with the OTP first');
     if (!suPasswordOk) return setError('Password must be at least 6 characters');
     if (suPassword !== suConfirm) return setError('Passwords do not match');
+    if (!agreedTerms) return setError('Please agree to the Terms & Conditions to create an account');
 
     setSuBusy(true);
     try {
@@ -400,10 +442,13 @@ const Auth = () => {
         email: suEmailClean,
         password: suPassword,
         confirm_password: suConfirm,
+        agreed_terms: true,
+        remember_me: rememberMe,
       });
       setMsg(res?.message || 'Account request submitted. The owner will review it and grant access — you can sign in once approved.');
       setMode('signin');
       resetSignupVerification();
+      setAgreedTerms(false);
       setEmail(suEmailClean);
       setPassword('');
       setSuName('');
@@ -429,7 +474,7 @@ const Auth = () => {
     setError('');
     setMsg('');
     try {
-      const res = await authAPI.googleLogin({ credential: googleResponse.credential });
+      const res = await authAPI.googleLogin({ credential: googleResponse.credential, remember_me: rememberMe });
       if (await enterMfa(res)) return;
       if (!res?.token || !res?.user) throw new Error('Google sign-in did not return a session');
       finishLogin(res.user, res.token);
@@ -794,6 +839,12 @@ const Auth = () => {
               </div>
             </div>
 
+            <div className="pt-1">
+              <CheckBox id="signin-remember" checked={rememberMe} onChange={toggleRememberMe}>
+                Keep me signed in <span className="text-gray-400">(30 days)</span>
+              </CheckBox>
+            </div>
+
             <button
               type="submit"
               disabled={loading}
@@ -981,6 +1032,24 @@ const Auth = () => {
               )}
             </div>
 
+            {suEmailVerified && (
+              <div className="space-y-3 pt-1">
+                <CheckBox id="signup-remember" checked={rememberMe} onChange={toggleRememberMe}>
+                  Keep me signed in <span className="text-gray-400">(30 days)</span>
+                </CheckBox>
+                <CheckBox id="signup-terms" checked={agreedTerms} onChange={setAgreedTerms}>
+                  I agree to the{' '}
+                  <button
+                    type="button"
+                    onClick={(e) => { e.preventDefault(); e.stopPropagation(); setShowTerms(true); }}
+                    className="text-blue-700 font-semibold underline underline-offset-2 hover:text-blue-800"
+                  >
+                    Terms & Conditions
+                  </button>
+                </CheckBox>
+              </div>
+            )}
+
             <button
               type="submit"
               disabled={!suCanCreate}
@@ -990,7 +1059,7 @@ const Auth = () => {
               {suBusy ? 'Creating Account…' : 'Create Account'}
             </button>
             <p className="text-center text-[11px] text-gray-500 font-medium pt-1">
-              Verify your email with OTP and confirm both passwords match to enable Create Account. After that, the owner will review and grant access.
+              Verify your email with OTP, confirm both passwords match and agree to the Terms & Conditions to enable Create Account. After that, the owner will review and grant access.
             </p>
           </form>
           )}
@@ -1083,6 +1152,8 @@ const Auth = () => {
         </div>
         {/* Note: "Staff? Staff login here" section completely removed */}
       </motion.div>
+
+      <TermsModal open={showTerms} onClose={() => setShowTerms(false)} />
     </div>
   );
 };

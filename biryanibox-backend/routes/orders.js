@@ -2103,18 +2103,9 @@ router.patch('/:id/status', protect, requireCheckIn, async (req, res, next) => {
             : `Order #${updated.order_number} accepted by the chef (about ${eta} min).${updated.customer_name ? ` Customer: ${updated.customer_name}.` : ''} Items: ${itemLines || '—'}. Total: ₹${updated.total} · ${collectCash ? 'Cash on Delivery' : 'Prepaid'}. Riders have been alerted — wait for the ready alert, then collect the packed order from the chef.`,
         })));
       }
-      // Delivery riders: order is cooking and already open in Available; accept
-      // it now so it is reserved when the counter hands it over.
-      if (isDelivery) {
-        const riders = await prisma.user.findMany({ where: { role: { in: ['delivery', 'rider'] }, is_active: true }, select: { id: true } });
-        await notifyMany(riders.map(u => ({
-          user_id: u.id, type: 'delivery',
-          title: `🛵 Delivery Order Accepted — Preparing (${updated.order_number})`,
-          message: `Chef accepted Order #${updated.order_number} (about ${eta} min). It is open in your Available tab now — accept it to reserve the delivery.${collectCash ? ` Collect ₹${updated.total} cash on delivery.` : ''}`,
-          // FCM deep-link hint for the rider app (never stored in notifications).
-          data: { event: 'delivery_preparing', order_id: updated.id, delivery_id: deliveryRecord?.id },
-        })));
-      }
+      // Delivery riders are alerted on WhatsApp as soon as the chef accepts
+      // (orderBooking.notifyRidersOnAccept below). The ERP in-app notification
+      // reaches them once the kitchen marks the order prepared (completed_cooking).
     }
 
     // ── Customer WhatsApp: accepted + ETA (and anything unavailable) ────────
@@ -2140,9 +2131,22 @@ router.patch('/:id/status', protect, requireCheckIn, async (req, res, next) => {
         console.error('[Orders] The customer confirmation was not sent:', err?.message || err);
       });
 
-      // Riders are alerted on WhatsApp only when the counter dispatches the
-      // packed order (routes/deliveries.js PATCH /:id/dispatch), so the Available
-      // tab and the alert stay in sync.
+      // Delivery riders: WhatsApp alert to accept or reject the order, linking
+      // straight into the Biryani Box app (web Rider Hub fallback). Fired
+      // without waiting so Meta never holds the kitchen response.
+      if (String(updated.order_type || '').toLowerCase() === 'delivery') {
+        orderBooking.notifyRidersOnAccept({
+          order: updated,
+          etaMinutes: updated.estimated_cooking_minutes || 20,
+          deliveryId: deliveryRecord?.id || null,
+        }).then((res) => {
+          if (res && res.notified === 0 && (res.results || []).length > 0) {
+            console.warn('[Orders] Rider accept WhatsApp reached no riders:', res.results.map((r) => r.reason || r.error || 'unknown').join(', '));
+          }
+        }).catch((err) => {
+          console.error('[Orders] The rider accept WhatsApp was not sent:', err?.message || err);
+        });
+      }
     }
 
     // ── Notify when cooking done — ONLY relevant waiter ────────────────────

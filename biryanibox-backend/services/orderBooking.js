@@ -1678,22 +1678,23 @@ const sendStaffWhatsApp = async ({
 };
 
 /**
- * Opens the Rider Hub on the rider's phone. The optional delivery id lets the
- * hub auto-accept that exact order straight from the WhatsApp notification.
+ * Opens the Rider Hub in the Biryani Box app (or the web Rider Hub when the app
+ * is not installed) on the rider's phone. The optional delivery id lets the hub
+ * accept or reject that exact order straight from the WhatsApp notification.
  */
-const riderHubUrl = (deliveryId = null) => {
+const riderHubUrl = (deliveryId = null, action = 'accept') => {
   const base = `${menuBaseUrl()}/rider`;
-  return deliveryId
-    ? `${base}?tab=available&accept=${encodeURIComponent(String(deliveryId))}`
-    : `${base}?tab=available`;
+  if (!deliveryId) return `${base}?tab=available`;
+  const param = action === 'reject' ? 'reject' : 'accept';
+  return `${base}?tab=available&${param}=${encodeURIComponent(String(deliveryId))}`;
 };
 
 /**
  * Tells every active rider on WhatsApp that the kitchen has accepted a delivery
- * order: the details, cook time and a Rider Hub link so they can accept it right
- * from the notification. Riders without a phone on file are skipped (and logged
- * so the missing number can be fixed), and a template keeps the alert
- * deliverable outside the 24-hour window.
+ * order: the details, cook time and Accept / Reject links that open the Biryani
+ * Box app straight on that request. Riders without a phone on file are skipped
+ * (and logged so the missing number can be fixed), and a template keeps the
+ * alert deliverable outside the 24-hour window.
  */
 const notifyRidersOnAccept = async ({ order, etaMinutes, deliveryId = null } = {}) => {
   if (!order || String(order.order_type || '').toLowerCase() !== 'delivery') {
@@ -1715,13 +1716,15 @@ const notifyRidersOnAccept = async ({ order, etaMinutes, deliveryId = null } = {
   const itemLines = (Array.isArray(order.items) ? order.items : [])
     .map((item) => `${item.name} ×${item.quantity}`)
     .join(', ');
-  const acceptUrl = riderHubUrl(deliveryId);
+  const acceptUrl = riderHubUrl(deliveryId, 'accept');
+  const rejectUrl = riderHubUrl(deliveryId, 'reject');
 
   const lines = [
-    `🛵 *New delivery order #${orderNumber} — accept now*`,
+    `🛵 *New delivery order #${orderNumber} — accept or reject*`,
     `Chef accepted this order. Estimated cooking time: about ${eta} mins.`,
     '',
-    `👉 *Accept in Rider Hub:* ${acceptUrl}`,
+    `✅ *Accept:* ${acceptUrl}`,
+    `❌ *Reject:* ${rejectUrl}`,
   ];
   if (itemLines) lines.push('', `Items: ${itemLines}`);
   if (address) lines.push(`Deliver to: ${address}`);
@@ -1730,7 +1733,7 @@ const notifyRidersOnAccept = async ({ order, etaMinutes, deliveryId = null } = {
       ? `Payment: Collect ₹${total} cash on delivery.`
       : 'Payment: Prepaid — no cash to collect.');
   }
-  lines.push('', 'Tap the link, accept the order, and collect it from the counter once it is handed over.');
+  lines.push('', 'Tap Accept to reserve the delivery in the Biryani Box app, or Reject to skip it. You will get an ERP alert once the order is prepared.');
   const text = lines.join('\n');
 
   const facts = {
@@ -1744,6 +1747,7 @@ const notifyRidersOnAccept = async ({ order, etaMinutes, deliveryId = null } = {
     order_number: order.order_number || null,
     rider_alert: true,
     accept_url: acceptUrl,
+    reject_url: rejectUrl,
   };
 
   const results = await Promise.all(riders.map(async (rider) => {

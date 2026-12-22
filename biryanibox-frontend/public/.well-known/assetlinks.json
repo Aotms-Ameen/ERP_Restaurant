@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "Erp.Restaurant1_",
+      "sha256_cert_fingerprints": [
+        "2B:3B:5F:D5:4E:8C:25:66:B9:E5:EB:4C:4B:26:04:75:8D:38:F3:81:A1:22:93:B9:A5:EF:A3:73:EC:8A:61:57"
+      ]
+    }
+  }
+]

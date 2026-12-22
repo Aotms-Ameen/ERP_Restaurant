@@ -719,7 +719,9 @@ export default function DeliveryDashboard() {
   const [phoneInput, setPhoneInput] = useState('');
   const [phoneSaving, setPhoneSaving] = useState(false);
   const autoAcceptRef = useRef('');
+  const autoRejectRef = useRef('');
   const acceptParam = searchParams.get('accept');
+  const rejectParam = searchParams.get('reject');
 
   const showFlash = (text, type = 'success') => {
     setFlash({ text, type });
@@ -874,13 +876,25 @@ export default function DeliveryDashboard() {
     finally { setPhoneSaving(false); }
   };
 
-  const handleSkip = async (id) => {
+  const handleSkip = async (id, reason = '') => {
     try {
-      await deliveryAPI.skip(id);
+      await deliveryAPI.skip(id, reason);
       showFlash('⏭️ Order skipped. Owner & manager notified.', 'info');
       await loadAll();
     } catch (e) { showFlash(e.message || 'Error', 'error'); }
   };
+
+  // Deep link from the chef-accepted WhatsApp: /rider?tab=available&reject=<id>
+  // skips that delivery automatically when it is in the rider's Available list.
+  useEffect(() => {
+    if (!rejectParam || !user || !['delivery', 'rider'].includes(user.role)) return;
+    if (autoRejectRef.current === rejectParam) return;
+    const target = available.find((d) => (d._id || d.id) === rejectParam);
+    if (!target) return;
+    autoRejectRef.current = rejectParam;
+    handleSkip(rejectParam, 'Rejected from WhatsApp alert');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rejectParam, available, user]);
 
   const handlePickup = async (id) => {
     // Counter staff show a 4-digit pickup OTP on the counter screen — the rider

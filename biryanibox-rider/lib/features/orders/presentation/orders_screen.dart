@@ -23,7 +23,8 @@ enum OrdersTab { available, active, history, skipped }
 /// active trip, delivery history and skipped requests.
 ///
 /// Deep links: `/orders?tab=available&accept=<deliveryId>` claims that request
-/// automatically once it appears in the Available list (same one-shot rule as
+/// automatically once it appears in the Available list, and
+/// `/orders?tab=available&reject=<deliveryId>` skips it (same one-shot rule as
 /// the web Rider Hub).
 class OrdersScreen extends ConsumerStatefulWidget {
   const OrdersScreen({super.key});
@@ -40,7 +41,9 @@ class _OrdersScreenState extends ConsumerState<OrdersScreen> {
   Timer? _poller;
   String? _lastRouteKey;
   String? _acceptId;
+  String? _rejectId;
   final Set<String> _handledAcceptIds = <String>{};
+  final Set<String> _handledRejectIds = <String>{};
 
   @override
   void initState() {
@@ -74,9 +77,18 @@ class _OrdersScreenState extends ConsumerState<OrdersScreen> {
     }
 
     final String acceptParam = (uri.queryParameters['accept'] ?? '').trim();
+    final String rejectParam = (uri.queryParameters['reject'] ?? '').trim();
+    final bool hasDeepLinkAction =
+        (acceptParam.isNotEmpty && acceptParam != _acceptId) ||
+            (rejectParam.isNotEmpty && rejectParam != _rejectId);
     if (acceptParam.isNotEmpty && acceptParam != _acceptId) {
       _acceptId = acceptParam;
-      // The request may only exist on the server (not in the cached list yet).
+    }
+    if (rejectParam.isNotEmpty && rejectParam != _rejectId) {
+      _rejectId = rejectParam;
+    }
+    // The request may only exist on the server (not in the cached list yet).
+    if (hasDeepLinkAction) {
       Future<void>.microtask(() {
         if (!mounted) return;
         final OrdersController controller = ref.read(ordersControllerProvider.notifier);
@@ -198,10 +210,59 @@ class _OrdersScreenState extends ConsumerState<OrdersScreen> {
     });
   }
 
+  /// One-shot auto-reject for `/orders?tab=available&reject=<id>`: waits until
+  /// the request shows up in the Available list, then skips it once.
+  void _maybeAutoReject(OrdersState state) {
+    final String? id = _rejectId;
+    if (id == null || _handledRejectIds.contains(id)) return;
+    if (state.status != OrdersStatus.ready) return;
+    RiderDelivery? target;
+    for (final RiderDelivery d in state.available) {
+      if (d.id == id) {
+        target = d;
+        break;
+      }
+    }
+    if (target == null) return;
+    _handledRejectIds.add(id);
+    final RiderDelivery delivery = target;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _autoReject(delivery);
+    });
+  }
+
+  Future<void> _autoReject(RiderDelivery delivery) async {
+    final ScaffoldMessengerState messenger = ScaffoldMessenger.of(context);
+    try {
+      await ref.read(ordersControllerProvider.notifier).skip(
+            delivery.id,
+            reason: 'Rejected from WhatsApp alert',
+          );
+      if (!mounted) return;
+      messenger
+        ..hideCurrentSnackBar()
+        ..showSnackBar(const SnackBar(content: Text('Order rejected. Managers notified.')));
+    } on AppException catch (err) {
+      if (!mounted) return;
+      messenger
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(err.message)));
+    } catch (_) {
+      if (!mounted) return;
+      messenger
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          const SnackBar(content: Text('Could not skip this order. Please try again.')),
+        );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final OrdersState state = ref.watch(ordersControllerProvider);
     _maybeAutoAccept(state);
+    _maybeAutoReject(state);
 
     return Scaffold(
       body: SafeArea(

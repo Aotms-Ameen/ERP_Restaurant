@@ -468,7 +468,7 @@ export const deliveryAPI = {
   updateLocation: (id, lat, lng, address) => request(`/deliveries/${id}/location`, { method: 'PATCH', body: JSON.stringify({ lat, lng, address }) }),
   getById:      (id)          => request(`/deliveries/${id}`),
   accept:       (id)          => request(`/deliveries/${id}/accept`,   { method: 'POST',  body: '{}' }),
-  skip:         (id)          => request(`/deliveries/${id}/skip`,     { method: 'POST',  body: '{}' }),
+  skip:         (id, reason)  => request(`/deliveries/${id}/skip`,     { method: 'POST',  body: JSON.stringify(reason ? { reason } : {}) }),
   reject:       (id)          => request(`/deliveries/${id}/skip`,     { method: 'POST',  body: '{}' }),
   dispatch:     (id)          => request(`/deliveries/${id}/dispatch`, { method: 'PATCH', body: '{}' }),
   // Counter handover OTP — staff (waiter/manager/owner) read the code and share it with the rider.

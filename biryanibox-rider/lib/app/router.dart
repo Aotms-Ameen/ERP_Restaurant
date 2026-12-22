@@ -51,12 +51,20 @@ GoRouter createAppRouter({
   Listenable? refreshListenable,
 }) {
   AuthStatus currentStatus() => readAuthStatus?.call() ?? AuthStatus.unknown;
+  // Target location from an external `/rider?...` deep link (WhatsApp alert),
+  // remembered while the stored session restores or the rider signs in.
+  String? pendingDeepLink;
 
   return GoRouter(
     initialLocation: AppRoutes.splash,
     refreshListenable: refreshListenable,
     redirect: (BuildContext context, GoRouterState state) {
-      if (readAuthStatus == null) return null;
+      final Uri uri = state.uri;
+      final bool isRiderDeepLink = uri.path == '/rider' || uri.path == '/rider/';
+      final String? deepLinkTarget = isRiderDeepLink
+          ? (uri.hasQuery ? '${AppRoutes.orders}?${uri.query}' : AppRoutes.orders)
+          : null;
+      if (readAuthStatus == null) return deepLinkTarget;
 
       final AuthStatus status = currentStatus();
       final String location = state.matchedLocation;
@@ -67,17 +75,32 @@ GoRouter createAppRouter({
 
       // Session still being restored: only the splash screen may be visible.
       if (status == AuthStatus.unknown) {
+        if (deepLinkTarget != null) pendingDeepLink = deepLinkTarget;
         return onSplash ? null : AppRoutes.splash;
       }
 
       if (status == AuthStatus.unauthenticated) {
+        if (deepLinkTarget != null) pendingDeepLink = deepLinkTarget;
         if (onSplash || onAuthPage || location == AppRoutes.designSystem) return null;
         return AppRoutes.login;
       }
 
-      // Approved riders never land back on the sign-in or sign-up screens.
+      if (deepLinkTarget != null) return deepLinkTarget;
+
+      // Approved riders never land back on the sign-in or sign-up screens;
+      // resume a pending WhatsApp deep link as soon as they are signed in.
       if (location == AppRoutes.login || location == AppRoutes.register) {
+        final String? target = pendingDeepLink;
+        if (target != null) {
+          pendingDeepLink = null;
+          return target;
+        }
         return AppRoutes.home;
+      }
+      if (location == AppRoutes.home && pendingDeepLink != null) {
+        final String target = pendingDeepLink!;
+        pendingDeepLink = null;
+        return target;
       }
       return null;
     },

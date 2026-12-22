@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useCart, useAuth } from '../context/useContextHooks';
-import { ordersAPI, giftCardsAPI, loyaltyAPI, deliveryPricingAPI, paymentsAPI, tablesAPI } from '../services/api';
+import { ordersAPI, giftCardsAPI, loyaltyAPI, deliveryPricingAPI, deliveryAPI, paymentsAPI, tablesAPI } from '../services/api';
 import { useNavigate } from 'react-router-dom';
 import {
   ShoppingBag, Plus, Minus, ArrowRight, ChevronLeft,
@@ -14,6 +14,7 @@ import {
 import { resolveMenuImage, getLocalMenuImage } from '../utils/menuImage';
 import OrderCountdown from '../components/OrderCountdown';
 import CancelWindow from '../components/CancelWindow';
+import LocationMap from '../components/LocationMap';
 import { openRazorpayCheckout } from '../utils/razorpay';
 import { rupees } from '../utils/orderBooking';
 import {
@@ -29,6 +30,13 @@ import {
 import '../styles/cart-light.css';
 
 const getItemImage = (item) => resolveMenuImage(item);
+
+// Order-type selector — icon + label kept on one line inside the cart summary.
+const ORDER_MODE_OPTIONS = [
+  { id: 'dinein',   label: 'Dine-in',  Icon: UtensilsCrossed },
+  { id: 'pickup',   label: 'Take Away', Icon: Package },
+  { id: 'delivery', label: 'Delivery', Icon: Truck },
+];
 
 const genCode = (userId, cycle) => {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -899,6 +907,10 @@ const Cart = () => {
   const [addToOrder, setAddToOrder] = useState(() => loadAddToOrder());
   const [deliveryAddr,  setDeliveryAddr]  = useState('');
   const [deliveryNotes, setDeliveryNotes] = useState('');
+  // "Current Location" delivery picker — GPS pin shown on a small map
+  const [locating,      setLocating]      = useState(false);
+  const [locationError, setLocationError] = useState('');
+  const [locCoords,     setLocCoords]     = useState(null); // { lat, lng } | null
 
   // Contact form shown before the order is sent to the kitchen
   const [showContact,   setShowContact]   = useState(false);
@@ -1033,8 +1045,47 @@ const Cart = () => {
 
   // Reset pricing when switching away from delivery mode
   useEffect(() => {
-    if (orderMode !== 'delivery') { setPricingData(null); setPricingError(''); }
+    if (orderMode !== 'delivery') { setPricingData(null); setPricingError(''); setLocationError(''); setLocCoords(null); }
   }, [orderMode]);
+
+  // ── "Current Location": pin the customer's GPS position and fill the address ──
+  const handleUseCurrentLocation = () => {
+    if (!navigator.geolocation) {
+      setLocationError('Location is not supported on this device. Please type your address.');
+      return;
+    }
+    setLocating(true);
+    setLocationError('');
+    navigator.geolocation.getCurrentPosition(
+      async (pos) => {
+        const lat = +pos.coords.latitude.toFixed(6);
+        const lng = +pos.coords.longitude.toFixed(6);
+        setLocCoords({ lat, lng });
+        try {
+          const res = await deliveryAPI.reverseGeocode(lat, lng);
+          const address = res?.data?.address || '';
+          if (address) {
+            setDeliveryAddr(address);
+          } else {
+            setDeliveryAddr(`${lat}, ${lng}`);
+            setLocationError('Could not read the street address — GPS coordinates were filled instead. Please add house / landmark details.');
+          }
+        } catch {
+          setDeliveryAddr(`${lat}, ${lng}`);
+          setLocationError('Could not read the street address — GPS coordinates were filled instead. Please add house / landmark details.');
+        } finally {
+          setLocating(false);
+        }
+      },
+      (err) => {
+        setLocating(false);
+        if (err?.code === 1) setLocationError('Location permission denied. Allow location access in your browser and try again.');
+        else if (err?.code === 3) setLocationError('Location request timed out. Please try again.');
+        else setLocationError('Could not detect your current location. Please try again.');
+      },
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 }
+    );
+  };
 
   // A scanned table QR fixes the table for the whole session — the floor-plan
   // list is never fetched, so the guest cannot land on someone else's table.
@@ -2038,19 +2089,18 @@ const Cart = () => {
                 ) : (
                   <>
                     <p className="text-[10px] font-black uppercase tracking-widest text-text-muted">Order Type</p>
-                    <div className="flex bg-white/5 p-1 rounded-xl border border-white/10 gap-1">
-                      <button type="button" onClick={() => changeOrderMode('dinein')}
-                        className={'flex-1 flex items-center justify-center gap-1.5 py-2.5 rounded-lg text-[11px] font-black uppercase tracking-widest transition-all ' + (orderMode === 'dinein' ? 'bg-primary text-white' : 'text-text-muted hover:text-white')}>
-                        <UtensilsCrossed size={13} /> Dine-in
-                      </button>
-                      <button type="button" onClick={() => changeOrderMode('pickup')}
-                        className={'flex-1 flex items-center justify-center gap-1.5 py-2.5 rounded-lg text-[11px] font-black uppercase tracking-widest transition-all ' + (orderMode === 'pickup' ? 'bg-primary text-white' : 'text-text-muted hover:text-white')}>
-                        <Package size={13} /> Take Away
-                      </button>
-                      <button type="button" onClick={() => changeOrderMode('delivery')}
-                        className={'flex-1 flex items-center justify-center gap-1.5 py-2.5 rounded-lg text-[11px] font-black uppercase tracking-widest transition-all ' + (orderMode === 'delivery' ? 'bg-primary text-white' : 'text-text-muted hover:text-white')}>
-                        <Truck size={13} /> Delivery
-                      </button>
+                    <div className="flex bg-white/5 p-1 rounded-xl border border-white/10 gap-1" role="group" aria-label="Order type">
+                      {ORDER_MODE_OPTIONS.map(({ id, label, Icon }) => {
+                        const active = orderMode === id;
+                        return (
+                          <button key={id} type="button" onClick={() => changeOrderMode(id)}
+                            aria-pressed={active}
+                            className={'flex-1 min-w-0 flex items-center justify-center gap-1 sm:gap-1.5 px-1.5 py-2.5 rounded-lg text-[10px] sm:text-[11px] font-black uppercase tracking-tight sm:tracking-wide whitespace-nowrap transition-all ' + (active ? 'bg-primary text-white shadow-[0_2px_10px_rgba(245,158,11,0.35)]' : 'text-text-muted hover:text-white hover:bg-white/5')}>
+                            <Icon size={13} className="shrink-0" />
+                            <span>{label}</span>
+                          </button>
+                        );
+                      })}
                     </div>
                   </>
                 )}
@@ -2131,10 +2181,31 @@ const Cart = () => {
                 {/* Delivery — address mandatory */}
                 {orderMode === 'delivery' && (
                   <div className="space-y-3">
-                    <p className="text-[10px] font-black uppercase tracking-widest text-text-muted">Delivery Address *</p>
-                    <textarea id="cart-delivery-address" name="delivery_address" autoComplete="street-address" aria-label="Delivery address" value={deliveryAddr} onChange={e => setDeliveryAddr(e.target.value)} rows={2}
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-[10px] font-black uppercase tracking-widest text-text-muted">Delivery Address *</p>
+                      <button type="button" onClick={handleUseCurrentLocation} disabled={locating}
+                        className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-primary/10 border border-primary/30 text-primary text-[10px] font-black uppercase tracking-wide hover:bg-primary hover:text-white transition-all disabled:opacity-60 disabled:cursor-wait">
+                        {locating ? <Loader size={11} className="animate-spin" /> : <MapPin size={11} />}
+                        {locating ? 'Locating…' : 'Current Location'}
+                      </button>
+                    </div>
+                    <textarea id="cart-delivery-address" name="delivery_address" autoComplete="street-address" aria-label="Delivery address" value={deliveryAddr}
+                      onChange={e => { setDeliveryAddr(e.target.value); if (locCoords) setLocCoords(null); if (locationError) setLocationError(''); }} rows={2}
                       placeholder="Enter your full delivery address..."
                       className="w-full bg-bg-main border border-white/10 px-4 py-3 rounded-xl text-white text-xs focus:outline-none focus:border-primary transition-all resize-none placeholder:text-text-muted/50" />
+                    {locationError && (
+                      <p className="text-[10px] text-red-400 font-bold flex items-start gap-1.5">
+                        <XCircle size={12} className="mt-px shrink-0" /> {locationError}
+                      </p>
+                    )}
+                    {locCoords && (
+                      <div className="rounded-xl overflow-hidden border border-primary/20">
+                        <LocationMap lat={locCoords.lat} lng={locCoords.lng} height={180} />
+                        <p className="flex items-center gap-1.5 px-3 py-2 bg-primary/5 text-[10px] font-bold text-text-muted">
+                          <MapPin size={11} className="text-primary shrink-0" /> Pinned at your current location on the map
+                        </p>
+                      </div>
+                    )}
                     <input id="cart-delivery-landmark" name="delivery_landmark" autoComplete="off" aria-label="Delivery landmark" value={deliveryNotes} onChange={e => setDeliveryNotes(e.target.value)}
                       placeholder="Landmark, floor, gate number... (optional)"
                       className="w-full bg-bg-main border border-white/10 px-4 py-2.5 rounded-xl text-white text-xs focus:outline-none focus:border-primary transition-all placeholder:text-text-muted/50" />

@@ -430,6 +430,7 @@ export const deliveryAPI = {
   reject:       (id)          => request(`/deliveries/${id}/skip`,     { method: 'POST',  body: '{}' }),
   dispatch:     (id)          => request(`/deliveries/${id}/dispatch`, { method: 'PATCH', body: '{}' }),
   geocode:      (q)           => request(`/deliveries/geocode?q=${encodeURIComponent(q)}`),
+  reverseGeocode: (lat, lng)  => request(`/deliveries/reverse-geocode?lat=${encodeURIComponent(lat)}&lng=${encodeURIComponent(lng)}`),
   updateStatus: (id, status, location = '') =>
     request(`/deliveries/${id}/status`, { method: 'PATCH', body: JSON.stringify({ status, current_location: location }) }),
   assign: (id, driver_id) =>

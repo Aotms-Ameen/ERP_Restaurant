@@ -3,7 +3,7 @@ const router   = express.Router();
 const prisma = require('../config/prisma');
 const { withId, withIds, foldRelations } = require('../utils/serialize');
 const { notify, notifyMany } = require('../utils/notify');
-const { protect, authorize } = require('../middleware/auth');
+const { protect, optionalProtect, authorize } = require('../middleware/auth');
 const orderBooking = require('../services/orderBooking');
 
 // Replaces the `.populate(...)` calls that used to decorate every delivery row.
@@ -64,6 +64,38 @@ router.get('/geocode', protect, async (req, res, next) => {
     res.json({ success: true, data });
   } catch (err) {
     res.json({ success: true, data: [] }); // return empty instead of 500
+  }
+});
+
+// GET /api/deliveries/reverse-geocode?lat=..&lng=.. — server-side Nominatim proxy
+// Used by the cart's "Current Location" picker to fill a delivery address from
+// GPS coordinates. optionalProtect lets guests place delivery orders too.
+router.get('/reverse-geocode', optionalProtect, async (req, res) => {
+  try {
+    const lat = Number(req.query.lat);
+    const lng = Number(req.query.lng);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+      return res.status(400).json({ success: false, message: 'lat and lng are required' });
+    }
+    const url = `https://nominatim.openstreetmap.org/reverse?lat=${lat}&lon=${lng}&format=json&zoom=18&addressdetails=1`;
+    const response = await fetch(url, {
+      headers: {
+        'User-Agent': 'BiryaniBox/1.0 (restaurant-delivery-management)',
+        'Accept-Language': 'en',
+        'Accept': 'application/json',
+      },
+    });
+    if (!response.ok) return res.json({ success: true, data: null });
+    const data = await response.json();
+    const addr = data?.address || {};
+    const street = [addr.house_number, addr.road || addr.pedestrian].filter(Boolean).join(' ');
+    const area = addr.neighbourhood || addr.suburb || addr.residential || addr.village || addr.hamlet || '';
+    const city = addr.city || addr.town || addr.municipality || addr.city_district || addr.county || '';
+    const address = [...new Set([street, area, city, addr.state, addr.postcode].filter(Boolean))].join(', ')
+      || data?.display_name || '';
+    res.json({ success: true, data: { address, display_name: data?.display_name || '', lat, lng } });
+  } catch (err) {
+    res.json({ success: true, data: null }); // keep the picker usable with raw coordinates
   }
 });
 

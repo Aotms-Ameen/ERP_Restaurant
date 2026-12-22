@@ -2090,15 +2090,15 @@ const Cart = () => {
                 ) : (
                   <>
                     <p className="text-[10px] font-black uppercase tracking-widest text-text-muted">Order Type</p>
-                    <div className="flex bg-white/5 p-1 rounded-xl border border-white/10 gap-1" role="group" aria-label="Order type">
+                    <div className="grid grid-cols-3 gap-1 bg-secondary/60 p-1 rounded-xl border border-white/10" role="group" aria-label="Order type">
                       {ORDER_MODE_OPTIONS.map(({ id, label, Icon }) => {
                         const active = orderMode === id;
                         return (
                           <button key={id} type="button" onClick={() => changeOrderMode(id)}
                             aria-pressed={active}
-                            className={'flex-1 min-w-0 flex items-center justify-center gap-1 sm:gap-1.5 px-1.5 py-2.5 rounded-lg text-[10px] sm:text-[11px] font-black uppercase tracking-tight sm:tracking-wide whitespace-nowrap transition-all ' + (active ? 'bg-primary text-white shadow-[0_2px_10px_rgba(245,158,11,0.35)]' : 'text-text-muted hover:text-white hover:bg-white/5')}>
-                            <Icon size={13} className="shrink-0" />
-                            <span>{label}</span>
+                            className={'flex items-center justify-center gap-1 h-8 min-w-0 px-1 rounded-lg text-[10px] font-bold leading-none whitespace-nowrap overflow-hidden transition-all ' + (active ? 'bg-primary text-white shadow-[0_2px_8px_rgba(217,164,65,0.35)]' : 'text-text-muted hover:text-white hover:bg-primary/10')}>
+                            <Icon size={11} strokeWidth={2.25} className="shrink-0" />
+                            <span className="truncate">{label}</span>
                           </button>
                         );
                       })}

@@ -1905,66 +1905,53 @@ body.bb-landing-body {
 .bb-order-modes {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
+  gap: 8px;
 }
 
+/* One compact line per option — icon + label, same height across all three */
 .bb-order-mode {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 3px;
-  padding: 14px 13px;
-  border-radius: var(--bb-radius-md);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 36px;
+  min-width: 0;
+  padding: 0 6px;
+  border-radius: var(--bb-radius-sm);
   border: 1px solid var(--ink-hairline);
   background: var(--bg-primary);
   color: var(--ink-heading);
-  text-align: left;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  overflow: hidden;
   cursor: pointer;
   transition:
     border-color 0.2s ease,
     background-color 0.2s ease,
-    transform 0.2s var(--ease-editorial),
+    color 0.2s ease,
     box-shadow 0.2s ease;
+}
+
+.bb-order-mode svg {
+  flex-shrink: 0;
 }
 
 .bb-order-mode:hover {
   border-color: rgba(217, 164, 65, 0.6);
-  transform: translateY(-1px);
 }
 
 .bb-order-mode.is-active {
   border-color: var(--gold-saffron);
   background: var(--bg-elevated);
-  box-shadow: 0 0 0 2px rgba(217, 164, 65, 0.24), 0 10px 24px rgba(42, 31, 20, 0.08);
-}
-
-.bb-order-mode-icon {
-  width: 34px;
-  height: 34px;
-  border-radius: 50%;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  background: var(--gold-soft);
-  color: var(--ink-heading);
-  margin-bottom: 6px;
-}
-
-.bb-order-mode.is-active .bb-order-mode-icon {
-  background: var(--gold-saffron);
-  color: var(--bg-elevated);
+  box-shadow: 0 0 0 2px rgba(217, 164, 65, 0.24), 0 6px 16px rgba(42, 31, 20, 0.06);
 }
 
 .bb-order-mode-label {
-  font-size: 13.5px;
-  font-weight: 600;
-  letter-spacing: 0.01em;
-}
-
-.bb-order-mode-hint {
-  font-size: 11px;
-  line-height: 1.35;
-  color: var(--ink-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .bb-order-section {
@@ -2113,25 +2100,10 @@ body.bb-landing-body {
     padding: 22px 18px;
   }
 
-  .bb-order-modes {
-    grid-template-columns: 1fr;
-  }
-
   .bb-order-mode {
-    flex-direction: row;
-    align-items: center;
-    gap: 12px;
-    padding: 12px;
-  }
-
-  .bb-order-mode-icon {
-    margin-bottom: 0;
-    flex-shrink: 0;
-  }
-
-  .bb-order-mode-hint {
-    margin-left: auto;
-    text-align: right;
+    gap: 3px;
+    padding: 0 4px;
+    font-size: 10px;
   }
 
   .bb-order-tables {

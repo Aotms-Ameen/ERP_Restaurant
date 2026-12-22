@@ -254,50 +254,17 @@ async function calculateDeliveryPrice(destination, orderValue = 0, timeOverride 
     }
   }
 
-  // ── Hard distance cap ───────────────────────────────────────────────────────
-  if (distanceKm > config.max_delivery_km) {
-    return {
-      error: `Delivery not available beyond ${config.max_delivery_km} km. Your location is ${distanceText} away.`,
-      distanceKm: +distanceKm.toFixed(2),
-    };
-  }
-
-  // ── Base + distance charge ──────────────────────────────────────────────────
-  const base           = config.base_price;
-  const distanceCharge = distanceKm > config.base_km
-    ? Math.ceil((distanceKm - config.base_km) * config.per_km_rate)
-    : 0;
-
-  // ── Time charge ─────────────────────────────────────────────────────────────
-  const now    = timeOverride ? new Date(timeOverride) : new Date();
-  const hour   = restaurantHour(now);
-  let timeCharge = 0;
-  let timeLabel  = null;
-
-  if (isPeakHour(config, hour)) {
-    timeCharge = config.peak_hour_charge;
-    timeLabel  = 'Peak hour surcharge';
-  } else if (isLateNight(config, hour)) {
-    timeCharge = config.late_night_charge;
-    timeLabel  = 'Late night surcharge';
-  }
-
-  // ── Surge multiplier ────────────────────────────────────────────────────────
-  let rawFee = base + distanceCharge + timeCharge;
-  const surgeActive = config.surge_active && config.surge_multiplier > 1;
-  if (surgeActive) {
-    rawFee = Math.ceil(rawFee * config.surge_multiplier);
-  }
-
-  // ── Small-order fee ─────────────────────────────────────────────────────────
-  const orderVal     = parseFloat(orderValue) || 0;
-  const smallOrderFee = (orderVal > 0 && orderVal < config.small_order_threshold)
-    ? config.small_order_fee
-    : 0;
-
-  // ── Free delivery check ─────────────────────────────────────────────────────
-  const freeDelivery = orderVal >= config.free_delivery_threshold;
-  const deliveryFee  = freeDelivery ? 0 : Math.round(rawFee + smallOrderFee);
+  // ── Free delivery for every order and every distance ──────────────────────
+  // Delivery is intentionally free right now: no distance cap, no base fee, no
+  // per-km / time / small-order / surge charge. Distance & duration are still
+  // resolved above so the cart can show them and estimate the ETA.
+  const base            = 0;
+  const distanceCharge  = 0;
+  const timeCharge      = 0;
+  const smallOrderFee   = 0;
+  const surgeActive     = false;
+  const freeDelivery    = true;
+  const deliveryFee     = 0;
 
   return {
     distance:    distanceText,
@@ -312,10 +279,10 @@ async function calculateDeliveryPrice(destination, orderValue = 0, timeOverride 
       baseKm: config.base_km,
       distanceCharge,
       timeCharge,
-      timeLabel,
+      timeLabel: null,
       smallOrderFee,
       surgeActive,
-      surgeMultiplier: surgeActive ? config.surge_multiplier : 1,
+      surgeMultiplier: 1,
     },
   };
 }

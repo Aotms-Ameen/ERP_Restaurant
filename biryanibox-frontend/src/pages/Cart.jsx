@@ -1929,7 +1929,7 @@ const Cart = () => {
                   <div className="flex justify-between text-sm text-primary">
                     <span className="flex items-center gap-1"><Truck size={12} /> Delivery Fee{pricingData ? ` · ${pricingData.distance}` : ''}</span>
                     <span className="font-bold">
-                      {pricingLoading ? '…' : pricingData?.freeDelivery ? '🎉 Free' : pricingData ? `+₹${pricingData.deliveryFee}` : '—'}
+                      {pricingLoading ? '…' : pricingData ? (pricingData.freeDelivery ? '₹0 🎉' : `+₹${pricingData.deliveryFee}`) : '—'}
                     </span>
                   </div>
                 )}
@@ -2286,7 +2286,7 @@ const Cart = () => {
                             </div>
                           </div>
                           {pricingData.freeDelivery ? (
-                            <p className="text-green-400 text-xs font-bold text-center">🎉 Free delivery on this order!</p>
+                            <p className="text-green-400 text-xs font-bold text-center">🎉 Free delivery — ₹0 on this order!</p>
                           ) : (
                             <div className="space-y-1 text-xs text-text-muted">
                               <div className="flex justify-between">

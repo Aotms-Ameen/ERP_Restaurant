@@ -31,6 +31,8 @@ const saveRememberPref = (value) => {
   try { localStorage.setItem(REMEMBER_KEY, value ? '1' : '0'); } catch { /* storage blocked */ }
 };
 
+const TERMS_ERROR = 'Please agree to the Terms & Conditions to continue';
+
 // Custom orange checkbox matching the sign-in portal's look.
 const CheckBox = ({ id, checked, onChange, children }) => (
   <label htmlFor={id} className="flex items-start gap-3 cursor-pointer select-none">
@@ -120,6 +122,12 @@ const Auth = () => {
   const toggleRememberMe = (value) => {
     setRememberMe(value);
     saveRememberPref(value);
+  };
+
+  const toggleAgreedTerms = (value) => {
+    setAgreedTerms(value);
+    // Ticking the box (or pressing "I agree" in the dialog) clears the prompt.
+    if (value) setError((prev) => (prev.includes('Terms & Conditions') ? '' : prev));
   };
 
   // Two-step login (authenticator app TOTP) states
@@ -227,6 +235,7 @@ const Auth = () => {
     setError('');
     if (!email.trim()) return setError('Email is required');
     if (!password.trim()) return setError('Password is required');
+    if (!agreedTerms) return setError(TERMS_ERROR);
 
     const result = await login(email.trim(), password, rememberMe);
     if (!result.success) {
@@ -488,6 +497,11 @@ const Auth = () => {
   const handleGoogleSignIn = async () => {
     setError('');
     setMsg('');
+
+    if (!agreedTerms) {
+      setError(TERMS_ERROR);
+      return;
+    }
 
     if (!GOOGLE_CLIENT_ID) {
       setError('Google sign-in is not configured yet. Add VITE_GOOGLE_CLIENT_ID to the frontend .env and restart the dev server.');
@@ -839,9 +853,19 @@ const Auth = () => {
               </div>
             </div>
 
-            <div className="pt-1">
+            <div className="pt-1 space-y-3">
               <CheckBox id="signin-remember" checked={rememberMe} onChange={toggleRememberMe}>
                 Keep me signed in <span className="text-gray-400">(30 days)</span>
+              </CheckBox>
+              <CheckBox id="signin-terms" checked={agreedTerms} onChange={toggleAgreedTerms}>
+                I agree to the{' '}
+                <button
+                  type="button"
+                  onClick={(e) => { e.preventDefault(); e.stopPropagation(); setShowTerms(true); }}
+                  className="text-blue-700 font-semibold underline underline-offset-2 hover:text-blue-800"
+                >
+                  Terms & Conditions
+                </button>
               </CheckBox>
             </div>
 
@@ -1037,7 +1061,7 @@ const Auth = () => {
                 <CheckBox id="signup-remember" checked={rememberMe} onChange={toggleRememberMe}>
                   Keep me signed in <span className="text-gray-400">(30 days)</span>
                 </CheckBox>
-                <CheckBox id="signup-terms" checked={agreedTerms} onChange={setAgreedTerms}>
+                <CheckBox id="signup-terms" checked={agreedTerms} onChange={toggleAgreedTerms}>
                   I agree to the{' '}
                   <button
                     type="button"
@@ -1153,7 +1177,15 @@ const Auth = () => {
         {/* Note: "Staff? Staff login here" section completely removed */}
       </motion.div>
 
-      <TermsModal open={showTerms} onClose={() => setShowTerms(false)} />
+      <TermsModal
+        open={showTerms}
+        onClose={() => setShowTerms(false)}
+        onAgree={() => {
+          setAgreedTerms(true);
+          setError((prev) => (prev.includes('Terms & Conditions') ? '' : prev));
+          setShowTerms(false);
+        }}
+      />
     </div>
   );
 };

@@ -81,8 +81,6 @@ const Footer = () => {
         <div className="pt-10 border-t border-white/5 flex flex-wrap justify-between items-center gap-4">
           <p className="text-xs text-white/30">
             © 2026 Biryani Box · A South Indian Authentic Kitchen ·{' '}
-            <Link to="/terms" className="hover:text-white/60 transition-colors">Terms &amp; Conditions</Link>
-            {' '}·{' '}
             <Link to="/privacy-policy" className="hover:text-white/60 transition-colors">Privacy Policy</Link>
           </p>
           <p className="text-xs text-white/20">

@@ -102,16 +102,6 @@ const TIER_CONFIG = {
   Platinum: { color: 'text-cyan-400',   bg: 'bg-cyan-400/20',   border: 'border-cyan-400/40',   emoji: '💎' },
 };
 
-// ─── Spend Tracker helpers (mirrors Cart.jsx) ─────────────────────────────
-const REWARD_MILESTONE = 1000;
-const REWARD_AMOUNT    = 200;
-const getSpendHistory = (uid) => {
-  try {
-    const d = localStorage.getItem(`bb_history_${uid}`);
-    return d ? JSON.parse(d) : { runningTotal: 0, nextMilestone: REWARD_MILESTONE, entries: [], coupons: [] };
-  } catch { return { runningTotal: 0, nextMilestone: REWARD_MILESTONE, entries: [], coupons: [] }; }
-};
-
 // Single order tracker card
 
 const OrderTracker = ({ order }) => {
@@ -408,6 +398,7 @@ const ProfileHub = () => {
   const [loyalty, setLoyalty] = useState(null);
   const [txns,    setTxns]    = useState([]);
   const [allTiers, setAllTiers] = useState([]);
+  const [rewards, setRewards] = useState(null);
 
   // Addresses
   const [addresses,  setAddresses]  = useState([]);
@@ -516,6 +507,11 @@ const ProfileHub = () => {
         try {
           const t = await loyaltyAPI.transactions(user.id);
           setTxns(t.data || []);
+        } catch {}
+        try {
+          // Server-priced reward wallet (milestones, active/used coupons, recent spend)
+          const rw = await loyaltyAPI.rewards();
+          setRewards(rw.data || null);
         } catch {}
         // Load all tiers for tier progress display
         try {
@@ -831,18 +827,23 @@ const ProfileHub = () => {
 
               {/* ── ₹200 Spend Reward Tracker ── */}
               {(() => {
-                const hist = user ? getSpendHistory(user.id || user._id) : { runningTotal: 0, nextMilestone: REWARD_MILESTONE, entries: [], coupons: [] };
-                const spent = hist.runningTotal || 0;
-                const nextMs = hist.nextMilestone || REWARD_MILESTONE;
-                const prevMs = nextMs - REWARD_MILESTONE;
-                const pct = Math.min(100, ((spent - prevMs) / REWARD_MILESTONE) * 100);
-                const remaining = Math.max(0, nextMs - spent);
-                const unusedCoupons = (hist.coupons || []).filter(c => !c.used);
+                const spent = Number(rewards?.total_spent) || 0;
+                const milestone = Number(rewards?.milestone) || 1000;
+                const rewardAmount = Number(rewards?.reward_amount) || 200;
+                const nextMs = Number(rewards?.next_milestone) || ((Math.floor(spent / milestone) + 1) * milestone);
+                const pct = rewards?.progress_pct != null
+                  ? Math.max(0, Math.min(100, Number(rewards.progress_pct)))
+                  : Math.max(0, Math.min(100, ((spent - (nextMs - milestone)) / milestone) * 100));
+                const remaining = rewards?.spend_to_next != null
+                  ? Math.max(0, Number(rewards.spend_to_next))
+                  : Math.max(0, nextMs - spent);
+                const unusedCoupons = rewards?.coupons || [];
+                const recentSpend = (rewards?.recent_spend || []).slice(0, 5);
                 return (
                   <div className="bg-secondary/40 border border-primary/20 rounded-3xl p-6 mb-6">
                     <div className="flex items-center justify-between mb-4">
                       <p className="text-sm font-black flex items-center gap-2"><TrendingUp size={16} className="text-primary" /> Spend Reward Tracker</p>
-                      <span className="text-[10px] font-black text-primary bg-primary/10 px-3 py-1 rounded-full border border-primary/20">₹200 at ₹1000</span>
+                      <span className="text-[10px] font-black text-primary bg-primary/10 px-3 py-1 rounded-full border border-primary/20">₹{rewardAmount} at ₹{milestone}</span>
                     </div>
                     {/* Progress bar */}
                     <div className="mb-3">
@@ -858,10 +859,15 @@ const ProfileHub = () => {
                     {/* Unlocked coupons */}
                     {unusedCoupons.length > 0 && (
                       <div className="mt-4 p-4 bg-primary/10 border border-primary/30 rounded-2xl">
-                        <p className="text-xs font-black text-primary mb-2">🎉 ₹200 Coupon{unusedCoupons.length > 1 ? 's' : ''} Ready!</p>
+                        <p className="text-xs font-black text-primary mb-2">🎉 ₹{rewardAmount} Coupon{unusedCoupons.length > 1 ? 's' : ''} Ready!</p>
                         {unusedCoupons.map(c => (
                           <div key={c.code} className="flex items-center justify-between bg-black/20 rounded-xl px-4 py-2 mb-2">
-                            <span className="text-sm font-black text-white tracking-widest">{c.code}</span>
+                            <div className="min-w-0">
+                              <span className="block text-sm font-black text-white tracking-widest">{c.code}</span>
+                              {c.expires_at && (
+                                <span className="block text-[10px] text-white/30">Valid until {new Date(c.expires_at).toLocaleDateString()}</span>
+                              )}
+                            </div>
                             <button onClick={() => navigator.clipboard?.writeText(c.code)}
                               className="text-[10px] font-black text-primary hover:text-white transition-colors uppercase">Copy</button>
                           </div>
@@ -869,13 +875,13 @@ const ProfileHub = () => {
                       </div>
                     )}
                     {/* Recent entries */}
-                    {(hist.entries || []).length > 0 && (
+                    {recentSpend.length > 0 && (
                       <div className="mt-4">
                         <p className="text-[10px] font-black uppercase tracking-widest text-white/30 mb-2">Recent Spend</p>
                         <div className="space-y-1 max-h-32 overflow-y-auto pr-1">
-                          {[...(hist.entries || [])].reverse().slice(0,5).map((e, i) => (
-                            <div key={i} className="flex justify-between text-xs">
-                              <span className="text-white/40">{e.date}</span>
+                          {recentSpend.map((e) => (
+                            <div key={e.id} className="flex justify-between text-xs">
+                              <span className="text-white/40">{e.date ? new Date(e.date).toLocaleDateString() : ''}</span>
                               <span className="text-primary font-bold">+₹{Number(e.amount).toFixed(2)}</span>
                             </div>
                           ))}

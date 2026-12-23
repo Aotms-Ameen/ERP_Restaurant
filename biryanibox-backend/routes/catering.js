@@ -8,7 +8,7 @@ const { notifyMany } = require('../utils/notify');
 const { Resend } = require('resend');
 const { protect, authorize } = require('../middleware/auth');
 
-const resend = new Resend(process.env.RESEND_API_KEY);
+const resend = new Resend(process.env.RESEND_API_KEY || 're_key_not_configured');
 
 const sendEmail = async ({ to, subject, html }) => {
   if (!process.env.RESEND_API_KEY) { console.log(`[Email] ${subject} → ${to}`); return; }

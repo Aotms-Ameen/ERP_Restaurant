@@ -8,7 +8,7 @@ const { withId, withIds, foldRelations } = require('../utils/serialize');
 const { protect, authorize } = require('../middleware/auth');
 
 // ── Email (Resend) ────────────────────────────────────────────────────────
-const resend = new Resend(process.env.RESEND_API_KEY);
+const resend = new Resend(process.env.RESEND_API_KEY || 're_key_not_configured');
 
 const sendGiftCardEmail = async ({ receiver_email, receiver_name, sender_name, code, denomination }) => {
   if (!process.env.RESEND_API_KEY) {

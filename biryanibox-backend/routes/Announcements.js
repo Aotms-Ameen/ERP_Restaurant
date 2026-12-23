@@ -38,7 +38,7 @@ const toUpdateData = (body) => {
 };
 
 /* ── Email (Resend) ─────────────────────────────────────────────────────── */
-const resend = new Resend(process.env.RESEND_API_KEY);
+const resend = new Resend(process.env.RESEND_API_KEY || 're_key_not_configured');
 
 const sendEmail = async ({ to, subject, html }) => {
   if (!process.env.RESEND_API_KEY) { console.log(`[Email] ${subject} → ${to}`); return; }

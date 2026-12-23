@@ -15,9 +15,14 @@ const orderBooking = require('../services/orderBooking');
 const {
   ensureDeliveryRecord, notifyRidersNewDelivery, closeDeliveryForCancelledOrder,
 } = require('../services/deliveryRecord');
+const {
+  resolveOrderDiscounts, consumeDiscounts, recordOrderSpend, releaseOrderDiscounts,
+} = require('../services/orderDiscounts');
 
 // ── Email (Resend) ─────────────────────────────────────────────────────────
-const resend = new Resend(process.env.RESEND_API_KEY);
+// Placeholder keeps the module loadable when RESEND_API_KEY is unset; every
+// send path is already guarded by the env check above the call.
+const resend = new Resend(process.env.RESEND_API_KEY || 're_key_not_configured');
 
 const sendEmail = async ({ to, subject, html }) => {
   if (!process.env.RESEND_API_KEY) return;
@@ -750,6 +755,19 @@ const mergeItemsIntoOrder = async ({
     include: { waiter: STAFF_NAME, chef: STAFF_NAME, servedBy: STAFF_NAME },
   });
 
+  // The added lines grew the bill: book the extra spend toward the customer's
+  // reward milestone (a prepaid order still waiting on payment is booked when
+  // its payment is confirmed instead).
+  const spendDelta = round2(total - (Number(target.total) || 0));
+  if (target.customer_id && spendDelta > 0 && target.status !== 'awaiting_payment') {
+    try {
+      await prisma.$transaction((tx) =>
+        recordOrderSpend(tx, { userId: target.customer_id, amount: spendDelta, orderId: target.id }));
+    } catch (err) {
+      console.error('[Orders] Reward spend was not recorded for the add-on:', err?.message || err);
+    }
+  }
+
   // 3. Deduct ingredients for the added lines (same best-effort rule as createOrder).
   const menuIds = [...new Set(incomingItems.map((item) => item.menu_item_id).filter(Boolean))];
   if (menuIds.length) {
@@ -854,10 +872,11 @@ const createOrder = async (req, res, next) => {
             special_instructions,
             // Customer contact details (name + phone mandatory, email optional)
             customer_name, customer_phone, customer_email,
-            // Discount fields sent from Cart.jsx frontend
-            coupon_discount: rawCouponDiscount,
-            gift_card_discount: rawGiftDiscount,
+            // Discount codes sent from Cart.jsx — the server prices them from the
+            // database; any client-sent coupon_discount / gift_card_discount is ignored
             coupon_code,
+            gift_card_code,
+            gift_card_amount,
             // Add-on items to an existing dine-in order (from the WhatsApp "Add Items" button)
             add_to_order: rawAddToOrder,
           } = req.body;
@@ -990,13 +1009,20 @@ const createOrder = async (req, res, next) => {
       }
     }
 
-    const isCustomer = isCustomerRole;
-    const couponDiscount = isCustomer
-      ? +Math.max(0, Math.min(parseFloat(rawCouponDiscount) || 0, subtotal)).toFixed(2)
-      : 0;
-    const giftDiscount = isCustomer
-      ? +Math.max(0, Math.min(parseFloat(rawGiftDiscount) || 0, subtotal - couponDiscount)).toFixed(2)
-      : 0;
+    // Discounts are priced from the database, never from amounts the client
+    // sends: only signed-in customers can redeem a reward code or gift card.
+    const customerAccountId = isCustomerRole ? (actor?._id || actor?.id || customer_id || null) : null;
+    const discounts = customerAccountId && !addToOrderId
+      ? await resolveOrderDiscounts({
+          userId: customerAccountId,
+          subtotal,
+          couponCode: coupon_code,
+          giftCardCode: gift_card_code,
+          requestedGiftAmount: gift_card_amount,
+        })
+      : { coupon: null, couponDiscount: 0, couponCode: null, giftCard: null, giftDiscount: 0, giftCardCode: null };
+    const couponDiscount = discounts.couponDiscount;
+    const giftDiscount = discounts.giftDiscount;
 
     const total = +Math.max(0, subtotal - couponDiscount - giftDiscount + deliveryFee).toFixed(2);
 
@@ -1171,52 +1197,86 @@ const createOrder = async (req, res, next) => {
     const needsOnlinePayment = isDelivery && total > 0 && !isCashOrder;
     if (isDelivery) initialStatus = needsOnlinePayment ? 'awaiting_payment' : 'pending';
 
-    const order = await prisma.order.create({
-      data: {
-        // The old Mongoose Order schema set this in a pre('save') hook.
-        order_number: nextOrderNumber(),
-        customer_id:  customer_id || null,
-        waiter_id:    assignedWaiterId || null,
-        table_number,
-        subtotal,                                          // original item total before discounts
-        coupon_discount:    couponDiscount,                // reward coupon deduction
-        gift_card_discount: giftDiscount,                  // gift card deduction
-        coupon_code:        couponDiscount > 0 ? (coupon_code || null) : null,
-        total,                                             // FINAL amount paid
-        order_type: finalOrderType,
-        payment_method: (couponDiscount > 0 && giftDiscount > 0) ? 'mixed'
-                        : giftDiscount > 0 ? 'gift_card'
-                        : (requestedPaymentMethod || (isDelivery ? 'card' : 'cash')),
-        // Cash (counter or on delivery) is collected by staff/rider; card/UPI
-        // stay unpaid until POST /api/payments/verify confirms the gateway
-        // signature. A fully discounted order has nothing left to pay.
-        payment_status: total <= 0
-          ? 'paid'
-          : (isCashOrder ? 'cod' : 'unpaid'),
-        status: initialStatus,
-        spiceness: normalizeSpiceWord(spiceness),
-        special_instructions: cleanInstructions(special_instructions),
-        // Contact details for this order
-        customer_name:  contactName  || undefined,
-        customer_phone: contactPhone || undefined,
-        customer_email: contactEmail || undefined,
-        delivery_customer_name:  needsAddress ? (contactName  || undefined) : undefined,
-        delivery_customer_email: needsAddress ? (contactEmail || undefined) : undefined,
-        delivery_customer_phone: needsAddress ? (contactPhone || undefined) : undefined,
-        delivery_address: needsAddress ? delivery_address.trim() : undefined,
-        delivery_notes:   needsAddress ? (delivery_notes || '') : undefined,
-        knock_bell:       needsAddress ? (knock_bell !== false) : undefined,
-        distance_km:      needsAddress ? dist : undefined,
-        delivery_fee:     deliveryFee,
-        pickup_extra_items: finalOrderType === 'pickup' ? (pickup_extra_items || undefined) : undefined,
-      },
-    });
+    // ── Order + items + coupon claim + gift-card debit + reward spend ────────
+    // One transaction: if the coupon was already used, the gift card balance
+    // moved, or the insert fails, nothing is left half-written.
+    let order;
+    let createdItems;
+    try {
+      const placed = await prisma.$transaction(async (tx) => {
+        const created = await tx.order.create({
+          data: {
+            // The old Mongoose Order schema set this in a pre('save') hook.
+            order_number: nextOrderNumber(),
+            customer_id:  customer_id || null,
+            waiter_id:    assignedWaiterId || null,
+            table_number,
+            subtotal,                                          // original item total before discounts
+            coupon_discount:    couponDiscount,                // reward coupon deduction
+            gift_card_discount: giftDiscount,                  // gift card deduction
+            coupon_code:        couponDiscount > 0 ? discounts.couponCode : null,
+            gift_card_code:     giftDiscount > 0 ? discounts.giftCardCode : null,
+            total,                                             // FINAL amount paid
+            order_type: finalOrderType,
+            payment_method: (couponDiscount > 0 && giftDiscount > 0) ? 'mixed'
+                            : giftDiscount > 0 ? 'gift_card'
+                            : (requestedPaymentMethod || (isDelivery ? 'card' : 'cash')),
+            // Cash (counter or on delivery) is collected by staff/rider; card/UPI
+            // stay unpaid until POST /api/payments/verify confirms the gateway
+            // signature. A fully discounted order has nothing left to pay.
+            payment_status: total <= 0
+              ? 'paid'
+              : (isCashOrder ? 'cod' : 'unpaid'),
+            status: initialStatus,
+            spiceness: normalizeSpiceWord(spiceness),
+            special_instructions: cleanInstructions(special_instructions),
+            // Contact details for this order
+            customer_name:  contactName  || undefined,
+            customer_phone: contactPhone || undefined,
+            customer_email: contactEmail || undefined,
+            delivery_customer_name:  needsAddress ? (contactName  || undefined) : undefined,
+            delivery_customer_email: needsAddress ? (contactEmail || undefined) : undefined,
+            delivery_customer_phone: needsAddress ? (contactPhone || undefined) : undefined,
+            delivery_address: needsAddress ? delivery_address.trim() : undefined,
+            delivery_notes:   needsAddress ? (delivery_notes || '') : undefined,
+            knock_bell:       needsAddress ? (knock_bell !== false) : undefined,
+            distance_km:      needsAddress ? dist : undefined,
+            delivery_fee:     deliveryFee,
+            pickup_extra_items: finalOrderType === 'pickup' ? (pickup_extra_items || undefined) : undefined,
+          },
+        });
 
-    // createManyAndReturn hands the rows back in the same round-trip, so the
-    // customer is not billed an extra ~700 ms for the ids we echo in the response.
-    const createdItems = await prisma.orderItem.createManyAndReturn({
-      data: orderItems.map(i => ({ ...i, order_id: order.id })),
-    });
+        // createManyAndReturn hands the rows back in the same round-trip, so the
+        // customer is not billed an extra ~700 ms for the ids we echo in the response.
+        const items = await tx.orderItem.createManyAndReturn({
+          data: orderItems.map(i => ({ ...i, order_id: created.id })),
+        });
+
+        await consumeDiscounts(tx, {
+          coupon: discounts.coupon,
+          couponDiscount,
+          giftCard: discounts.giftCard,
+          giftDiscount,
+          orderId: created.id,
+        });
+
+        // Prepaid delivery orders only count toward rewards once the gateway
+        // confirms payment (services/orderPlacement.js promotes them), so an
+        // abandoned payment screen cannot mint reward coupons.
+        if (customerAccountId && !needsOnlinePayment) {
+          await recordOrderSpend(tx, { userId: customerAccountId, amount: total, orderId: created.id });
+        }
+
+        return { created, items };
+      });
+      order = placed.created;
+      createdItems = placed.items;
+    } catch (err) {
+      if (err?.statusCode) {
+        return res.status(err.statusCode).json({ success: false, code: err.code || 'DISCOUNT_ERROR', message: err.message });
+      }
+      throw err;
+    }
 
     // A delivery order waits in `awaiting_payment`: stock, kitchen alerts and
     // the lead note are only touched once payment is verified (see
@@ -1350,7 +1410,12 @@ const createOrder = async (req, res, next) => {
     }
 
     res.status(201).json({ success: true, data: { ...withId(order), items: withIds(createdItems), ...cancelMetaFor(order) } });
-  } catch (err) { next(err); }
+  } catch (err) {
+    if (err?.statusCode) {
+      return res.status(err.statusCode).json({ success: false, code: err.code || 'DISCOUNT_ERROR', message: err.message });
+    }
+    next(err);
+  }
 };
 
 // POST /api/orders — signed-in customers & staff (POS)
@@ -1511,9 +1576,13 @@ router.post('/:id/cancel', optionalProtect, async (req, res, next) => {
         : `Order #${order.order_number} was cancelled`,
     });
 
+    // Give back the reward coupon / gift-card balance this order spent, and undo
+    // the spend it added toward the next reward.
+    const releaseDiscounts = releaseOrderDiscounts(order);
+
     // allSettled never rejects, and attaching it now means a failure can never
     // surface as an unhandled rejection if the response wins the race.
-    const cleanup = Promise.allSettled([restock, releaseTable, decrementCustomer, alertStaff, closeRiderDelivery]);
+    const cleanup = Promise.allSettled([restock, releaseTable, decrementCustomer, alertStaff, closeRiderDelivery, releaseDiscounts]);
 
     // Enough data for the customer to rebuild the cart and edit the order.
     const menuRows = menuIds.length
@@ -1662,6 +1731,9 @@ router.patch('/:id/confirm', protect, requireCheckIn, authorize('owner', 'manage
         cancelled_by: 'System',
         cancel_reason: 'confirmation_expired',
       } });
+      await releaseOrderDiscounts(order).catch((err) => {
+        console.error('[Orders] Discount release failed:', err?.message || err);
+      });
       return res.status(400).json({ success: false, message: 'Confirmation window expired — order auto-cancelled' });
     }
 
@@ -1675,6 +1747,9 @@ router.patch('/:id/confirm', protect, requireCheckIn, authorize('owner', 'manage
           cancelled_by: req.user?.name || req.user?.role || 'Staff',
           cancel_reason: 'rejected',
         },
+      });
+      await releaseOrderDiscounts(order).catch((err) => {
+        console.error('[Orders] Discount release failed:', err?.message || err);
       });
 
       // Notify customer
@@ -2005,6 +2080,16 @@ router.patch('/:id/status', protect, requireCheckIn, async (req, res, next) => {
       restoreIngredientStock(removedItems).catch((err) => {
         console.error('[Orders] Ingredient restore failed:', err?.message || err);
       });
+    }
+
+    // A staff cancellation gives back the coupon / gift card and reverses the
+    // reward spend the order added.
+    if (status === 'cancelled') {
+      try {
+        await releaseOrderDiscounts(updated);
+      } catch (err) {
+        console.error('[Orders] Discount release failed:', err?.message || err);
+      }
     }
 
     // Delivery orders already get their delivery row when placed (see
@@ -2351,8 +2436,13 @@ router.patch('/:id/rating', protect, async (req, res, next) => {
 // ── DELETE /api/orders/:id ────────────────────────────────────────────────
 router.delete('/:id', protect, authorize('owner'), async (req, res, next) => {
   try {
-    const order = await prisma.order.findUnique({ where: { id: req.params.id }, select: { id: true } });
+    const order = await prisma.order.findUnique({ where: { id: req.params.id }, select: { id: true, customer_id: true } });
     if (!order) return res.status(404).json({ success: false, message: 'Order not found' });
+    // Return any reward coupon / gift-card balance this order consumed before
+    // the row (and its ledger link) disappears.
+    await releaseOrderDiscounts(order).catch((err) => {
+      console.error('[Orders] Discount release failed:', err?.message || err);
+    });
     // OrderItem has onDelete: Cascade, so the line items go with the order.
     await prisma.order.delete({ where: { id: order.id } });
     res.json({ success: true, message: 'Order deleted' });

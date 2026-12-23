@@ -6,6 +6,7 @@ const { withId, withIds, foldRelations } = require('../utils/serialize');
 // used to write Mongo copies while loyalty_points lived in Postgres, so the
 // ledger and the balance could disagree.
 const { protect, authorize } = require('../middleware/auth');
+const { getRewardsSummary } = require('../services/orderDiscounts');
 
 // ── Points config (matches screenshot criteria) ───────────────────────────
 const POINTS_RULES = {
@@ -26,6 +27,21 @@ router.get('/tiers', async (req, res, next) => {
     const tiers = withIds(await prisma.loyaltyTier.findMany({ orderBy: { min_points: 'asc' } }));
     res.json({ success: true, data: tiers });
   } catch (err) { next(err); }
+});
+
+// ── GET /api/loyalty/rewards — signed-in customer's spend rewards ─────────
+// Must be declared before `/:userId` so 'rewards' is not read as a user id.
+// Server-issued coupons + spend history replace the old localStorage scheme.
+router.get('/rewards', protect, async (req, res, next) => {
+  try {
+    const summary = await getRewardsSummary(req.user.id);
+    res.json({ success: true, data: summary });
+  } catch (err) {
+    if (err?.statusCode) {
+      return res.status(err.statusCode).json({ success: false, code: err.code || 'REWARDS_ERROR', message: err.message });
+    }
+    next(err);
+  }
 });
 
 // ── GET /api/loyalty/:userId ──────────────────────────────────────────────

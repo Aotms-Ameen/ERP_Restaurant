@@ -7,6 +7,7 @@ const prisma = require('../config/prisma');
 const { notify, notifyMany } = require('../utils/notify');
 const orderBooking = require('./orderBooking');
 const { ensureDeliveryRecord, notifyRidersNewDelivery } = require('./deliveryRecord');
+const { recordOrderSpend } = require('./orderDiscounts');
 
 /**
  * Promote a paid delivery order from `awaiting_payment` to `pending` and hand
@@ -67,6 +68,16 @@ const promotePaidDeliveryOrder = async (orderId) => {
       }).catch(() => {})
     : Promise.resolve();
 
+  // Reward spend was skipped when this order was parked in awaiting_payment
+  // (services/orderDiscounts.js) — book it now that the money is confirmed.
+  const recordRewardSpend = order.customer_id && Number(order.total) > 0
+    ? prisma.$transaction((tx) => recordOrderSpend(tx, {
+        userId: order.customer_id, amount: order.total, orderId: order.id,
+      })).catch((err) => {
+        console.error('[OrderPlacement] Reward spend was not recorded:', err?.message || err);
+      })
+    : Promise.resolve();
+
   const notifyStaff = (async () => {
     const staff = await prisma.user.findMany({
       where: { role: { in: ['chef', 'owner', 'manager'] }, is_active: true },
@@ -112,7 +123,7 @@ const promotePaidDeliveryOrder = async (orderId) => {
     }
   })();
 
-  await Promise.all([bumpCustomer, notifyStaff, notifyWaiter4, notifyRiders]);
+  await Promise.all([bumpCustomer, recordRewardSpend, notifyStaff, notifyWaiter4, notifyRiders]);
 
   // The lead and the team's copy — the customer's own WhatsApp update goes out
   // when the chef accepts the order and confirms the cook time.

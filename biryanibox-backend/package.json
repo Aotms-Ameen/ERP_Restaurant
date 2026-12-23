@@ -25,7 +25,7 @@
     "firebase-admin": "^14.7.0",
     "jsonwebtoken": "^9.0.2",
     "multer": "^1.4.5-lts.1",
-    "nodemailer": "^6.9.13",
+    "nodemailer": "^11.1.0",
     "prisma": "6.19.3",
     "resend": "^6.12.3"
   },

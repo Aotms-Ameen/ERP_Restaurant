@@ -17,6 +17,7 @@ const { withId } = require('../utils/serialize');
 const { notifyMany } = require('../utils/notify');
 const supabaseMfa = require('../services/supabaseMfa');
 const supabaseOtp = require('../services/supabaseOtp');
+const { isLocked, recordFailure, clearFailures } = require('../utils/otpAttempts');
 
 // ─── Roles ────────────────────────────────────────────────────────────────────
 // Roles the rest of the API actually authorizes (see middleware/auth.js and the
@@ -57,6 +58,20 @@ const safeEqual = (a = '', b = '') => {
 };
 
 const isExpired = (date) => !date || new Date(date).getTime() < Date.now();
+
+// A 6-digit code has no attempt budget of its own, so every verify route checks
+// the per-email lock first and counts wrong guesses (audit A-02).
+const otpLocked = (res, retryAfterSeconds) => res.status(429).json({
+  success: false,
+  code: 'OTP_TOO_MANY_ATTEMPTS',
+  message: `Too many wrong codes. Please try again in ${Math.max(1, Math.ceil(retryAfterSeconds / 60))} minute(s) or request a new code.`,
+});
+
+const otpDenied = (res, email) => {
+  const result = recordFailure(email);
+  if (result.blocked) return otpLocked(res, result.retryAfterSeconds);
+  return res.status(400).json({ success: false, message: 'Invalid OTP' });
+};
 
 // Single shape for every endpoint that returns a session.
 const authPayload = (user) => ({
@@ -333,6 +348,7 @@ router.post('/send-otp', async (req, res, next) => {
       });
     }
 
+    clearFailures(normalizedEmail);
     res.json({ success: true, message: 'OTP sent to your email' });
   } catch (err) { next(err); }
 });
@@ -354,6 +370,9 @@ router.post('/verify-otp', async (req, res, next) => {
       return res.status(400).json({ success: false, message: 'Password must be at least 6 characters' });
     }
 
+    const lock = isLocked(normalizedEmail);
+    if (lock.blocked) return otpLocked(res, lock.retryAfterSeconds);
+
     const pending = await prisma.user.findUnique({ where: { email: normalizedEmail } });
     if (!pending) return res.status(400).json({ success: false, message: 'Please request an OTP first' });
     if (pending.is_verified) {
@@ -361,12 +380,13 @@ router.post('/verify-otp', async (req, res, next) => {
     }
     if (!(await verifySupabaseOtp(normalizedEmail, otp))) {
       if (!pending.otp_code || !safeEqual(pending.otp_code, String(otp).trim())) {
-        return res.status(400).json({ success: false, message: 'Invalid OTP' });
+        return otpDenied(res, normalizedEmail);
       }
       if (isExpired(pending.otp_expires)) {
         return res.status(400).json({ success: false, message: 'OTP expired. Request a new one.' });
       }
     }
+    clearFailures(normalizedEmail);
 
     const fullName = (name || `${first_name || ''} ${last_name || ''}`.trim()) || pending.name;
 
@@ -579,6 +599,7 @@ router.post('/register-request/send-otp', async (req, res, next) => {
       });
     }
 
+    clearFailures(normalizedEmail);
     res.json({ success: true, message: `OTP sent to ${normalizedEmail}` });
   } catch (err) {
     if (err?.code === 'P2002') {
@@ -600,6 +621,9 @@ router.post('/register-request/verify-otp', async (req, res, next) => {
       return res.status(400).json({ success: false, message: 'Email and OTP required' });
     }
 
+    const lock = isLocked(normalizedEmail);
+    if (lock.blocked) return otpLocked(res, lock.retryAfterSeconds);
+
     const pending = await prisma.user.findUnique({ where: { email: normalizedEmail } });
     if (!pending || pending.is_approved !== false) {
       return res.status(400).json({ success: false, message: 'Please request an OTP first' });
@@ -609,12 +633,13 @@ router.post('/register-request/verify-otp', async (req, res, next) => {
     }
     if (!(await verifySupabaseOtp(normalizedEmail, otp))) {
       if (!pending.otp_code || !safeEqual(pending.otp_code, String(otp).trim())) {
-        return res.status(400).json({ success: false, message: 'Invalid OTP' });
+        return otpDenied(res, normalizedEmail);
       }
       if (isExpired(pending.otp_expires)) {
         return res.status(400).json({ success: false, message: 'OTP expired. Request a new one.' });
       }
     }
+    clearFailures(normalizedEmail);
 
     await prisma.user.update({
       where: { id: pending.id },
@@ -1308,6 +1333,7 @@ router.post('/forgot-password-otp', async (req, res, next) => {
       });
     }
 
+    clearFailures(normalizedEmail);
     res.json({ success: true, message: 'OTP sent to your email. Enter it to set a new password.' });
   } catch (err) { next(err); }
 });
@@ -1325,16 +1351,20 @@ router.post('/reset-password-otp', async (req, res, next) => {
       return res.status(400).json({ success: false, message: 'Password must be at least 6 characters' });
     }
 
+    const lock = isLocked(normalizedEmail);
+    if (lock.blocked) return otpLocked(res, lock.retryAfterSeconds);
+
     const user = await prisma.user.findUnique({ where: { email: normalizedEmail } });
     if (!user) return res.status(404).json({ success: false, message: 'No account found with that email' });
     if (!(await verifySupabaseOtp(normalizedEmail, otp))) {
       if (!user.otp_code || !safeEqual(user.otp_code, String(otp).trim())) {
-        return res.status(400).json({ success: false, message: 'Invalid OTP' });
+        return otpDenied(res, normalizedEmail);
       }
       if (isExpired(user.otp_expires)) {
         return res.status(400).json({ success: false, message: 'OTP expired. Request a new one.' });
       }
     }
+    clearFailures(normalizedEmail);
 
     // Proving control of the inbox also verifies the address and clears any
     // half-finished signup state.

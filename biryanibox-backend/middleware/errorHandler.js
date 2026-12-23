@@ -22,9 +22,17 @@ const errorHandler = (err, req, res, next) => {
   // A streamed response cannot be rewritten; hand it back to Express.
   if (res.headersSent) return next(err);
 
+  // 5xx messages can carry database or vendor detail — log the real error and
+  // send the client a neutral line (pre-launch checklist: error messages must
+  // not expose sensitive information). 4xx messages are deliberate validation
+  // copy and stay as written.
+  if (statusCode >= 500) {
+    console.error(`[Error] ${req.method} ${req.originalUrl}:`, err);
+  }
+
   res.status(statusCode).json({
     success: false,
-    message,
+    message: statusCode >= 500 ? 'Something went wrong on our side. Please try again.' : message,
   });
 };
 

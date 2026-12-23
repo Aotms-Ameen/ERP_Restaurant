@@ -8,6 +8,7 @@ const { withId, foldRelations } = require('../utils/serialize');
 const { protect } = require('../middleware/auth');
 const { normalizeSpiceWord, cleanInstructions } = require('../utils/spice');
 const { ensureDeliveryRecord, notifyRidersNewDelivery } = require('../services/deliveryRecord');
+const { resolveOrderDiscounts, consumeDiscounts, recordOrderSpend } = require('../services/orderDiscounts');
 
 // The old Mongoose Order schema generated this in a pre('save') hook; Prisma has no hooks.
 const nextOrderNumber = () => 'BOX-' + Date.now();
@@ -87,6 +88,7 @@ router.post('/', protect, async (req, res, next) => {
     const {
       payment_method,
       gift_card_code,
+      gift_card_amount,    // optional partial amount to use from the gift card
       order_type,          // 'delivery' | 'pickup' | 'dine-in'
       delivery_address,    // required when order_type === 'delivery'
       delivery_notes,
@@ -94,9 +96,8 @@ router.post('/', protect, async (req, res, next) => {
       pickup_extra_items,  // extra items requested at pickup (e.g. spoons, sambar)
       spiceness,           // customer heat preference: word or 0–3
       special_instructions,// free-text request typed at checkout
-      // ── DISCOUNT FIELDS (sent from Checkout.jsx) ──────────────────────────
-      coupon_code,         // reward coupon code used
-      coupon_discount: rawCouponDiscount, // discount amount from reward coupon (₹200 etc.)
+      // Reward coupon code — the discount is priced server-side, never sent by the client
+      coupon_code,
     } = req.body;
 
     // Validate delivery address
@@ -115,27 +116,26 @@ router.post('/', protect, async (req, res, next) => {
     // ── 1. Calculate base subtotal from cart ──────────────────────────────
     const subtotal = +cartItems.reduce((s, i) => s + i.menuItem.price * i.quantity, 0).toFixed(2);
 
-    // ── 2. Gift card handling ──────────────────────────────────────────────
-    let giftCard     = null;
-    let giftCardUsed = 0;
-    if (gift_card_code) {
-      giftCard = await prisma.giftCard.findFirst({ where: { code: gift_card_code.toUpperCase().trim(), status: 'active' } });
-      if (!giftCard) return res.status(400).json({ success: false, message: 'Invalid or expired gift card' });
-      if (giftCard.expiry_date && giftCard.expiry_date < new Date()) {
-        await prisma.giftCard.update({ where: { id: giftCard.id }, data: { status: 'expired' } });
-        return res.status(400).json({ success: false, message: 'Gift card has expired' });
+    // ── 2. Discounts priced from the database ─────────────────────────────
+    // The reward code and gift card code are validated here; a client-sent
+    // coupon_discount amount is ignored completely.
+    let discounts;
+    try {
+      discounts = await resolveOrderDiscounts({
+        userId: req.user.role === 'customer' ? req.user.id : null,
+        subtotal,
+        couponCode: coupon_code,
+        giftCardCode: gift_card_code,
+        requestedGiftAmount: gift_card_amount,
+      });
+    } catch (err) {
+      if (err?.statusCode) {
+        return res.status(err.statusCode).json({ success: false, code: err.code || 'DISCOUNT_ERROR', message: err.message });
       }
-      // Deduct gift card BEFORE coupon so coupon applies to the already-reduced price
-      giftCardUsed = +Math.min(giftCard.balance, subtotal).toFixed(2);
+      throw err;
     }
-
-    // ── 3. Reward coupon discount ──────────────────────────────────────────
-    // Only trust non-negative values; cap at remaining price after gift card
-    const afterGiftCard  = subtotal - giftCardUsed;
-    const couponDiscount = +Math.max(0, Math.min(
-      parseFloat(rawCouponDiscount) || 0,
-      afterGiftCard
-    )).toFixed(2);
+    const couponDiscount = discounts.couponDiscount;
+    const giftCardUsed   = discounts.giftDiscount;
 
     // ── 4. Delivery fee (dynamic — computed by pricing engine) ─────────────
     let deliveryFee = 0;
@@ -225,8 +225,8 @@ router.post('/', protect, async (req, res, next) => {
             gift_card_discount: giftCardUsed,             // gift card deduction
             delivery_fee:       deliveryFee,
             total:              finalTotal,               // ← CORRECT final amount
-            coupon_code:        couponDiscount > 0 ? (coupon_code || null) : null,
-            gift_card_code:     giftCardUsed > 0 ? gift_card_code : null,
+            coupon_code:        couponDiscount > 0 ? discounts.couponCode : null,
+            gift_card_code:     giftCardUsed > 0 ? discounts.giftCardCode : null,
             status:             deliveryNeedsPayment ? 'awaiting_payment' : 'pending',
             order_type:         order_type || 'dine-in',
             payment_method:     finalPaymentMethod,
@@ -283,6 +283,22 @@ router.post('/', protect, async (req, res, next) => {
           });
         }
 
+        // Claim the coupon and debit the gift card inside the same transaction
+        // as the order: a used code or a moved balance aborts the whole order.
+        await consumeDiscounts(tx, {
+          coupon: discounts.coupon,
+          couponDiscount,
+          giftCard: discounts.giftCard,
+          giftDiscount: giftCardUsed,
+          orderId: created.id,
+        });
+
+        // Reward spend toward the ₹1000 milestone. A prepaid delivery order is
+        // booked once payment is confirmed (promotePaidDeliveryOrder).
+        if (req.user.role === 'customer' && !deliveryNeedsPayment) {
+          await recordOrderSpend(tx, { userId: req.user.id, amount: finalTotal, orderId: created.id });
+        }
+
         return created;
       });
     } catch (err) {
@@ -290,28 +306,10 @@ router.post('/', protect, async (req, res, next) => {
       if (err.code === 'CART_EMPTY') {
         return res.status(409).json({ success: false, message: 'Cart is empty' });
       }
+      if (err?.statusCode) {
+        return res.status(err.statusCode).json({ success: false, code: err.code || 'DISCOUNT_ERROR', message: err.message });
+      }
       throw err;
-    }
-
-    // ── 9. Commit gift card deduction ─────────────────────────────────────
-    if (giftCard && giftCardUsed > 0) {
-      const remaining = +(giftCard.balance - giftCardUsed).toFixed(2);
-      await prisma.giftCard.update({
-        where: { id: giftCard.id },
-        data: {
-          balance: remaining,
-          ...(remaining <= 0
-            ? { status: 'used', redeemed_by_order_id: order.id, redeemed_at: new Date() }
-            : {}),
-        },
-      });
-      await prisma.giftCardTransaction.create({
-        data: {
-          gift_card_id: giftCard.id,
-          order_id:     order.id,
-          amount_used:  giftCardUsed,
-        },
-      });
     }
 
     if (points > 0) {

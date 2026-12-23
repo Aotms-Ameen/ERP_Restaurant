@@ -429,6 +429,8 @@ export const loyaltyAPI = {
   redeem:              (body)   => request('/loyalty/redeem',   { method: 'POST', body: JSON.stringify(body) }),
   referral:            (body)   => request('/loyalty/referral', { method: 'POST', body: JSON.stringify(body) }),
   rules:               ()       => request('/loyalty/rules'),
+  // Server-priced reward wallet: lifetime spend, active/used coupons, recent spend.
+  rewards:             ()       => request('/loyalty/rewards'),
 };
 
 // ── LEAVES ────────────────────────────────────────────────────────

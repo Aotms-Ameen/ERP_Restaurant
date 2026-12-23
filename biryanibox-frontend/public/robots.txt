@@ -1,0 +1,15 @@
+User-agent: *
+Allow: /
+
+# Signed-in and transactional screens — nothing here belongs in search results.
+Disallow: /dashboard
+Disallow: /rider
+Disallow: /cart
+Disallow: /checkout
+Disallow: /profile
+Disallow: /history
+Disallow: /auth
+Disallow: /customerAuth
+Disallow: /design-system
+
+Sitemap: https://erp.aotms.com/sitemap.xml

@@ -2,6 +2,8 @@ const express = require('express');
 const cors = require('cors');
 const dotenv = require('dotenv');
 const errorHandler = require('./middleware/errorHandler');
+const { securityHeaders } = require('./middleware/securityHeaders');
+const { rateLimit } = require('./middleware/rateLimit');
 
 dotenv.config();
 
@@ -10,6 +12,12 @@ dotenv.config();
 const prisma = require('./config/prisma');
 
 const app = express();
+
+app.disable('x-powered-by');
+// Cloudflare and Render both proxy the app: without trusting one hop every
+// request would share the proxy's address and a single rate-limit bucket.
+app.set('trust proxy', 1);
+app.use(securityHeaders);
 
 // ── CORS ──────────────────────────────────────────────────────────────────────
 // Every deployed frontend origin must be listed here (no trailing slash).
@@ -32,8 +40,12 @@ app.use(cors({
     if (!origin) return callback(null, true);
     const clean = origin.replace(/\/+$/, '');
     if (ALLOWED_ORIGINS.includes(clean)) return callback(null, true);
-    // Any Vercel deployment of this project (production or preview URL).
-    if (/^https:\/\/[a-z0-9-]+\.vercel\.app$/i.test(clean)) return callback(null, true);
+    // Preview URLs are opt-in: trusting every *.vercel.app origin widens the
+    // credentialed boundary to any Vercel-hosted site (audit A-03). Set
+    // ALLOW_VERCEL_PREVIEWS=true to re-enable them for a preview deploy.
+    if (process.env.ALLOW_VERCEL_PREVIEWS === 'true' && /^https:\/\/[a-z0-9-]+\.vercel\.app$/i.test(clean)) {
+      return callback(null, true);
+    }
     console.warn(`[CORS] Blocked origin: ${origin}`);
     return callback(null, false); // no CORS headers → the browser blocks the call
   },
@@ -53,6 +65,23 @@ app.use('/api/whatsapp-automation/webhook', express.raw({ type: 'application/jso
 
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true }));
+
+// ── Rate limits (audit A-02) ──────────────────────────────────────────────────
+// Only mutating requests are counted, so reads (health, menu, polling) are
+// never throttled. The Razorpay/Meta webhooks are mounted as raw routes ahead
+// of this block and stay unlimited — provider retries must always land.
+const AUTH_WINDOW = 15 * 60 * 1000;
+app.use('/api/auth',          rateLimit({ name: 'auth',        windowMs: AUTH_WINDOW, max: 60 }));
+app.use('/api/orders/guest',  rateLimit({ name: 'guest-order', windowMs: 60 * 1000,  max: 60 }));
+app.use('/api/payments/create', rateLimit({ name: 'pay-create', windowMs: AUTH_WINDOW, max: 40 }));
+app.use('/api/payments/verify', rateLimit({ name: 'pay-verify', windowMs: AUTH_WINDOW, max: 60 }));
+app.use('/api/contact',       rateLimit({ name: 'contact',     windowMs: AUTH_WINDOW, max: 20 }));
+app.use('/api/feedback',      rateLimit({ name: 'feedback',    windowMs: AUTH_WINDOW, max: 20 }));
+app.use('/api/support',       rateLimit({ name: 'support',     windowMs: AUTH_WINDOW, max: 20 }));
+app.use('/api/leads',         rateLimit({ name: 'leads',       windowMs: AUTH_WINDOW, max: 30 }));
+app.use('/api/reviews',       rateLimit({ name: 'reviews',     windowMs: AUTH_WINDOW, max: 20 }));
+app.use('/api/catering',      rateLimit({ name: 'catering',    windowMs: AUTH_WINDOW, max: 30 }));
+app.use('/api/reservations',  rateLimit({ name: 'reservations', windowMs: AUTH_WINDOW, max: 60 }));
 
 // Routes
 app.use('/api/auth',          require('./routes/auth'));
@@ -211,7 +240,7 @@ function startCateringReminderJob() {
   const { notifyMany } = require('./utils/notify');
   const { Resend }    = require('resend');
 
-  const resend = new Resend(process.env.RESEND_API_KEY);
+  const resend = new Resend(process.env.RESEND_API_KEY || 're_key_not_configured');
 
   const sendEmail = async ({ to, subject, html }) => {
     if (!process.env.RESEND_API_KEY) { console.log(`[CateringReminder] ${subject} → ${to}`); return; }

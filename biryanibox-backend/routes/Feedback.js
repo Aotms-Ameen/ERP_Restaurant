@@ -5,7 +5,7 @@ const prisma = require('../config/prisma');
 const { withId, foldRelations } = require('../utils/serialize');
 const { protect, authorize } = require('../middleware/auth');
 
-const resend = new Resend(process.env.RESEND_API_KEY);
+const resend = new Resend(process.env.RESEND_API_KEY || 're_key_not_configured');
 
 // The Mongoose version made four `.populate(...)` calls; these are their Prisma
 // equivalents. The relation keys are also mapped back onto the foreign-key field

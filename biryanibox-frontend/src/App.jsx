@@ -11,6 +11,7 @@ import Catering          from './pages/Catering';
 import Reservations      from './pages/Reservations';
 import Contact           from './pages/Contact';
 import PrivacyPolicy     from './pages/PrivacyPolicy';
+import NotFound          from './pages/NotFound';
 import ProtectedRoute    from './components/ProtectedRoute';
 
 // Staff screens, the profile hub, the games and the design reference are
@@ -106,7 +107,7 @@ function App() {
             }
           />
 
-          <Route path="*" element={<Navigate to="/" replace />} />
+          <Route path="*" element={<NotFound />} />
         </Routes>
       </Suspense>
     </Router>

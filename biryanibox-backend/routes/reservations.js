@@ -8,7 +8,7 @@ const { protect, authorize } = require('../middleware/auth');
 
 // Phase 6: reservations lives in Postgres. RestaurantTable moved in the same
 // batch, so the auto-reserve job and this route stop crossing databases.
-const resend = new Resend(process.env.RESEND_API_KEY);
+const resend = new Resend(process.env.RESEND_API_KEY || 're_key_not_configured');
 
 const sendEmail = async ({ to, subject, html }) => {
   if (!process.env.RESEND_API_KEY) { console.log(`[Email] Would send to ${to}: ${subject}`); return; }

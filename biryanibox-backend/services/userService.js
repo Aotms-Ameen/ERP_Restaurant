@@ -5,6 +5,7 @@
 // called from the routes.
 
 const bcrypt = require('bcryptjs');
+const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
 
 const SALT_ROUNDS = 10;
@@ -61,7 +62,9 @@ function resolveNameFields({ name, first_name, last_name } = {}, existing = {}) 
 /** 6-digit OTP valid for 10 minutes (mirrors `user.generateOTP()`). */
 function generateOtp() {
   return {
-    otp_code: Math.floor(100000 + Math.random() * 900000).toString(),
+    // crypto.randomInt, not Math.random: a PRNG output is recoverable from a
+    // short sequence and would make reset codes predictable (audit A-04).
+    otp_code: String(crypto.randomInt(100000, 1000000)),
     otp_expires: new Date(Date.now() + 10 * 60 * 1000),
   };
 }

@@ -297,7 +297,7 @@ const AnnouncementsSection = () => {
     announcementsAPI.getPublic()
       .then(res => setAnnouncements(res.data || []))
       .catch(() => setAnnouncements([]))
-      .finally(() => { if (!silent) setLoading(false); });
+      .finally(() => setLoading(false));
   }, []);
 
   if (loading) return <div className="flex justify-center py-6"><Loader size={20} className="animate-spin text-primary" /></div>;
@@ -671,7 +671,9 @@ const CouponCard = ({ coupon, index }) => {
     });
   };
 
-  const isExpired = coupon.expires_at && new Date(coupon.expires_at) < new Date();
+  const isExpired = (coupon.expires_at && new Date(coupon.expires_at) < new Date()) || coupon.status === 'expired';
+  const isRevoked = coupon.status === 'revoked';
+  const isInactive = coupon.is_used || isExpired || isRevoked;
 
   return (
     <motion.div
@@ -679,7 +681,7 @@ const CouponCard = ({ coupon, index }) => {
       animate={{ opacity: 1, y: 0 }}
       transition={{ delay: index * 0.07 }}
       className={`relative overflow-hidden rounded-2xl border p-5 ${
-        coupon.is_used || isExpired
+        isInactive
           ? 'bg-white/5 border-white/10 opacity-60'
           : 'bg-gradient-to-br from-primary/15 via-yellow-500/5 to-transparent border-primary/30'
       }`}
@@ -691,15 +693,15 @@ const CouponCard = ({ coupon, index }) => {
       <div className="flex items-center justify-between">
         <div>
           <div className="flex items-center gap-2 mb-1">
-            <Ticket size={14} className={coupon.is_used || isExpired ? 'text-white/30' : 'text-primary'} />
-            <span className={`text-2xl font-black ${coupon.is_used || isExpired ? 'text-white/40' : 'text-primary'}`}>
+            <Ticket size={14} className={isInactive ? 'text-white/30' : 'text-primary'} />
+            <span className={`text-2xl font-black ${isInactive ? 'text-white/40' : 'text-primary'}`}>
               ₹{coupon.amount} OFF
             </span>
           </div>
           <p className="text-[10px] text-text-muted font-bold uppercase tracking-widest">
-            {coupon.is_used ? '✓ Used' : isExpired ? '⏱ Expired' : 'Valid coupon'}
+            {coupon.is_used ? '✓ Used' : isRevoked ? '✕ Revoked' : isExpired ? '⏱ Expired' : 'Valid coupon'}
           </p>
-          {coupon.expires_at && !coupon.is_used && !isExpired && (
+          {coupon.expires_at && !isInactive && (
             <p className="text-[9px] text-text-muted mt-0.5">
               Expires {new Date(coupon.expires_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}
             </p>
@@ -707,11 +709,11 @@ const CouponCard = ({ coupon, index }) => {
         </div>
         <div className="text-right">
           <div className={`font-mono text-sm font-black px-3 py-1.5 rounded-xl mb-2 border ${
-            coupon.is_used || isExpired ? 'border-white/10 text-white/30 bg-white/5' : 'border-primary/30 text-primary bg-primary/10'
+            isInactive ? 'border-white/10 text-white/30 bg-white/5' : 'border-primary/30 text-primary bg-primary/10'
           }`}>
             {coupon.code}
           </div>
-          {!coupon.is_used && !isExpired && (
+          {!isInactive && (
             <button onClick={handleCopy}
               className="text-[9px] font-black uppercase tracking-widest text-primary hover:underline transition-all">
               {copied ? '✓ Copied!' : 'Copy Code'}
@@ -726,7 +728,7 @@ const CouponCard = ({ coupon, index }) => {
 /* ─── Rewards Tab ───────────────────────────────────────────────── */
 const RewardsTab = ({ user }) => {
   const [loyalty, setLoyalty] = useState(null);
-  const [paidOrders, setPaidOrders] = useState([]);
+  const [rewards, setRewards] = useState(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -734,35 +736,53 @@ const RewardsTab = ({ user }) => {
     const uid = user._id || user.id;
     if (!uid) { setLoading(false); return; }
 
+    let cancelled = false;
     Promise.all([
-      loyaltyAPI.getTransactions(uid).then(r => r.data || null).catch(() => null),
-      ordersAPI.history(uid).then(r => r.data || []).catch(() => []),
-    ]).then(([loyaltyData, allOrders]) => {
-      setLoyalty(loyaltyData);
-      // Only paid orders count toward coupon spend
-      const paid = allOrders
-        .filter(o => o.status === 'paid')
-        .sort((a, b) => new Date(a.created_at) - new Date(b.created_at));
-      setPaidOrders(paid);
-    }).finally(() => { if (!silent) setLoading(false); });
+      loyaltyAPI.rewards().then(r => r.data || null).catch(() => null),
+      loyaltyAPI.get(uid).then(r => r.data || null).catch(() => null),
+      loyaltyAPI.transactions(uid).then(r => (Array.isArray(r.data) ? r.data : [])).catch(() => []),
+    ]).then(([rewardsData, loyaltyData, txns]) => {
+      if (cancelled) return;
+      setRewards(rewardsData);
+      setLoyalty({ ...(loyaltyData || {}), transactions: txns });
+    }).finally(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
   }, [user]);
 
-  const points = loyalty?.points ?? user?.loyalty_points ?? 0;
-  const rewardCoupons = user?.reward_coupons ?? [];
+  const points = loyalty?.points ?? rewards?.loyalty_points ?? user?.loyalty_points ?? 0;
 
-  // Build running total from real paid order history
-  const MILESTONE = 1000;
-  const COUPON_VALUE = 200;
+  // Everything below comes from the server wallet (GET /loyalty/rewards).
+  const MILESTONE = Number(rewards?.milestone) || 1000;
+  const COUPON_VALUE = Number(rewards?.reward_amount) || 200;
 
-  const orderRows = paidOrders.map((order, i) => {
-    const runningTotal = paidOrders.slice(0, i + 1).reduce((sum, o) => sum + (o.total || 0), 0);
-    return { order, runningTotal };
-  });
+  // Recent spend arrives newest-first; walk it backwards so each row carries the
+  // running total as of that order and the list reads oldest → newest.
+  const totalSpent = Number(rewards?.total_spent ?? user?.total_spent ?? 0);
+  const orderRows = (() => {
+    const recent = Array.isArray(rewards?.recent_spend) ? rewards.recent_spend : [];
+    let running = totalSpent;
+    return recent.map(entry => {
+      const amount = Number(entry.amount) || 0;
+      const row = {
+        id: entry.id || entry.order_id,
+        date: entry.date,
+        amount,
+        runningTotal: running,
+      };
+      running = Math.max(0, running - amount);
+      return row;
+    }).reverse();
+  })();
 
-  const totalSpent = orderRows.length > 0 ? orderRows[orderRows.length - 1].runningTotal : (user?.total_spent ?? 0);
-  const earnedMilestones = Math.floor(totalSpent / MILESTONE);
-  const spentTowardNext = totalSpent % MILESTONE;
-  const pctToNextCoupon = Math.min(100, (spentTowardNext / MILESTONE) * 100);
+  const earnedMilestones = Number(rewards?.milestones_earned ?? Math.floor(totalSpent / MILESTONE));
+  const spentTowardNext = totalSpent - earnedMilestones * MILESTONE;
+  const pctToNextCoupon = rewards?.progress_pct != null
+    ? Math.max(0, Math.min(100, Number(rewards.progress_pct)))
+    : Math.min(100, (spentTowardNext / MILESTONE) * 100);
+  const nextMilestone = Number(rewards?.next_milestone) || ((earnedMilestones + 1) * MILESTONE);
+  const spendToNext = rewards?.spend_to_next != null
+    ? Math.max(0, Number(rewards.spend_to_next))
+    : Math.max(0, MILESTONE - spentTowardNext);
 
   // Tier thresholds
   const tiers = [
@@ -777,15 +797,8 @@ const RewardsTab = ({ user }) => {
 
   if (loading) return <div className="flex justify-center py-16"><Loader size={24} className="animate-spin text-primary" /></div>;
 
-  const activeCoupons = rewardCoupons.filter(c => !c.is_used && (!c.expires_at || new Date(c.expires_at) >= new Date()));
-  const usedOrExpiredCoupons = rewardCoupons.filter(c => c.is_used || (c.expires_at && new Date(c.expires_at) < new Date()));
-
-  // Milestone crossings: which orders pushed the running total past a ₹1000 mark
-  const milestoneCrossings = new Set();
-  orderRows.forEach(({ runningTotal }) => {
-    const ms = Math.floor(runningTotal / MILESTONE);
-    for (let m = 1; m <= ms; m++) milestoneCrossings.add(m);
-  });
+  const activeCoupons = rewards?.coupons || [];
+  const usedOrExpiredCoupons = rewards?.used_coupons || [];
 
   return (
     <div className="space-y-6 max-w-2xl mx-auto">
@@ -853,11 +866,11 @@ const RewardsTab = ({ user }) => {
 
               {/* Order rows */}
               <div className="space-y-0 max-h-52 overflow-y-auto">
-                {orderRows.map(({ order, runningTotal }, idx) => {
+                {orderRows.map((row, idx) => {
                   const prevTotal = idx > 0 ? orderRows[idx - 1].runningTotal : 0;
-                  const crossedMs = Math.floor(prevTotal / MILESTONE) < Math.floor(runningTotal / MILESTONE);
+                  const crossedMs = Math.floor(prevTotal / MILESTONE) < Math.floor(row.runningTotal / MILESTONE);
                   return (
-                    <React.Fragment key={order._id}>
+                    <React.Fragment key={row.id || idx}>
                       {crossedMs && (
                         <motion.div
                           initial={{ opacity: 0, x: -10 }}
@@ -878,13 +891,13 @@ const RewardsTab = ({ user }) => {
                         className="grid grid-cols-3 py-2.5 border-b border-white/5 last:border-0 hover:bg-white/3 rounded-lg px-1 transition-colors"
                       >
                         <span className="text-xs text-white/60">
-                          {new Date(order.created_at).toLocaleDateString('en-US', { month: 'numeric', day: 'numeric', year: 'numeric' })}
+                          {row.date ? new Date(row.date).toLocaleDateString('en-US', { month: 'numeric', day: 'numeric', year: 'numeric' }) : '—'}
                         </span>
                         <span className="text-xs font-black text-white text-center">
-                          +₹{(order.total || 0).toFixed(2)}
+                          +₹{row.amount.toFixed(2)}
                         </span>
                         <span className="text-xs font-black text-primary text-right">
-                          ₹{runningTotal.toFixed(2)}
+                          ₹{row.runningTotal.toFixed(2)}
                         </span>
                       </motion.div>
                     </React.Fragment>
@@ -899,10 +912,10 @@ const RewardsTab = ({ user }) => {
         <div className="relative z-10 px-6 pb-6 pt-5">
           <div className="flex items-center justify-between mb-1.5">
             <span className="text-[10px] text-text-muted font-bold">
-              Next reward at ₹{((earnedMilestones + 1) * MILESTONE).toLocaleString()}
+              Next reward at ₹{nextMilestone.toLocaleString()}
             </span>
             <span className="text-[10px] text-text-muted font-bold">
-              ₹{(MILESTONE - spentTowardNext).toFixed(2)} to go
+              ₹{spendToNext.toFixed(2)} to go
             </span>
           </div>
           <div className="h-2.5 bg-white/10 rounded-full overflow-hidden">
@@ -940,7 +953,7 @@ const RewardsTab = ({ user }) => {
           <Lock size={28} className="mx-auto mb-3 text-white/20" />
           <p className="text-sm font-bold text-white/60 uppercase tracking-widest">No active coupons yet</p>
           <p className="text-xs text-text-muted mt-1">
-            Spend ₹{(MILESTONE - spentTowardNext).toFixed(0)} more to unlock a ₹{COUPON_VALUE} coupon!
+            Spend ₹{spendToNext.toFixed(0)} more to unlock a ₹{COUPON_VALUE} coupon!
           </p>
         </div>
       )}
@@ -1002,7 +1015,7 @@ const RewardsTab = ({ user }) => {
         </div>
       )}
 
-      {!loyalty?.transactions?.length && activeCoupons.length === 0 && paidOrders.length === 0 && (
+      {!loyalty?.transactions?.length && activeCoupons.length === 0 && (rewards?.recent_spend?.length || 0) === 0 && (
         <div className="text-center py-10 text-text-muted">
           <Award size={36} className="mx-auto mb-3 opacity-20" />
           <p className="text-sm font-bold uppercase tracking-widest">No transactions yet</p>

@@ -37,22 +37,7 @@ const ORDER_MODE_OPTIONS = [
   { id: 'delivery', label: 'Delivery', Icon: Truck },
 ];
 
-const genCode = (userId, cycle) => {
-  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-  const rand  = (n) => Array.from({ length: n }, () => chars[Math.floor(Math.random() * chars.length)]).join('');
-  const seg   = (userId || 'USR').toString().slice(-4).toUpperCase().replace(/[^A-Z0-9]/g, 'X');
-  return `BB-${seg}-C${cycle}-${rand(4)}`;
-};
-
-const KEY_HISTORY    = (uid) => `bb_history_${uid}`;
 const KEY_ACTIVE_ORDER = 'bb_active_order';
-const getHistory = (uid) => {
-  try {
-    const d = localStorage.getItem(KEY_HISTORY(uid));
-    return d ? JSON.parse(d) : { runningTotal: 0, nextMilestone: 1000, entries: [], coupons: [] };
-  } catch { return { runningTotal: 0, nextMilestone: 1000, entries: [], coupons: [] }; }
-};
-const saveHistory    = (uid, data) => localStorage.setItem(KEY_HISTORY(uid), JSON.stringify(data));
 const saveActiveOrder = (data) => localStorage.setItem(KEY_ACTIVE_ORDER, JSON.stringify(data));
 const loadActiveOrder = () => { try { const d = localStorage.getItem(KEY_ACTIVE_ORDER); return d ? JSON.parse(d) : null; } catch { return null; } };
 const clearActiveOrder = () => localStorage.removeItem(KEY_ACTIVE_ORDER);
@@ -79,6 +64,27 @@ const clearAddToOrder = () => { try { localStorage.removeItem(KEY_ADD_TO_ORDER);
 
 const REWARD_MILESTONE = 1000;
 const REWARD_AMOUNT    = 200;
+
+// Default wallet shape until GET /loyalty/rewards answers.
+const EMPTY_REWARDS = {
+  total_spent: 0, milestone: REWARD_MILESTONE, reward_amount: REWARD_AMOUNT,
+  milestones_earned: 0, next_milestone: REWARD_MILESTONE, spend_to_next: REWARD_MILESTONE,
+  progress_pct: 0, coupons: [], used_coupons: [], recent_spend: [],
+};
+
+// Mirrors the server's reward-code calculation so the cart preview matches the
+// amount the order API will price from the code itself.
+const couponValueFor = (coupon, base) => {
+  if (!coupon) return 0;
+  const subtotal = Math.max(0, Number(base) || 0);
+  const minOrder = Number(coupon.min_order) || 0;
+  if (subtotal <= 0 || subtotal < minOrder) return 0;
+  let discount = Number(coupon.amount) || 0;
+  const percent = Number(coupon.percent) || 0;
+  if (percent > 0) discount = Math.max(discount, (subtotal * percent) / 100);
+  if (coupon.max_discount != null) discount = Math.min(discount, Number(coupon.max_discount));
+  return Math.round(Math.min(discount, subtotal) * 100) / 100;
+};
 
 // ── Order steps — differ by order type ────────────────────────────────────────
 // Orders go straight to the kitchen: there is no confirmation hop before cooking.
@@ -891,7 +897,7 @@ const Cart = () => {
     ? `/?table=${encodeURIComponent(String(tableNumber).trim())}`
     : '/';
 
-  const [history,       setHistory]       = useState(() => userId ? getHistory(userId) : { runningTotal: 0, nextMilestone: 1000, entries: [], coupons: [] });
+  const [rewards,       setRewards]       = useState(EMPTY_REWARDS);
   const [appliedCoupon, setAppliedCoupon] = useState(null);
   const [couponInput,   setCouponInput]   = useState('');
   const [couponError,   setCouponError]   = useState('');
@@ -1009,10 +1015,21 @@ const Cart = () => {
   // Set after "Change order" puts the cancelled order's lines back in the cart.
   const [changeNotice,     setChangeNotice]     = useState('');
 
+  const loadRewards = useCallback(async () => {
+    if (!user) { setRewards(EMPTY_REWARDS); return EMPTY_REWARDS; }
+    try {
+      const r = await loyaltyAPI.rewards();
+      const data = r?.data;
+      if (data) { setRewards(data); return data; }
+    } catch { /* keep the last snapshot — the order API re-validates every code */ }
+    return null;
+  }, [user]);
+
   useEffect(() => {
-    if (userId) setHistory(getHistory(userId));
+    if (userId) loadRewards();
+    else setRewards(EMPTY_REWARDS);
     setAppliedCoupon(null); setCouponInput(''); setCouponError('');
-  }, [userId]);
+  }, [userId, loadRewards]);
 
   // Load loyalty tier for discount
   useEffect(() => {
@@ -1203,33 +1220,66 @@ const Cart = () => {
   // How many plates the cart holds — the booking note and the contact form's
   // "saved with this order" line both read it.
   const itemCount       = cart.reduce((sum, line) => sum + (Number(line.quantity) || 0), 0);
-  const runningTotal    = parseFloat((history.runningTotal + total).toFixed(2));
-  const nextMilestone   = history.nextMilestone || REWARD_MILESTONE;
+  // Reward wallet comes from the server (GET /loyalty/rewards); the cart only
+  // previews the next milestone and the discount of the code being applied.
+  const rewardsTotal    = Number(rewards.total_spent) || 0;
+  const runningTotal    = parseFloat((rewardsTotal + total).toFixed(2));
+  const nextMilestone   = Number(rewards.next_milestone) || REWARD_MILESTONE;
   const remainingToNext = Math.max(nextMilestone - runningTotal, 0);
   const isUnlocked      = runningTotal >= nextMilestone;
-  const activeCoupon    = history.coupons?.find(c => !c.used) || null;
-  const couponDiscAmt   = appliedCoupon ? Math.min(REWARD_AMOUNT, parseFloat(total.toFixed(2))) : 0;
-  const giftDiscAmt     = appliedGift   ? Math.min(appliedGift.applied, parseFloat((total - couponDiscAmt).toFixed(2))) : 0;
+  const activeCoupon    = rewards.coupons?.find(c => c.status === 'active') || null;
+  const couponDiscAmt   = appliedCoupon ? couponValueFor(appliedCoupon, total) : 0;
+  const giftDiscAmt     = appliedGift   ? Math.min(appliedGift.applied, parseFloat(Math.max(0, total - couponDiscAmt).toFixed(2))) : 0;
   const tierDiscAmt     = tierPct > 0   ? parseFloat(((total - couponDiscAmt - giftDiscAmt) * tierPct / 100).toFixed(2)) : 0;
   const discountAmt     = couponDiscAmt; // keep for legacy coupon display
   const deliveryFee     = (orderMode === 'delivery' && pricingData) ? (pricingData.deliveryFee || 0) : 0;
   const grandTotal      = parseFloat((total + deliveryFee - couponDiscAmt - giftDiscAmt - tierDiscAmt).toFixed(2));
+
+  // Recent spend arrives newest-first; walk it backwards so each row carries the
+  // running total as of that order and the list reads oldest → newest.
+  const spendRows = (() => {
+    const recent = Array.isArray(rewards.recent_spend) ? rewards.recent_spend : [];
+    let running = rewardsTotal;
+    return recent.map(entry => {
+      const amount = Number(entry.amount) || 0;
+      const row = {
+        id: entry.id || entry.order_id,
+        date: entry.date ? new Date(entry.date).toLocaleDateString() : '',
+        amount,
+        runningAfter: running,
+      };
+      running = Math.max(0, running - amount);
+      return row;
+    }).reverse();
+  })();
 
   const handleCopy = (code) => {
     navigator.clipboard.writeText(code).catch(() => {});
     setCouponInput(code);
   };
 
-  const handleApplyCoupon = () => {
+  const applyRewardCode = async (rawCode) => {
     setCouponError('');
-    const input = couponInput.trim().toUpperCase();
+    const input = String(rawCode ?? couponInput).trim().toUpperCase();
     if (!input) { setCouponError('Please enter your reward code.'); return; }
     if (!userId) { setCouponError('Please sign in to use rewards.'); return; }
-    if (!activeCoupon) { setCouponError('No active reward found on your account.'); return; }
-    if (activeCoupon.code.toUpperCase() !== input) { setCouponError('Invalid reward code — check your Rewards Tracker.'); return; }
-    setAppliedCoupon(activeCoupon);
+    const findCode = (list) => (list || []).find(c => String(c.code || '').toUpperCase() === input);
+    let coupon = findCode(rewards.coupons);
+    if (!coupon) {
+      // The wallet may be stale (a reward issued on another device): refresh once.
+      const fresh = await loadRewards();
+      coupon = findCode(fresh?.coupons) || findCode(rewards.coupons);
+    }
+    if (!coupon) { setCouponError('Invalid reward code — check your Rewards Tracker.'); return; }
+    if (coupon.min_order && total < Number(coupon.min_order)) {
+      setCouponError(`This reward code needs a minimum order of ₹${coupon.min_order}.`);
+      return;
+    }
+    setAppliedCoupon(coupon);
     setCouponInput('');
   };
+
+  const handleApplyCoupon = () => applyRewardCode();
 
   const handleApplyGift = async () => {
     setGiftError(''); setGiftLoading(true);
@@ -1257,37 +1307,6 @@ const Cart = () => {
       const clamped = parseFloat(Math.min(amt, appliedGift.balance).toFixed(2));
       setAppliedGift(prev => ({ ...prev, applied: clamped }));
     }
-  };
-
-  const updateRewards = (orderTotal) => {
-    if (!userId || orderTotal <= 0) return null;
-    const current = getHistory(userId);
-    const newTotal = parseFloat((current.runningTotal + orderTotal).toFixed(2));
-    const newEntry = { date: new Date().toLocaleDateString(), amount: parseFloat(orderTotal.toFixed(2)), runningAfter: newTotal };
-    let updatedCoupons = [...(current.coupons || [])];
-    let newNextMilestone = current.nextMilestone || REWARD_MILESTONE;
-    let newlyUnlocked = null;
-    if (appliedCoupon) {
-      updatedCoupons = updatedCoupons.map(c => c.code === appliedCoupon.code ? { ...c, used: true, usedAt: new Date().toISOString() } : c);
-    }
-    if (newTotal >= newNextMilestone) {
-      while (newTotal >= newNextMilestone) {
-        const cycle = Math.floor(newNextMilestone / REWARD_MILESTONE);
-        const newCode = genCode(userId, cycle);
-        if (!updatedCoupons.find(c => c.cycle === cycle)) {
-          const couponObj = { code: newCode, cycle, used: false, usedAt: null, generatedAt: new Date().toISOString(), rewardAmount: REWARD_AMOUNT };
-          updatedCoupons.push(couponObj);
-          newlyUnlocked = couponObj;
-        }
-        newNextMilestone += REWARD_MILESTONE;
-      }
-    }
-    const visibleCoupons = updatedCoupons.filter(c => !c.used);
-    const updated = { runningTotal: newTotal, nextMilestone: newNextMilestone, entries: [...(current.entries || []), newEntry], coupons: visibleCoupons };
-    saveHistory(userId, updated);
-    setHistory(updated);
-    setAppliedCoupon(null); setCouponInput(''); setCouponError('');
-    return newlyUnlocked;
   };
 
   // ── Contact details — name + phone required, email optional ────────────────
@@ -1458,14 +1477,13 @@ const Cart = () => {
         customer_name:   contact.name  || undefined,
         customer_phone:  contact.phone || undefined,
         customer_email:  contact.email || undefined,
-        total:           grandTotal,
         // Dine-in is paid at the table, so no method is collected up front.
         // Take away and delivery accept Cash on Delivery, Card or UPI.
         payment_method:  needsPayment ? (paymentMethod || undefined) : undefined,
-        // ── Discount fields so backend saves correct final total ──────────
-        coupon_discount:    couponDiscAmt  > 0 ? couponDiscAmt  : undefined,
-        gift_card_discount: giftDiscAmt    > 0 ? giftDiscAmt    : undefined,
-        coupon_code:        appliedCoupon  ? appliedCoupon.code  : undefined,
+        // The server prices reward codes and gift cards from the database —
+        // only the codes (and how much of the card to use) are sent, never an amount.
+        ...(appliedCoupon && couponDiscAmt > 0 && !activeAddToOrder ? { coupon_code: appliedCoupon.code } : {}),
+        ...(appliedGift && giftDiscAmt > 0 && !activeAddToOrder ? { gift_card_code: appliedGift.code, gift_card_amount: appliedGift.applied } : {}),
         ...(orderMode === 'delivery' ? {
           delivery_address: deliveryAddr.trim(),
           delivery_notes:   deliveryNotes.trim() || undefined,
@@ -1484,24 +1502,20 @@ const Cart = () => {
       const createdIso = res.data?.created_at || new Date().toISOString();
       const etaFromApi = Number(res.data?.estimated_cooking_minutes);
 
-      // ── GIFT CARD: redeem only the applied partial amount ────────────────
-      if (appliedGift && orderId) {
-        try {
-          await giftCardsAPI.redeem({
-            code: appliedGift.code,
-            amount_to_use: appliedGift.applied,
-            order_id: orderId,
-          });
-        } catch (e) {
-          console.warn('[GiftCard] Redeem failed:', e.message);
-        }
-        setAppliedGift(null);
-        setGiftAmountInput('');
+      // The order API already claimed the reward code and debited the gift card
+      // inside its transaction — nothing left to redeem from the browser. Refresh
+      // the wallet so a reward earned by this order shows up on the success banner.
+      const beforeCouponIds = new Set((rewards.coupons || []).map(c => c.id));
+      setAppliedCoupon(null); setCouponInput(''); setCouponError('');
+      if (appliedGift) { setAppliedGift(null); setGiftAmountInput(''); }
+      let unlocked = null;
+      if (!isGuest) {
+        const fresh = await loadRewards();
+        unlocked = (fresh?.coupons || []).find(c => !beforeCouponIds.has(c.id) && c.status === 'active') || null;
       }
-
-      const unlocked = updateRewards(grandTotal);
-      const placedTotalNow = (wasAddOn || res.data?.add_to_existing) && Number.isFinite(Number(res.data?.total))
-        ? Number(res.data.total)
+      const serverTotal = res.data?.total;
+      const placedTotalNow = serverTotal !== undefined && serverTotal !== null && Number.isFinite(Number(serverTotal))
+        ? Number(serverTotal)
         : grandTotal;
       setNewCoupon(unlocked);
       setPlacedItemsSnap(snapshot);
@@ -1562,6 +1576,15 @@ const Cart = () => {
           err.message
           || 'This table already has an order in progress. Please complete the current bill before placing a new order.'
         );
+      } else if (err?.code && (err.code.startsWith('COUPON_') || err.code.startsWith('GIFT_CARD_') || err.code.startsWith('DISCOUNT_'))) {
+        // The server rejected the code (expired, already used, wrong amount…):
+        // say why and drop the stale code so the next attempt is clean.
+        setOrderError(err.message || 'That discount could not be applied — please check your code and try again.');
+        if (err.code.startsWith('COUPON_')) { setAppliedCoupon(null); setCouponInput(''); }
+        if (err.code.startsWith('GIFT_CARD_') || err.code === 'DISCOUNT_NOTHING_TO_APPLY') {
+          setAppliedGift(null); setGiftAmountInput('');
+        }
+        if (!isGuest) loadRewards();
       } else {
         setOrderError('Failed to place order: ' + (err.message || 'Please try again.'));
       }
@@ -1798,15 +1821,15 @@ const Cart = () => {
                     <TrendingUp size={14} className="text-primary" />
                     Rewards Tracker — ₹200 at ₹{REWARD_MILESTONE}
                   </div>
-                  <span className="text-xs font-black text-primary">₹{history.runningTotal.toFixed(2)} spent</span>
+                  <span className="text-xs font-black text-primary">₹{rewardsTotal.toFixed(2)} spent</span>
                 </div>
 
-                {(history.entries.length > 0 || total > 0) && (
+                {(spendRows.length > 0 || total > 0) && (
                   <div className="space-y-2 max-h-40 overflow-y-auto pr-1">
                     <div className="grid grid-cols-3 text-[10px] font-black text-text-muted uppercase tracking-widest pb-1 border-b border-white/5">
                       <span>Date</span><span className="text-center">Amount</span><span className="text-right">Running Total</span>
                     </div>
-                    {history.entries.map((e, i) => (
+                    {spendRows.map((e) => (
                       <div key={i} className="grid grid-cols-3 text-[11px]">
                         <span className="text-text-muted">{e.date}</span>
                         <span className="text-center text-white font-bold">+₹{e.amount.toFixed(2)}</span>
@@ -1974,7 +1997,7 @@ const Cart = () => {
                         <input type="text" id="cart-coupon" name="coupon_code" autoComplete="off" aria-label="Reward code" value={couponInput}
                           onChange={e => { setCouponInput(e.target.value.toUpperCase()); setCouponError(''); }}
                           onKeyDown={e => e.key === 'Enter' && handleApplyCoupon()}
-                          placeholder="e.g. BB-USER-C1-XXXX"
+                          placeholder="e.g. BB-RW-XXXX-XXXX"
                           className="flex-1 bg-bg-main border border-white/10 px-3 py-2.5 rounded-xl text-white text-xs focus:outline-none focus:border-primary transition-all tracking-widest placeholder:tracking-normal placeholder:text-text-muted/40" />
                         <button onClick={handleApplyCoupon}
                           className="px-4 py-2.5 bg-primary text-white rounded-xl text-xs font-black uppercase tracking-widest hover:bg-primary/80 transition-all">
@@ -1986,7 +2009,7 @@ const Cart = () => {
                       {activeCoupon && !appliedCoupon && (
                         <div className="flex items-center justify-between bg-primary/10 border border-primary/20 rounded-xl px-3 py-2">
                           <span className="text-primary text-[10px] font-black">🎉 {activeCoupon.code}</span>
-                          <button onClick={() => { setCouponInput(activeCoupon.code); handleApplyCoupon(); }}
+                          <button onClick={() => applyRewardCode(activeCoupon.code)}
                             className="text-[10px] font-black text-white bg-primary px-3 py-1 rounded-lg hover:bg-primary/80 transition-all">
                             Use Now
                           </button>

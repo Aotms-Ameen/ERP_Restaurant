@@ -3,7 +3,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 const MotionDiv = motion.div;
 import { useCart, useAuth } from '../context/useContextHooks';
 import { useNavigate } from 'react-router-dom';
-import { checkoutAPI, usersAPI, deliveryPricingAPI, paymentsAPI } from '../services/api';
+import { checkoutAPI, loyaltyAPI, deliveryPricingAPI, paymentsAPI } from '../services/api';
 import { getOrderType } from '../components/Navbar';
 import {
   CreditCard, MapPin, CheckCircle, ChevronLeft,
@@ -16,6 +16,20 @@ import '../styles/cart-light.css';
 // The navbar toggle emits 'dinein' | 'delivery', but the order record (and every
 // downstream screen) uses 'dine-in'. Normalise once so we never store 'dinein'.
 const toOrderType = (mode) => (mode === 'dinein' ? 'dine-in' : mode);
+
+// Mirrors the server's reward-code calculation so the preview matches what the
+// order API will price from the code itself.
+const couponValueFor = (coupon, base) => {
+  if (!coupon) return 0;
+  const subtotal = Math.max(0, Number(base) || 0);
+  const minOrder = Number(coupon.min_order) || 0;
+  if (subtotal <= 0 || subtotal < minOrder) return 0;
+  let discount = Number(coupon.amount) || 0;
+  const percent = Number(coupon.percent) || 0;
+  if (percent > 0) discount = Math.max(discount, (subtotal * percent) / 100);
+  if (coupon.max_discount != null) discount = Math.min(discount, Number(coupon.max_discount));
+  return Math.round(Math.min(discount, subtotal) * 100) / 100;
+};
 
 const Checkout = () => {
   const { cart, total, clearCart } = useCart();
@@ -54,17 +68,17 @@ const Checkout = () => {
   const [pricingError,   setPricingError]   = useState('');
   const pricingTimer = React.useRef(null);
 
-  const couponDiscount = appliedCoupon ? appliedCoupon.amount : 0;
   const subtotal       = total;
+  const couponDiscount = appliedCoupon ? couponValueFor(appliedCoupon, subtotal) : 0;
   const dynamicFee     = pricingData?.deliveryFee ?? 0;
   const grandTotal     = Math.max(0, subtotal + (orderType === 'delivery' ? dynamicFee : 0) - couponDiscount);
 
-  // Load user's reward coupons
+  // Load the user's active reward codes from the server wallet
   useEffect(() => {
-    if (!user?._id) return;
-    usersAPI.getOne(user._id)
+    if (!user?._id && !user?.id) return;
+    loyaltyAPI.rewards()
       .then(res => {
-        const coupons = (res.data?.reward_coupons || []).filter(c => !c.is_used);
+        const coupons = (res.data?.coupons || []).filter(c => c.status === 'active');
         setAvailableCoupons(coupons);
       })
       .catch(() => {});
@@ -100,6 +114,12 @@ const Checkout = () => {
 
   const applyCoupon = async (coupon) => {
     setCouponLoading(true);
+    setError('');
+    if (coupon.min_order && subtotal < Number(coupon.min_order)) {
+      setError(`This reward code needs a minimum order of ₹${coupon.min_order}.`);
+      setCouponLoading(false);
+      return;
+    }
     setAppliedCoupon(coupon);
     setCouponLoading(false);
   };
@@ -184,9 +204,9 @@ const Checkout = () => {
         knock_bell:       knockBell,
         spiceness:        spiceLevel,                              // 0–3 heat preference
         special_instructions: instructions.trim() || undefined,    // free-text request
-        // ── Discount fields ── now properly applied by backend ───────────
+        // The order API prices the reward code from the database — the browser
+        // sends the code only, never a discount amount.
         coupon_code:      appliedCoupon?.code      || undefined,
-        coupon_discount:  couponDiscount  > 0 ? couponDiscount : undefined,
       };
       const res = await checkoutAPI.process(payload);
       const created    = res.data?.order;
@@ -211,6 +231,7 @@ const Checkout = () => {
         setTimeout(() => navigate('/'), 5000);
       }
     } catch (err) {
+      if (err?.code && String(err.code).startsWith('COUPON_')) setAppliedCoupon(null);
       setError(err.message || 'Something went wrong. Please try again.');
     } finally {
       setLoading(false);

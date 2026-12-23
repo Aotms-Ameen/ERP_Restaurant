@@ -149,6 +149,8 @@ model User {
   giftCardsSent        GiftCard[]
   tables               RestaurantTable[]
   payments             Payment[]
+  coupons              Coupon[]
+  rewardLedger         RewardLedger[]
 
   @@map("users")
 }
@@ -300,6 +302,8 @@ model Order {
   loyaltyTransactions  LoyaltyTransaction[]
   giftCardTransactions GiftCardTransaction[]
   giftCardsRedeemed    GiftCard[]
+  couponsUsed          Coupon[]
+  rewardLedger         RewardLedger?
 
   @@index([customer_id])
   @@index([status])
@@ -1058,6 +1062,65 @@ model GiftCardTransaction {
 
   @@index([gift_card_id])
   @@map("gift_card_transactions")
+}
+
+// Server-issued discount coupons (reward programme and future promo codes).
+// Replaces the client-generated codes that used to live in browser localStorage:
+// a coupon is validated, claimed and refunded atomically by services/orderDiscounts.js.
+model Coupon {
+  id String @id @default(dbgenerated("substr(replace(gen_random_uuid()::text, '-', ''), 1, 24)"))
+
+  code String @unique
+  user_id String?
+
+  // amount = flat ₹ off; percent = % off (takes the bigger of the two)
+  amount       Float  @default(0)
+  percent      Float  @default(0)
+  min_order    Float  @default(0)
+  max_discount Float?
+
+  // reward | promo
+  source String  @default("reward")
+  // Reward programme milestone number this coupon was issued for (₹1000 × cycle)
+  cycle  Int?
+  // active | used | expired | revoked
+  status String  @default("active")
+
+  earned_order_id String?
+  issued_at       DateTime  @default(now())
+  expires_at      DateTime?
+  used_at         DateTime?
+  used_order_id   String?
+
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  user      User?  @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  usedOrder Order? @relation(fields: [used_order_id], references: [id], onDelete: SetNull)
+
+  @@index([user_id, status])
+  @@index([used_order_id])
+  @@index([earned_order_id])
+  @@map("coupons")
+}
+
+// One row per order whose total counted toward the ₹1000 reward milestone, so a
+// cancellation can reverse exactly what that order added to users.total_spent.
+model RewardLedger {
+  id String @id @default(dbgenerated("substr(replace(gen_random_uuid()::text, '-', ''), 1, 24)"))
+
+  user_id  String
+  order_id String? @unique
+  amount   Float   @default(0)
+  reversed Boolean @default(false)
+
+  created_at DateTime @default(now())
+
+  user  User   @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  order Order? @relation(fields: [order_id], references: [id], onDelete: SetNull)
+
+  @@index([user_id, created_at])
+  @@map("reward_ledger")
 }
 
 model ChefProfile {

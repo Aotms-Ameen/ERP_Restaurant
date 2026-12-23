@@ -125,22 +125,6 @@ export default function LandingNavbar({ onScrollToSection, forceVisible = false,
             Reservations
           </a>
           <span className="bb-nav-dot" aria-hidden="true">·</span>
-          <a href="#craft" onClick={(e) => handleSection(e, 'craft')}>
-            Our Craft
-          </a>
-          <span className="bb-nav-dot" aria-hidden="true">·</span>
-          <a href="#ingredients" onClick={(e) => handleSection(e, 'ingredients')}>
-            Ingredients
-          </a>
-          <span className="bb-nav-dot" aria-hidden="true">·</span>
-          <a href="#gift-cards" onClick={(e) => handleSection(e, 'gift-cards')}>
-            Gift Cards
-          </a>
-          <span className="bb-nav-dot" aria-hidden="true">·</span>
-          <a href="#games" onClick={(e) => handleSection(e, 'games')}>
-            Games
-          </a>
-          <span className="bb-nav-dot" aria-hidden="true">·</span>
           <a href="#catering" onClick={(e) => handleSection(e, 'catering')}>
             Catering
           </a>
@@ -247,18 +231,6 @@ export default function LandingNavbar({ onScrollToSection, forceVisible = false,
           </a>
           <a href="#reservations" onClick={(e) => handleSection(e, 'reservations')}>
             Reservations
-          </a>
-          <a href="#craft" onClick={(e) => handleSection(e, 'craft')}>
-            Our Craft
-          </a>
-          <a href="#ingredients" onClick={(e) => handleSection(e, 'ingredients')}>
-            Ingredients
-          </a>
-          <a href="#gift-cards" onClick={(e) => handleSection(e, 'gift-cards')}>
-            Gift Cards
-          </a>
-          <a href="#games" onClick={(e) => handleSection(e, 'games')}>
-            Games
           </a>
           <a href="#catering" onClick={(e) => handleSection(e, 'catering')}>
             Catering

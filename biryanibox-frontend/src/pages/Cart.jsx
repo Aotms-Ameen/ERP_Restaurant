@@ -1913,7 +1913,7 @@ const Cart = () => {
                   {cart.map(item => (
                     <motion.div key={item._id || item.id} layout initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, height: 0 }}
                       className="flex flex-wrap items-center gap-4 sm:gap-5 bg-secondary/30 border border-white/5 rounded-2xl p-4 sm:p-5 hover:border-white/10 transition-all">
-                      <img src={getItemImage(item)} alt={item.name} className="w-16 h-16 sm:w-20 sm:h-20 rounded-xl object-cover shrink-0" onError={e => { e.currentTarget.onerror = null; e.currentTarget.src = getLocalMenuImage(item); }} />
+                      <img src={getItemImage(item)} alt={item.name} loading="lazy" decoding="async" className="w-16 h-16 sm:w-20 sm:h-20 rounded-xl object-cover shrink-0" onError={e => { e.currentTarget.onerror = null; e.currentTarget.src = getLocalMenuImage(item); }} />
                       <div className="flex-1 min-w-0">
                         <h3 className="font-black text-white text-base truncate">{item.name}</h3>
                         <p className="text-text-muted text-xs font-bold uppercase tracking-widest">{item.category}</p>

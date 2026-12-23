@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useMemo, useEffect, useCallback, useRef, lazy, Suspense } from 'react';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 const MotionDiv = motion.div;
@@ -22,14 +22,25 @@ import {
   feedbackAPI, announcementsAPI, shiftsAPI, notificationsAPI, normalizeOrder,
   menuAPI, cateringAPI, leavesAPI, deliveryAPI, budgetAPI, wasteAPI,
 } from '../services/api';
-import POS from '../components/POS';
-import WhatsAppAutomation, { AUTOMATION_SUBS } from '../components/whatsapp/WhatsAppAutomation';
+import { AUTOMATION_SUBS } from '../components/whatsapp/automationSubs';
 import TableQRModal, { TableQRThumb } from '../components/TableQR';
 import { SpiceMeter, SpicePicker } from '../components/SpiceMeter';
 import TwoStepSecurity from '../components/TwoStepSecurity';
 import { resolveMenuImage } from '../utils/menuImage';
 import '../styles/admin-theme.css';
 import '../styles/glass-system.css';
+
+// Heavy modules load on demand so the first dashboard paint does not wait on
+// the POS terminal or the WhatsApp automation bundle.
+const POS = lazy(() => import('../components/POS'));
+const WhatsAppAutomation = lazy(() => import('../components/whatsapp/WhatsAppAutomation'));
+
+const ModuleFallback = () => (
+  <div className="gl-row" style={{ justifyContent: 'center', padding: 48, gap: 10 }}>
+    <Loader size={16} className="animate-spin" />
+    <span className="gl-muted">Loading…</span>
+  </div>
+);
 
 // ─── Auto-refresh hook ───────────────────────────────────────────────────────
 // silent=true means background auto-refresh — never shows loading spinner
@@ -7779,6 +7790,7 @@ const MenuMaster = ({ menu: ctxMenu, updateMenuStock, toggleMenuAvailability, in
                   src={resolveMenuImage(item)}
                   alt={item.name}
                   loading="lazy"
+                  decoding="async"
                   style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
                 />
                 {/* Solid pills — the soft tints are unreadable on a photo. */}
@@ -7861,7 +7873,7 @@ const MenuMaster = ({ menu: ctxMenu, updateMenuStock, toggleMenuAvailability, in
                   <div className="flex items-center gap-3">
                     <div style={{ position: 'relative', width: 92, height: 92, borderRadius: 'var(--gl-r-md)', overflow: 'hidden', border: '1px solid var(--gl-line)', background: 'var(--gl-surface-sunken)', flexShrink: 0 }}>
                       {form.image_url ? (
-                        <img src={form.image_url} alt="Selected dish" style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
+                        <img src={form.image_url} alt="Selected dish" loading="lazy" decoding="async" style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
                       ) : (
                         <span style={{ display: 'flex', height: '100%', width: '100%', alignItems: 'center', justifyContent: 'center', color: 'var(--gl-ink-faint)' }}>
                           <Utensils size={22} />
@@ -12160,7 +12172,9 @@ const navigate = useNavigate();
               <MotionDiv key="pos" initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0 }}>
                 <KitchenFlowBar orders={orders} />
                 <h3 className="text-lg font-black text-slate-900 mb-4 flex items-center gap-2"><Plus size={18} className="text-primary" />Place New Order</h3>
-                <POS user={user} />
+                <Suspense fallback={<ModuleFallback />}>
+                  <POS user={user} />
+                </Suspense>
               </MotionDiv>
             )}
 
@@ -12275,10 +12289,12 @@ const navigate = useNavigate();
             {/* WHATSAPP AUTOMATION — standalone module behind one tab */}
             {activeTab === 'automation' && isAdmin && (
               <MotionDiv key="automation" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
-                <WhatsAppAutomation
-                  initialSub={searchParams.get('sub') || 'overview'}
-                  onSubChange={handleWaSub}
-                />
+                <Suspense fallback={<ModuleFallback />}>
+                  <WhatsAppAutomation
+                    initialSub={searchParams.get('sub') || 'overview'}
+                    onSubChange={handleWaSub}
+                  />
+                </Suspense>
               </MotionDiv>
             )}
 

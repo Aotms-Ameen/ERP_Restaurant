@@ -855,7 +855,7 @@ const POS = ({ user, onBack }) => {
                   >
                     <div style={{ position: 'relative', aspectRatio: '16 / 10', borderRadius: 'var(--gl-r-md)', overflow: 'hidden', background: 'var(--gl-surface-sunken)', border: '1px solid var(--gl-line)' }}>
                       <img
-                        src={getCategoryImage(item)} alt={item.name}
+                        src={getCategoryImage(item)} alt={item.name} loading="lazy" decoding="async"
                         onError={e => { e.currentTarget.onerror = null; e.currentTarget.src = getLocalMenuImage(item); }}
                         style={{ width: '100%', height: '100%', objectFit: 'cover', filter: available ? 'none' : 'grayscale(0.85)' }}
                       />
@@ -935,7 +935,7 @@ const POS = ({ user, onBack }) => {
                   <MotionDiv key={item.id} initial={{ opacity: 0, x: 16 }} animate={{ opacity: 1, x: 0 }}
                     className="gl-card gl-card--flat" style={{ padding: 9, display: 'flex', alignItems: 'center', gap: 10 }}>
                     <div style={{ width: 38, height: 38, flexShrink: 0, borderRadius: 'var(--gl-r-sm)', overflow: 'hidden', border: '1px solid var(--gl-line)', background: 'var(--gl-surface-sunken)' }}>
-                      <img src={getCategoryImage(item)}
+                      <img src={getCategoryImage(item)} loading="lazy" decoding="async"
                         onError={e => { e.currentTarget.onerror = null; e.currentTarget.src = getLocalMenuImage(item); }}
                         style={{ width: '100%', height: '100%', objectFit: 'cover' }} alt={item.name} />
                     </div>

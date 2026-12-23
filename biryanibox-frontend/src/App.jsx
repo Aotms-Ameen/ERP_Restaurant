@@ -11,6 +11,7 @@ import Catering          from './pages/Catering';
 import Reservations      from './pages/Reservations';
 import Contact           from './pages/Contact';
 import PrivacyPolicy     from './pages/PrivacyPolicy';
+import Terms             from './pages/Terms';
 import NotFound          from './pages/NotFound';
 import ProtectedRoute    from './components/ProtectedRoute';
 
@@ -69,6 +70,7 @@ function App() {
           <Route path="/contact"      element={<Contact />} />
           <Route path="/privacy-policy" element={<PrivacyPolicy />} />
           <Route path="/privacy"      element={<Navigate to="/privacy-policy" replace />} />
+          <Route path="/terms"        element={<Terms />} />
           <Route path="/profile"      element={<ProfileHub />} />
           <Route path="/games"        element={<Games />} />
 

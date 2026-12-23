@@ -34,6 +34,12 @@ export default defineConfig({
             return 'vendor-ui';
           }
 
+          // Error monitoring stays in its own chunk and is only requested when
+          // VITE_SENTRY_DSN is configured (dynamic import in services/monitoring).
+          if (id.includes('node_modules/@sentry/')) {
+            return 'vendor-monitoring';
+          }
+
           // All other node_modules
           if (id.includes('node_modules/')) {
             return 'vendor';

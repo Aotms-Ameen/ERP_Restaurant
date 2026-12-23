@@ -312,6 +312,8 @@ export default function ScrollytellingStage({ onOrderNow, onExploreMenu }) {
         <img
           src={frameUrl(0)}
           alt="Biryani Box signature porcelain handi with saffron basmati, marinated meat, egg, gold leaf, and raita"
+          fetchpriority="high"
+          decoding="async"
           className={`bb-fallback-hero ${firstFrameReady && !deviceConfig.lowPower ? 'is-hidden' : ''}`}
         />
 

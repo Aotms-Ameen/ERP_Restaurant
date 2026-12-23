@@ -4,8 +4,12 @@ const dotenv = require('dotenv');
 const errorHandler = require('./middleware/errorHandler');
 const { securityHeaders } = require('./middleware/securityHeaders');
 const { rateLimit } = require('./middleware/rateLimit');
+const { initErrorMonitoring, attachExpressErrorHandler } = require('./services/monitoring');
 
 dotenv.config();
+
+// Optional: activates only when SENTRY_DSN is set in the environment.
+initErrorMonitoring();
 
 // Postgres (Supabase) via Prisma is the only datastore since Phase 6.5 — the
 // MongoDB connection and every Mongoose model are gone.
@@ -174,6 +178,7 @@ app.use('/api', (req, res) => {
   res.status(404).json({ success: false, message: `Endpoint not found: ${req.method} ${req.originalUrl}` });
 });
 
+attachExpressErrorHandler(app);
 app.use(errorHandler);
 
 const PORT = process.env.PORT || 5000;

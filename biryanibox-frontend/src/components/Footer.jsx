@@ -1,4 +1,5 @@
 import React from 'react';
+import { Link } from 'react-router-dom';
 import { Navigation, MapPin, Phone, Globe, Clock, ShieldCheck } from 'lucide-react';
 
 const Footer = () => {
@@ -79,7 +80,10 @@ const Footer = () => {
         {/* Bottom bar */}
         <div className="pt-10 border-t border-white/5 flex flex-wrap justify-between items-center gap-4">
           <p className="text-xs text-white/30">
-            © 2026 Biryani Box · A South Indian Authentic Kitchen
+            © 2026 Biryani Box · A South Indian Authentic Kitchen ·{' '}
+            <Link to="/terms" className="hover:text-white/60 transition-colors">Terms &amp; Conditions</Link>
+            {' '}·{' '}
+            <Link to="/privacy-policy" className="hover:text-white/60 transition-colors">Privacy Policy</Link>
           </p>
           <p className="text-xs text-white/20">
             2nd Floor, Pothuri Towers, Opposite DV Manor, MG Road, Vijayawada · +91 80199 52233

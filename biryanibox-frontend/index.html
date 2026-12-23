@@ -41,10 +41,11 @@
         "url": "https://erp.aotms.com/",
         "image": "https://erp.aotms.com/frames/desktop/frame_000.webp",
         "servesCuisine": ["Indian", "Biryani", "Hyderabadi"],
-        "telephone": "+91 98765 43210",
+        "telephone": "+91 80199 52233",
+        "email": "ameen@aotms.com",
         "address": {
           "@type": "PostalAddress",
-          "streetAddress": "Trenset Mall, Benz Circle",
+          "streetAddress": "2nd Floor, Pothuri Towers, Opposite DV Manor, MG Road",
           "addressLocality": "Vijayawada",
           "addressRegion": "Andhra Pradesh",
           "postalCode": "520010",
@@ -75,7 +76,15 @@
     />
     <!-- Leaflet is only needed on the few pages that render a map. Loaded
          deferred so it never blocks first paint of the storefront. -->
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css" />
+    <link
+      rel="stylesheet"
+      href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css"
+      media="print"
+      onload="this.onload=null;this.media='all'"
+    />
+    <noscript>
+      <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css" />
+    </noscript>
     <script defer src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
   </head>
   <body>

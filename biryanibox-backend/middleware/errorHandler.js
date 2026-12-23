@@ -1,6 +1,8 @@
 // Central error handler. The datastore is Postgres via Prisma, so the mapping
 // below speaks Prisma codes — the old Mongoose branches (CastError, 11000,
 // ValidationError) could never fire again (audit A-08).
+const { captureError } = require('../services/monitoring');
+
 const errorHandler = (err, req, res, next) => {
   let statusCode = err.statusCode || 500;
   let message = err.message || 'Server Error';
@@ -28,6 +30,7 @@ const errorHandler = (err, req, res, next) => {
   // copy and stay as written.
   if (statusCode >= 500) {
     console.error(`[Error] ${req.method} ${req.originalUrl}:`, err);
+    captureError(err, { method: req.method, path: req.originalUrl, status: statusCode });
   }
 
   res.status(statusCode).json({

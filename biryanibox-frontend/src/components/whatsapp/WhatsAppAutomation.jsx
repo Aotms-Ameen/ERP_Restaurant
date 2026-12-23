@@ -20,20 +20,9 @@ import { ChatbotsPane } from '../../features/chatbots/chatbots-pane';
 import { TemplatesPane } from '../../features/templates/templates-pane';
 import { AssistantPane } from '../../features/ai-assistant/assistant-pane';
 import { InboxPane, AnalyticsPane } from './panes-inbox';
+import { AUTOMATION_SUBS } from './automationSubs';
 
-export const AUTOMATION_SUBS = [
-  { id: 'overview', label: 'Overview', icon: LayoutDashboard },
-  { id: 'inbox', label: 'Inbox', icon: InboxIcon },
-  { id: 'campaigns', label: 'Campaigns', icon: Megaphone },
-  { id: 'leads', label: 'Leads', icon: Contact },
-  { id: 'templates', label: 'Templates', icon: FileText },
-  { id: 'chatbots', label: 'Chat bots', icon: Bot },
-  { id: 'assistant', label: 'AI Assistant', icon: Sparkles },
-  { id: 'analytics', label: 'Analytics', icon: BarChart3 },
-  { id: 'whatsapp', label: 'WhatsApp', icon: MessageCircle },
-  { id: 'team', label: 'Team & Permission', icon: Users },
-  { id: 'profile', label: 'Business Profile', icon: Store },
-];
+export { AUTOMATION_SUBS };
 
 const subOf = (value) => (AUTOMATION_SUBS.some((item) => item.id === value) ? value : 'overview');
 

@@ -17,6 +17,25 @@ import '../styles/cart-light.css';
 // downstream screen) uses 'dine-in'. Normalise once so we never store 'dinein'.
 const toOrderType = (mode) => (mode === 'dinein' ? 'dine-in' : mode);
 
+// Website dine-in is accepted only at the restaurant: ask the browser for the
+// device location and let the server verify it against the restaurant radius.
+const requestDineInLocation = () => new Promise((resolve, reject) => {
+  if (!navigator.geolocation) {
+    reject(new Error('Location is not available in this browser. Please scan the QR code on your table to order.'));
+    return;
+  }
+  navigator.geolocation.getCurrentPosition(
+    (pos) => resolve({ lat: pos.coords.latitude, lng: pos.coords.longitude }),
+    (err) => {
+      const message = err?.code === 1
+        ? 'Location access is required to place a dine-in order from the website. Please allow location access and try again, or scan the QR code on your table to order.'
+        : 'Could not determine your location. Please try again, or scan the QR code on your table to order.';
+      reject(new Error(message));
+    },
+    { enableHighAccuracy: true, timeout: 12000, maximumAge: 60000 },
+  );
+});
+
 // Mirrors the server's reward-code calculation so the preview matches what the
 // order API will price from the code itself.
 const couponValueFor = (coupon, base) => {
@@ -128,9 +147,11 @@ const Checkout = () => {
 
   // Card / UPI runs once the order is confirmed. Closing the modal leaves the
   // order intact and the success screen offers a retry, so nothing is lost.
+  // For take away and delivery a card/UPI payment is mandatory: the order sits
+  // in awaiting_payment and only reaches the kitchen once payment is confirmed.
   const payForOrder = async ({ orderId: id, orderNumber: num }) => {
     if (!id) return;
-    const mandatoryPrepay = orderType === 'delivery' && paymentMethod !== 'cash';
+    const mandatoryPrepay = orderType === 'delivery' || orderType === 'pickup';
     let chargeAmount = null; // rupees — the server decides the amount
     let payMode = null;      // 'test' | 'live' — surfaced so a test charge is never a surprise
     setPaying(true);
@@ -153,7 +174,7 @@ const Checkout = () => {
           amount: chargeAmount,
           mode: payMode,
           message: mandatoryPrepay
-            ? 'Payment was not completed. Your delivery order is not placed yet — complete payment to send it to the kitchen.'
+            ? 'Payment was not completed. Your order is not placed yet — complete payment to send it to the kitchen.'
             : 'Payment was not completed. You can pay now, or settle at the counter.',
         });
         return;
@@ -179,7 +200,7 @@ const Checkout = () => {
         amount: chargeAmount,
         mode: payMode,
         message: err?.message || (mandatoryPrepay
-          ? 'Payment could not be completed. Your delivery order is not placed yet — please try again.'
+          ? 'Payment could not be completed. Your order is not placed yet — please try again.'
           : 'Payment could not be completed. Please try again.'),
       });
     } finally {
@@ -196,6 +217,12 @@ const Checkout = () => {
     setLoading(true);
     setError('');
     try {
+      // Dine-in from the website (no table QR) is only for guests at the
+      // restaurant — attach the device location for the server to verify.
+      let dineInCoords = null;
+      if (orderType === 'dine-in') {
+        dineInCoords = await requestDineInLocation();
+      }
       const payload = {
         payment_method:   paymentMethod,
         order_type:       orderType,
@@ -207,6 +234,7 @@ const Checkout = () => {
         // The order API prices the reward code from the database — the browser
         // sends the code only, never a discount amount.
         coupon_code:      appliedCoupon?.code      || undefined,
+        ...(dineInCoords ? { customer_lat: dineInCoords.lat, customer_lng: dineInCoords.lng } : {}),
       };
       const res = await checkoutAPI.process(payload);
       const created    = res.data?.order;
@@ -221,9 +249,10 @@ const Checkout = () => {
       if (paymentMethod === 'cash') {
         // Nothing to collect online — cash is settled at the counter or on delivery.
         setTimeout(() => navigate('/'), 5000);
-      } else if (orderType === 'delivery') {
-        // Delivery paid by Card/UPI is only placed after payment succeeds — stay
-        // on the success screen so a dismissed payment can be retried.
+      } else if (orderType === 'delivery' || orderType === 'pickup') {
+        // Take away / delivery paid by Card/UPI is only placed after payment
+        // succeeds — stay on the success screen so a dismissed payment can be
+        // retried; if it is never paid, the order is not placed.
         await payForOrder({ orderId: createdId, orderNumber: createdNum });
       } else {
         // The order is already confirmed; the gateway payment happens on top of it.
@@ -237,6 +266,11 @@ const Checkout = () => {
       setLoading(false);
     }
   };
+
+  // Take away / delivery paid by Card/UPI is parked in awaiting_payment until
+  // the gateway confirms — it is not placed before then.
+  const prepayOrder = orderType === 'delivery' || orderType === 'pickup';
+  const awaitingPrepay = prepayOrder && paymentMethod !== 'cash' && payment?.status !== 'paid';
 
   if (cart.length === 0 && step === 1) { navigate('/cart'); return null; }
 
@@ -371,7 +405,7 @@ const Checkout = () => {
                           <p className="text-xs text-text-muted mt-1">
                             {orderType === 'pickup'
                               ? 'Ready in 15–20 minutes after order confirmation'
-                              : 'Goes straight to the kitchen — served at your table in 15–20 minutes'}
+                              : 'Goes straight to the kitchen — served at your table in 15–20 minutes. Dine-in from the website is available only when you are at the restaurant (your location is checked when you place the order).'}
                           </p>
                         </div>
                       </div>
@@ -446,8 +480,9 @@ const Checkout = () => {
                     </div>
                   )}
 
-                  {/* Payment: take away and delivery both accept Cash on Delivery,
-                      Card or UPI. Delivery Card/UPI is placed only after payment. */}
+                  {/* Payment: take away and delivery both accept Cash (at the counter /
+                      on delivery), Card or UPI. Card/UPI orders are placed only after
+                      payment is confirmed. */}
                   <div className="bg-secondary/40 p-8 rounded-3xl border border-white/5 space-y-6">
                     <div className="flex items-center gap-4 text-primary font-bold uppercase tracking-widest text-xs">
                       <CreditCard size={18} /> Payment Method
@@ -465,9 +500,11 @@ const Checkout = () => {
                       <p className="text-[10px] text-text-muted font-bold uppercase tracking-widest text-center">
                         {orderType === 'delivery' && paymentMethod === 'cash'
                           ? 'Pay cash when your order is delivered — no online payment needed'
-                          : orderType === 'delivery'
-                            ? 'Card/UPI is prepaid — your order is placed only after payment is confirmed'
-                            : 'Secured by Razorpay · PCI-DSS compliant'}
+                          : orderType === 'pickup' && paymentMethod === 'cash'
+                            ? 'Pay cash at the counter when you collect your order — no online payment needed'
+                            : orderType !== 'dine-in' && (paymentMethod === 'card' || paymentMethod === 'upi')
+                              ? 'Card/UPI is prepaid — your order is placed only after payment is confirmed'
+                              : 'Secured by Razorpay · PCI-DSS compliant'}
                       </p>
                     </div>
                   </div>
@@ -529,7 +566,7 @@ const Checkout = () => {
               </div>
               <div>
                 <h2 className="text-4xl font-bold font-heading mb-3">
-                  {orderType === 'delivery' && paymentMethod !== 'cash' && payment?.status !== 'paid'
+                  {awaitingPrepay
                     ? 'Complete Payment to Place Your Order'
                     : 'Order Confirmed!'}
                 </h2>
@@ -541,18 +578,22 @@ const Checkout = () => {
                           ? '🚴 Payment received — your order is with the kitchen.'
                           : '💳 Your delivery order is reserved — it goes to the kitchen only after payment is confirmed.')
                     : orderType === 'pickup'
-                      ? '⏱ Your order is being prepared. Ready for pickup in ~15 min.'
+                      ? paymentMethod === 'cash'
+                        ? '📦 Your order is with the kitchen — pay cash at the counter when you collect it.'
+                        : (payment?.status === 'paid'
+                            ? '✅ Payment received — your order is with the kitchen, ready for pickup in ~15 min.'
+                            : '💳 Your take away order is reserved — it goes to the kitchen only after payment is confirmed.')
                       : '🍽 Your order is with the kitchen — it will be served at your table.'}
                 </p>
               </div>
               <div className="flex flex-col items-center gap-4">
                 <div className="flex items-center gap-3 bg-white/5 py-2.5 px-6 rounded-full border border-white/10">
                   <ShieldCheck size={18} className="text-primary" />
-                  <span className="text-[10px] font-bold uppercase tracking-widest">Order #{orderNumber} Confirmed</span>
+                  <span className="text-[10px] font-bold uppercase tracking-widest">Order #{orderNumber} {awaitingPrepay ? 'Reserved' : 'Confirmed'}</span>
                 </div>
 
-                {/* Online payment — the order is already with the kitchen, so a
-                    dismissed modal never invalidates it. */}
+                {/* Online payment — a prepaid take away / delivery order is only
+                    placed once this succeeds; the banner allows a retry. */}
                 {payment && (payment.status === 'paid' ? (
                   <div className="flex items-center gap-2 rounded-xl border border-green-500/30 bg-green-500/10 px-5 py-3 text-xs font-black text-green-400">
                     <CheckCircle size={15} />
@@ -567,7 +608,7 @@ const Checkout = () => {
                       )}
                     </p>
                     <p className="text-[11px] font-medium text-white/60 leading-relaxed">
-                      {payment.message || (orderType === 'delivery'
+                      {payment.message || (prepayOrder
                         ? 'Complete the payment to place your order and send it to the kitchen.'
                         : 'Complete the payment to settle this order, or pay at the counter.')}
                     </p>
@@ -598,7 +639,7 @@ const Checkout = () => {
                     Back to Home
                   </button>
                 </div>
-                {orderType !== 'delivery' || paymentMethod === 'cash' ? (
+                {(paymentMethod === 'cash' || orderType === 'dine-in') ? (
                   <p className="text-[10px] text-text-muted italic">Returning to home in 5 seconds…</p>
                 ) : null}
               </div>

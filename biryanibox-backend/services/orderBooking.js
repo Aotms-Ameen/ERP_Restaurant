@@ -876,8 +876,8 @@ const sendKitchenConfirmation = async ({ order, items = [], removedItems = [], e
   const orderType = String(order.order_type || '').trim();
   const tableNumber = String(order.table_number || '').trim();
   const deliveryAddress = String(order.delivery_address || '').trim();
-  // Takeaway orders carry their payment details in the accepted copy; delivery
-  // orders add a note only when cash is collected on delivery.
+  // Takeaway and delivery orders carry a clear payment block (prepaid online
+  // vs pay at the counter / cash on delivery) in the accepted copy.
   const paymentLines = isTakeawayType(orderType)
     ? composeTakeawayPaymentNote(order)
     : (orderType === 'delivery' ? composeDeliveryPaymentNote(order) : []);
@@ -1034,10 +1034,8 @@ const paymentLabelOf = (method) => {
 };
 
 /**
- * Payment block for a takeaway order: what is owed, how it was (or can be)
- * paid, and when to pay it. Cash is settled at the counter; card/UPI is paid
- * online when the guest chose it, and can still be paid at the counter if the
- * online attempt was skipped.
+ * Payment block for a takeaway order: clearly states whether the order is
+ * PREPAID online or must be paid at the counter.
  */
 const composeTakeawayPaymentNote = (order) => {
   const total = money(order?.total);
@@ -1048,8 +1046,8 @@ const composeTakeawayPaymentNote = (order) => {
   if (status === 'paid' || status === 'refunded') {
     const via = label && label.toLowerCase() !== 'cash' ? ` (${label})` : '';
     return [
-      `Payment: ✅ Paid ${RUPEES.format(total)}${via}`,
-      'Nothing to pay at the counter when you collect.',
+      `Payment: ✅ PREPAID ONLINE — ${RUPEES.format(total)}${via}`,
+      'This take away order is fully paid. Nothing to pay at the counter when you collect.',
     ];
   }
 
@@ -1058,35 +1056,46 @@ const composeTakeawayPaymentNote = (order) => {
     const number = order?.order_number || order?.id || '';
     const upiUri = `upi://pay?pa=${encodeURIComponent(upiId)}&pn=${encodeURIComponent(upiName)}&am=${Number(total) || 0}&cu=INR&tn=${encodeURIComponent(`Order ${number}`)}`;
     return [
-      `Payment: ${RUPEES.format(total)} pending (${label || 'Online'})`,
+      `Payment: ${RUPEES.format(total)} — PREPAID ORDER (${label || 'Online'}) — payment NOT received yet`,
       `Pay online — UPI ID: *${upiId}* (${upiName})`,
       `UPI link: ${upiUri}`,
-      'You can also pay at the counter when you collect.',
+      'This order is placed only after the online payment is confirmed. If the online payment did not go through, pay at the counter when you collect.',
     ];
   }
 
   return [
-    `Payment: ${RUPEES.format(total)} — Cash at the counter`,
-    'Please pay in cash at the counter when you collect your order.',
+    `Payment: ${RUPEES.format(total)} — PAY AT COUNTER (Cash)`,
+    'This take away order is NOT prepaid — please pay in cash at the counter when you collect your order.',
   ];
 };
 
 /**
- * Payment block for a delivery order: only Cash on Delivery needs a customer
- * note here (card/UPI is already settled or skipped at checkout).
+ * Payment block for a delivery order: clearly states whether the order is
+ * PREPAID online (pay nothing to the rider) or CASH ON DELIVERY.
  */
 const composeDeliveryPaymentNote = (order) => {
   const total = money(order?.total);
   const method = String(order?.payment_method || '').toLowerCase();
   const status = String(order?.payment_status || '').toLowerCase();
+  const label = paymentLabelOf(method);
 
   if (status === 'paid' || status === 'refunded') {
-    return [`Payment: ✅ Paid ${RUPEES.format(total)}`];
+    const via = label && label.toLowerCase() !== 'cash' ? ` (${label})` : '';
+    return [
+      `Payment: ✅ PREPAID ONLINE — ${RUPEES.format(total)}${via}`,
+      'This delivery order is fully paid. Please do not pay any cash to the rider.',
+    ];
   }
   if (method === 'cash' || status === 'cod') {
     return [
-      `Payment: ${RUPEES.format(total)} — Cash on Delivery`,
-      'Please keep the cash ready for our delivery rider.',
+      `Payment: ${RUPEES.format(total)} — CASH ON DELIVERY (pay the rider at your door)`,
+      'This order is NOT prepaid — please keep the exact cash ready for our delivery rider.',
+    ];
+  }
+  if (method === 'card' || method === 'upi') {
+    return [
+      `Payment: ${RUPEES.format(total)} — PREPAID ORDER (${label || 'Online'}) — payment NOT received yet`,
+      'This delivery order is placed only after the online payment is confirmed. Do not pay cash to the rider.',
     ];
   }
   return [];
@@ -1491,11 +1500,14 @@ const sendTakeawayReadyToCustomer = async ({ order, items = null } = {}) => {
   const orderNumber = order.order_number || order.id;
   const total = money(order.total);
 
+  const paymentLines = composeTakeawayPaymentNote(order);
   const parts = [
     contactInfo.name ? `✅ *${contactInfo.name}, your order is ready!*` : '✅ *Your order is ready!*',
     `Order #${orderNumber}`,
     '',
     'Your order is prepared and waiting at the counter — please come and collect it. 🍛',
+    ...(paymentLines.length ? ['', ...paymentLines] : []),
+    '',
     `Thank you for ordering from ${RESTAURANT_NAME}!`,
   ];
 
@@ -1928,6 +1940,8 @@ const sendOrderStartedToCustomer = async ({ order, delivery = null, rider = null
   if (deliveryOtp && !delivery?.delivery_otp_verified_at) {
     parts.push('', `🔐 *Delivery OTP:* ${deliveryOtp} — share this code with your rider at handover.`);
   }
+  const paymentLines = composeDeliveryPaymentNote(order);
+  if (paymentLines.length) parts.push('', ...paymentLines);
   parts.push('', `Thank you for ordering from ${RESTAURANT_NAME}!`);
 
   const text = parts.join('\n');

@@ -193,7 +193,7 @@ export default function OrderModeChooser({
               </div>
             )}
             <p className="bb-order-note bb-order-note--muted">
-              Pay at the table after your meal — no payment needed now.
+              Dine-in from the website is only available when you are at the restaurant — otherwise scan the QR code on your table to order. Pay at the table after your meal — no payment needed now.
             </p>
           </div>
         )}
@@ -220,8 +220,10 @@ export default function OrderModeChooser({
             </div>
             <p className="bb-order-note bb-order-note--muted">
               {payment === 'cash'
-                ? 'Pay cash when you collect / receive your order.'
-                : 'Card and UPI open the secure payment window when you place the order.'}
+                ? (mode === 'delivery'
+                    ? 'Pay cash on delivery when your order arrives.'
+                    : 'Pay cash at the counter when you collect your order.')
+                : 'Card and UPI open the secure Razorpay payment window when you place the order. The order is placed only after the payment is confirmed — if you do not pay, the order is not placed.'}
             </p>
           </div>
         )}

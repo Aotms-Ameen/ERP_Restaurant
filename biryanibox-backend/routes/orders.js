@@ -18,6 +18,7 @@ const {
 const {
   resolveOrderDiscounts, consumeDiscounts, recordOrderSpend, releaseOrderDiscounts,
 } = require('../services/orderDiscounts');
+const { restaurant, haversineKm, DINE_IN_RADIUS_KM } = require('../utils/restaurant');
 
 // ── Email (Resend) ─────────────────────────────────────────────────────────
 // Placeholder keeps the module loadable when RESEND_API_KEY is unset; every
@@ -877,6 +878,10 @@ const createOrder = async (req, res, next) => {
             coupon_code,
             gift_card_code,
             gift_card_amount,
+            // Device location sent for website dine-in (no table QR): the server
+            // checks it against the restaurant radius; a scanned QR skips it.
+            customer_lat,
+            customer_lng,
             // Add-on items to an existing dine-in order (from the WhatsApp "Add Items" button)
             add_to_order: rawAddToOrder,
           } = req.body;
@@ -1039,12 +1044,15 @@ const createOrder = async (req, res, next) => {
       }
     }
 
-    // A guest's QR must point at a real table. A token, when the card carries
-    // one, is authoritative: it fixes the table number and must not be expired.
-    // Cards printed before tokens existed still work through ?table=N alone.
-    // Either way the row carries the waiter, so no second lookup is needed.
+    // A table QR must point at a real table. A token, when the card carries
+    // one, is authoritative: it fixes the table number, must not be expired,
+    // and proves the guest is seated here (so it also unlocks dine-in without
+    // a location check). Cards printed before tokens existed still work
+    // through ?table=N alone. Either way the row carries the waiter, so no
+    // second lookup is needed.
     let tableWaiterId = null;
-    if (isGuest && needsTable) {
+    let qrTableVerified = false;
+    if ((isGuest || isCustomerRole) && needsTable) {
       const token = String(table_token || '').trim();
       if (token) {
         const tokenTable = await prisma.restaurantTable.findFirst({
@@ -1076,6 +1084,7 @@ const createOrder = async (req, res, next) => {
         resolvedTableNum = tokenTable.table_number;
         table_number = String(tokenTable.table_number);
         tableWaiterId = tokenTable.waiter_id || null;
+        qrTableVerified = true;
       } else {
         // Legacy ?table=N link — same single lookup proves the table and its waiter.
         const tableRow = resolvedTableNum
@@ -1186,16 +1195,46 @@ const createOrder = async (req, res, next) => {
       }
     }
 
-    // Cash on delivery is allowed for takeaway and delivery alike. A delivery
-    // order paid by Card/UPI stays prepaid: it is not shown to the kitchen until
-    // Razorpay confirms the payment. Such a fresh order with an amount to pay is
-    // parked in `awaiting_payment` and promoted to `pending` by
-    // services/orderPlacement.js from /payments/verify or the webhook. (This
-    // sits after the add-on merge above, which already returned for a merge.)
+    // ── Dine-in from the website requires being at the restaurant ─────────
+    // A scanned table QR (verified token above) proves the guest is seated
+    // here and skips the location check. Without a QR, a customer ordering
+    // dine-in from the website menu must share their device location and be
+    // within the restaurant radius; otherwise they are told to scan the table
+    // QR instead. Staff (POS) are never gated.
+    if (isDineIn && (isGuest || isCustomerRole) && !qrTableVerified) {
+      const lat = Number(customer_lat);
+      const lng = Number(customer_lng);
+      const hasCoords = Number.isFinite(lat) && Number.isFinite(lng)
+        && Math.abs(lat) <= 90 && Math.abs(lng) <= 180
+        && !(lat === 0 && lng === 0);
+      if (!hasCoords) {
+        return res.status(403).json({
+          success: false,
+          code: 'DINE_IN_LOCATION_REQUIRED',
+          message: 'Dine-in orders from the website are only available when you are at the restaurant. Please allow location access and try again, or scan the QR code on your table to order.',
+        });
+      }
+      const distanceKm = haversineKm(lat, lng, restaurant.lat, restaurant.lng);
+      if (distanceKm > DINE_IN_RADIUS_KM) {
+        return res.status(403).json({
+          success: false,
+          code: 'DINE_IN_OUTSIDE_LOCATION',
+          message: `Dine-in orders from the website can only be placed when you are at the restaurant — you appear to be about ${Math.max(1, Math.round(distanceKm * 1000))} m away. Please scan the QR code on your table to order, or choose Take Away / Delivery.`,
+        });
+      }
+    }
+
+    // Cash is collected at the counter / on delivery. Take away and delivery
+    // paid by Card/UPI are prepaid: the order waits in `awaiting_payment` and
+    // is not shown to the kitchen until Razorpay confirms the payment
+    // (services/orderPlacement.js promotes it from /payments/verify or the
+    // webhook). Closing the payment window without paying leaves the order
+    // unplaced. (This sits after the add-on merge above, which already returned
+    // for a merge.)
     const requestedPaymentMethod = String(payment_method || '').trim().toLowerCase();
     const isCashOrder = requestedPaymentMethod === 'cash' || (!requestedPaymentMethod && !isDelivery);
-    const needsOnlinePayment = isDelivery && total > 0 && !isCashOrder;
-    if (isDelivery) initialStatus = needsOnlinePayment ? 'awaiting_payment' : 'pending';
+    const needsOnlinePayment = (isDelivery || isTakeaway) && total > 0 && !isCashOrder;
+    if (isDelivery || isTakeaway) initialStatus = needsOnlinePayment ? 'awaiting_payment' : 'pending';
 
     // ── Order + items + coupon claim + gift-card debit + reward spend ────────
     // One transaction: if the coupon was already used, the gift card balance
@@ -1260,9 +1299,9 @@ const createOrder = async (req, res, next) => {
           orderId: created.id,
         });
 
-        // Prepaid delivery orders only count toward rewards once the gateway
-        // confirms payment (services/orderPlacement.js promotes them), so an
-        // abandoned payment screen cannot mint reward coupons.
+        // Prepaid take away / delivery orders only count toward rewards once the
+        // gateway confirms payment (services/orderPlacement.js promotes them), so
+        // an abandoned payment screen cannot mint reward coupons.
         if (customerAccountId && !needsOnlinePayment) {
           await recordOrderSpend(tx, { userId: customerAccountId, amount: total, orderId: created.id });
         }
@@ -1278,9 +1317,10 @@ const createOrder = async (req, res, next) => {
       throw err;
     }
 
-    // A delivery order waits in `awaiting_payment`: stock, kitchen alerts and
-    // the lead note are only touched once payment is verified (see
-    // services/orderPlacement.js). Return the row so checkout can open Razorpay.
+    // A prepaid take away / delivery order waits in `awaiting_payment`: stock,
+    // kitchen alerts and the lead note are only touched once payment is verified
+    // (see services/orderPlacement.js). Return the row so checkout can open
+    // Razorpay. If the customer does not pay, the order stays unplaced.
     if (needsOnlinePayment) {
       return res.status(201).json({
         success: true,

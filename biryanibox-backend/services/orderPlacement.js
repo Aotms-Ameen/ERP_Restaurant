@@ -1,7 +1,8 @@
-// Delivering an order is gated on payment: createOrder parks a fresh delivery
-// order in `awaiting_payment` without touching stock, the kitchen or the
-// customer's WhatsApp. Once Razorpay confirms the money, the order is promoted
-// to `pending` here so it enters the kitchen queue exactly like a normal order.
+// Delivering an order is gated on payment: createOrder parks a fresh takeaway
+// (pickup) or delivery order paid by Card/UPI in `awaiting_payment` without
+// touching stock, the kitchen or the customer's WhatsApp. Once Razorpay
+// confirms the money, the order is promoted to `pending` here so it enters the
+// kitchen queue exactly like a normal order.
 
 const prisma = require('../config/prisma');
 const { notify, notifyMany } = require('../utils/notify');
@@ -10,9 +11,10 @@ const { ensureDeliveryRecord, notifyRidersNewDelivery } = require('./deliveryRec
 const { recordOrderSpend } = require('./orderDiscounts');
 
 /**
- * Promote a paid delivery order from `awaiting_payment` to `pending` and hand
- * it to the kitchen. Idempotent: only the call that flips the status does the
- * work, so /payments/verify and the Razorpay webhook can both race safely.
+ * Promote a paid prepaid (takeaway/pickup or delivery) order from
+ * `awaiting_payment` to `pending` and hand it to the kitchen. Idempotent: only
+ * the call that flips the status does the work, so /payments/verify and the
+ * Razorpay webhook can both race safely.
  */
 const promotePaidDeliveryOrder = async (orderId) => {
   if (!orderId) return { promoted: false, reason: 'no-order' };
@@ -40,7 +42,9 @@ const promotePaidDeliveryOrder = async (orderId) => {
   const items = order.items || [];
   const itemsSummary = items.map((item) => `${item.name} ×${item.quantity}`).join(', ');
   const finalOrderType = order.order_type || 'delivery';
-  const whereLabel = finalOrderType;
+  const isDelivery = /^delivery$/i.test(String(finalOrderType).trim());
+  const isPickup = /^(pickup|takeaway|take-away|take_away)$/i.test(String(finalOrderType).trim());
+  const whereLabel = isPickup ? 'pickup' : finalOrderType;
 
   // Deduct ingredient stock — the mirror of what createOrder does for orders
   // that did not wait on a payment.
@@ -106,22 +110,23 @@ const promotePaidDeliveryOrder = async (orderId) => {
       if (!hasTables) {
         await notify({
           user_id: waiter.id, type: 'new_order',
-          title: '🚗 New Delivery Order',
-          message: `Order #${order.order_number} — delivery. Total: ₹${order.total}`,
+          title: isPickup ? '📦 New Pickup Order' : '🚗 New Delivery Order',
+          message: `Order #${order.order_number} — ${whereLabel} (paid online). Total: ₹${order.total}`,
         });
       }
     }
   })();
 
-  // Delivery row + rider alert: the paid order opens to riders right away.
-  const notifyRiders = (async () => {
+  // Delivery row + rider alert: only delivery orders go to riders, and the paid
+  // order opens to them right away. Pickup orders stay with the counter.
+  const notifyRiders = isDelivery ? (async () => {
     try {
       const deliveryRecord = await ensureDeliveryRecord(order);
       await notifyRidersNewDelivery(order, deliveryRecord);
     } catch (err) {
       console.error('[OrderPlacement] The delivery record was not created:', err?.message || err);
     }
-  })();
+  })() : Promise.resolve();
 
   await Promise.all([bumpCustomer, recordRewardSpend, notifyStaff, notifyWaiter4, notifyRiders]);
 

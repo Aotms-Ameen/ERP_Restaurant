@@ -15,6 +15,13 @@ const restaurant = {
   lng: parseCoord(process.env.RESTAURANT_LNG, 80.6356),
 };
 
+// Dine-in ordered from the website (no table QR) is accepted only when the
+// customer's device location is within this radius of the restaurant.
+const DINE_IN_RADIUS_KM = (() => {
+  const num = Number(process.env.DINE_IN_RADIUS_KM);
+  return Number.isFinite(num) && num > 0 ? num : 0.25;
+})();
+
 // How long a delivery request stays open to riders before it auto-expires.
 const REQUEST_TTL_SECONDS = (() => {
   const num = Number(process.env.DELIVERY_REQUEST_TTL_SECONDS);
@@ -56,6 +63,7 @@ const paymentSummary = (order) => {
 
 module.exports = {
   restaurant,
+  DINE_IN_RADIUS_KM,
   REQUEST_TTL_SECONDS,
   requestExpiry,
   haversineKm,

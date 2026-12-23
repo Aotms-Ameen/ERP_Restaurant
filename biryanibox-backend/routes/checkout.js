@@ -9,6 +9,7 @@ const { protect } = require('../middleware/auth');
 const { normalizeSpiceWord, cleanInstructions } = require('../utils/spice');
 const { ensureDeliveryRecord, notifyRidersNewDelivery } = require('../services/deliveryRecord');
 const { resolveOrderDiscounts, consumeDiscounts, recordOrderSpend } = require('../services/orderDiscounts');
+const { restaurant, haversineKm, DINE_IN_RADIUS_KM } = require('../utils/restaurant');
 
 // The old Mongoose Order schema generated this in a pre('save') hook; Prisma has no hooks.
 const nextOrderNumber = () => 'BOX-' + Date.now();
@@ -98,11 +99,39 @@ router.post('/', protect, async (req, res, next) => {
       special_instructions,// free-text request typed at checkout
       // Reward coupon code — the discount is priced server-side, never sent by the client
       coupon_code,
+      // Device location sent for website dine-in — checked against the restaurant radius
+      customer_lat,
+      customer_lng,
     } = req.body;
 
     // Validate delivery address
     if (order_type === 'delivery' && !delivery_address) {
       return res.status(400).json({ success: false, message: 'Delivery address is required for delivery orders.' });
+    }
+
+    // ── Dine-in from the website requires being at the restaurant ─────────
+    const isDineInOrder = /^dine-?in$/i.test(String(order_type || '').trim() || 'dine-in');
+    if (isDineInOrder && req.user.role === 'customer') {
+      const lat = Number(customer_lat);
+      const lng = Number(customer_lng);
+      const hasCoords = Number.isFinite(lat) && Number.isFinite(lng)
+        && Math.abs(lat) <= 90 && Math.abs(lng) <= 180
+        && !(lat === 0 && lng === 0);
+      if (!hasCoords) {
+        return res.status(403).json({
+          success: false,
+          code: 'DINE_IN_LOCATION_REQUIRED',
+          message: 'Dine-in orders from the website are only available when you are at the restaurant. Please allow location access and try again, or scan the QR code on your table to order.',
+        });
+      }
+      const distanceKm = haversineKm(lat, lng, restaurant.lat, restaurant.lng);
+      if (distanceKm > DINE_IN_RADIUS_KM) {
+        return res.status(403).json({
+          success: false,
+          code: 'DINE_IN_OUTSIDE_LOCATION',
+          message: `Dine-in orders from the website can only be placed when you are at the restaurant — you appear to be about ${Math.max(1, Math.round(distanceKm * 1000))} m away. Please scan the QR code on your table to order, or choose Take Away / Delivery.`,
+        });
+      }
     }
 
     const cartItems = await loadCart(req.user.id);
@@ -160,16 +189,17 @@ router.post('/', protect, async (req, res, next) => {
     // ── 5. Final total ─────────────────────────────────────────────────────
     const finalTotal = +Math.max(0, subtotal - giftCardUsed - couponDiscount + deliveryFee).toFixed(2);
 
-    // Cash on delivery is allowed for takeaway and delivery alike. A delivery
-    // order paid by Card/UPI stays prepaid: the order waits in `awaiting_payment`
-    // until the gateway confirms it, and payments/verify then calls
-    // promotePaidDeliveryOrder, which deducts stock, notifies the kitchen and
-    // records the booking — only then is the order actually placed. A Cash on
-    // delivery order is placed immediately like any counter order.
+    // Cash at the counter / on delivery is allowed for takeaway and delivery
+    // alike. A takeaway or delivery order paid by Card/UPI stays prepaid: the
+    // order waits in `awaiting_payment` until the gateway confirms it, and
+    // payments/verify then calls promotePaidDeliveryOrder, which deducts stock,
+    // notifies the kitchen and records the booking — only then is the order
+    // actually placed. A cash order is placed immediately like any counter order.
     const isDeliveryOrder = order_type === 'delivery';
+    const isTakeawayOrder = /^(pickup|takeaway|take-away|take_away)$/i.test(String(order_type || '').trim());
     const requestedMethod = String(payment_method || '').trim().toLowerCase() || 'cash';
     const isCashOrder = requestedMethod === 'cash';
-    const deliveryNeedsPayment = isDeliveryOrder && finalTotal > 0 && !isCashOrder;
+    const prepayNeeded = (isDeliveryOrder || isTakeawayOrder) && finalTotal > 0 && !isCashOrder;
 
     // ── 6. Stock check ─────────────────────────────────────────────────────
     for (const ci of cartItems) {
@@ -195,10 +225,10 @@ router.post('/', protect, async (req, res, next) => {
     // and ingredients are all Prisma models now, so they share one transaction.
     // Gift cards and loyalty transactions stay outside it because they are still
     // Mongoose and cannot enlist.
-    // A delivery order is only placed after its online payment is confirmed, so
-    // stock, loyalty points and the order_count bump happen in
+    // A prepaid takeaway/delivery order is only placed after its online payment
+    // is confirmed, so stock, loyalty points and the order_count bump happen in
     // promotePaidDeliveryOrder when /api/payments/verify succeeds.
-    const points = deliveryNeedsPayment ? 0 : Math.floor(finalTotal);
+    const points = prepayNeeded ? 0 : Math.floor(finalTotal);
 
     let order;
     try {
@@ -227,7 +257,7 @@ router.post('/', protect, async (req, res, next) => {
             total:              finalTotal,               // ← CORRECT final amount
             coupon_code:        couponDiscount > 0 ? discounts.couponCode : null,
             gift_card_code:     giftCardUsed > 0 ? discounts.giftCardCode : null,
-            status:             deliveryNeedsPayment ? 'awaiting_payment' : 'pending',
+            status:             prepayNeeded ? 'awaiting_payment' : 'pending',
             order_type:         order_type || 'dine-in',
             payment_method:     finalPaymentMethod,
             // Cash (counter or on delivery) is collected by staff/rider;
@@ -258,9 +288,9 @@ router.post('/', protect, async (req, res, next) => {
 
         // ── Deduct ingredient stock ─────────────────────────────────────────
         // Inside the transaction: Mongo used a separate $inc, so a failure could
-        // save the order without ever touching stock. A prepaid delivery order
-        // deducts stock when its payment is confirmed instead.
-        if (!deliveryNeedsPayment) {
+        // save the order without ever touching stock. A prepaid takeaway/delivery
+        // order deducts stock when its payment is confirmed instead.
+        if (!prepayNeeded) {
           for (const ci of cartItems) {
             const recipes = await tx.menuRecipe.findMany({ where: { menu_item_id: ci.menuItem.id } });
             for (const r of recipes) {
@@ -293,9 +323,9 @@ router.post('/', protect, async (req, res, next) => {
           orderId: created.id,
         });
 
-        // Reward spend toward the ₹1000 milestone. A prepaid delivery order is
-        // booked once payment is confirmed (promotePaidDeliveryOrder).
-        if (req.user.role === 'customer' && !deliveryNeedsPayment) {
+        // Reward spend toward the ₹1000 milestone. A prepaid takeaway/delivery
+        // order is booked once payment is confirmed (promotePaidDeliveryOrder).
+        if (req.user.role === 'customer' && !prepayNeeded) {
           await recordOrderSpend(tx, { userId: req.user.id, amount: finalTotal, orderId: created.id });
         }
 
@@ -327,10 +357,10 @@ router.post('/', protect, async (req, res, next) => {
     // ── 12. Delivery record ────────────────────────────────────────────────
     // A cash-on-delivery delivery order is placed right away, so its delivery
     // row and the rider alert go out now — it lists in every rider's Available
-    // tab immediately. Prepaid orders get theirs when payment is verified
-    // (services/orderPlacement.js).
+    // tab immediately. Prepaid delivery orders get theirs when payment is
+    // verified (services/orderPlacement.js).
     let deliveryRecord = null;
-    if (isDeliveryOrder && !deliveryNeedsPayment) {
+    if (isDeliveryOrder && !prepayNeeded) {
       try {
         deliveryRecord = await ensureDeliveryRecord(order);
       } catch (err) {
@@ -344,10 +374,10 @@ router.post('/', protect, async (req, res, next) => {
       data: {
         order:                 withId(order),
         delivery:              deliveryRecord ? withId(deliveryRecord) : null,
-        message:               deliveryNeedsPayment
+        message:               prepayNeeded
                                  ? 'Order reserved — complete payment to confirm it'
                                  : 'Order placed successfully',
-        awaiting_payment:      deliveryNeedsPayment,
+        awaiting_payment:      prepayNeeded,
         loyalty_points_earned: points,
         delivery_fee:          deliveryFee,
         // Discount summary for frontend confirmation screen

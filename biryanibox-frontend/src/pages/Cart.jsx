@@ -815,7 +815,7 @@ const OrderSuccessBanner = ({ orderNum, orderType = 'dinein', knockBell = true, 
     {awaitingPayment ? (
       <>
         <h2 className="text-2xl font-black text-white">Complete Payment to Place Your Order</h2>
-        <p className="text-white/60">Your delivery order <span className="text-primary font-black">#{orderNum}</span> is reserved. It will be sent to the kitchen only after your payment is confirmed.</p>
+        <p className="text-white/60">Your {orderType === 'delivery' ? 'delivery' : 'take away'} order <span className="text-primary font-black">#{orderNum}</span> is reserved. It will be sent to the kitchen only after your payment is confirmed.</p>
       </>
     ) : (
       <>
@@ -858,7 +858,7 @@ const OrderSuccessBanner = ({ orderNum, orderType = 'dinein', knockBell = true, 
           )}
         </p>
         <p className="text-[11px] font-medium text-white/60 leading-relaxed">
-          {payment.message || 'Complete the payment to settle this order, or pay at the counter.'}
+          {payment.message || 'Complete the payment to place this order.'}
         </p>
         <button onClick={onPay} disabled={paying}
           className="w-full py-2.5 rounded-xl bg-primary text-white text-[10px] font-black uppercase tracking-widest hover:bg-primary-hover transition-all disabled:opacity-60">
@@ -868,7 +868,7 @@ const OrderSuccessBanner = ({ orderNum, orderType = 'dinein', knockBell = true, 
     ))}
 
     {/* Only the two next steps: add more items to this table's bill, or track it.
-        Hidden while a delivery payment is pending — the order is not placed yet. */}
+        Hidden while a prepaid payment is pending — the order is not placed yet. */}
     {!awaitingPayment && (
       <div className="flex gap-3 justify-center mt-4 flex-wrap">
         <button onClick={onAddItems} className="px-8 py-3 whitespace-nowrap bg-white/5 border border-white/10 text-white font-black text-xs uppercase tracking-widest rounded-full hover:bg-white/10 transition-all flex items-center gap-1.5">
@@ -917,6 +917,10 @@ const Cart = () => {
   const [locating,      setLocating]      = useState(false);
   const [locationError, setLocationError] = useState('');
   const [locCoords,     setLocCoords]     = useState(null); // { lat, lng } | null
+  // Dine-in from the website (no table QR) is accepted only near the restaurant:
+  // the device location is captured before placing and checked on the server.
+  const [dineInCoords,  setDineInCoords]  = useState(null); // { lat, lng } | null
+  const [dineInLocating, setDineInLocating] = useState(false);
 
   // Contact form shown before the order is sent to the kitchen
   const [showContact,   setShowContact]   = useState(false);
@@ -1009,6 +1013,8 @@ const Cart = () => {
   const [paying,           setPaying]           = useState(false);
   const [placedPayment,    setPlacedPayment]    = useState(null); // { status, method, amount, message }
   const [placedPaymentMethod, setPlacedPaymentMethod] = useState(''); // 'cash' | 'card' | 'upi'
+  // True when the server parked the order in awaiting_payment (prepaid order).
+  const [placedAwaitingPayment, setPlacedAwaitingPayment] = useState(false);
   // Cancelled order handed straight to the tracker so it opens in its cancelled
   // state instead of flashing the pending steps while the first poll answers.
   const [cancelledSeed,    setCancelledSeed]    = useState(null);
@@ -1172,6 +1178,7 @@ const Cart = () => {
     setOrderMode(next);
     setSavedOrderMode(next);
     setOrderError('');
+    setDineInCoords(null);
     if (next === 'dinein' && !selectedTable) {
       const savedTable = getSavedLandingTable();
       if (savedTable) setSelectedTable(savedTable);
@@ -1309,6 +1316,25 @@ const Cart = () => {
     }
   };
 
+  // Asks the browser for the device location. Only used for dine-in ordered
+  // from the website menu — a scanned table QR never needs it.
+  const requestDineInLocation = () => new Promise((resolve, reject) => {
+    if (!navigator.geolocation) {
+      reject(new Error('Location is not available in this browser. Please scan the QR code on your table to order.'));
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      (pos) => resolve({ lat: pos.coords.latitude, lng: pos.coords.longitude }),
+      (err) => {
+        const message = err?.code === 1
+          ? 'Location access is required to place a dine-in order from the website. Please allow location access and try again, or scan the QR code on your table to order.'
+          : 'Could not determine your location. Please try again, or scan the QR code on your table to order.';
+        reject(new Error(message));
+      },
+      { enableHighAccuracy: true, timeout: 12000, maximumAge: 60000 },
+    );
+  });
+
   // ── Contact details — name + phone required, email optional ────────────────
   // Shown right before the order is sent to the kitchen and saved with it.
   const openContactForm = async () => {
@@ -1320,6 +1346,23 @@ const Cart = () => {
 
     // A table QR fixes the table; otherwise the guest picks one.
     if (orderMode === 'dinein' && !selectedTable) { setOrderError('Please select your table to continue.'); return; }
+
+    // Dine-in from the website (no table QR) is only for guests at the
+    // restaurant — capture the device location so the server can verify it.
+    // A scanned table QR skips this check.
+    if (orderMode === 'dinein' && !qrSession && !activeAddToOrder) {
+      setDineInLocating(true);
+      try {
+        const coords = await requestDineInLocation();
+        setDineInCoords(coords);
+      } catch (err) {
+        setDineInCoords(null);
+        setOrderError(err?.message || 'Dine-in from the website is only available when you are at the restaurant. Please scan the QR code on your table to order.');
+        return;
+      } finally {
+        setDineInLocating(false);
+      }
+    }
 
     // Validate address for delivery (an add-on reuses the existing order's address)
     if (orderMode === 'delivery' && !deliveryAddr.trim() && !activeAddToOrder) { setOrderError('Delivery address is required for home delivery.'); return; }
@@ -1386,10 +1429,12 @@ const Cart = () => {
 
   // Card / UPI is collected AFTER the order row exists, so closing the Razorpay
   // modal never loses the order — the banner keeps a retry until it is paid.
-  const runPayment = async (orderId, { orderNumber, contact } = {}) => {
+  // For take away and delivery a card/UPI payment is mandatory: the order sits
+  // in awaiting_payment and only reaches the kitchen once payment is confirmed.
+  const runPayment = async (orderId, { orderNumber, contact, method: methodOverride } = {}) => {
     if (!orderId) return;
-    const mandatoryPrepay = orderMode === 'delivery' || placedOrderType === 'delivery';
-    const method = paymentMethod || 'card';
+    const mandatoryPrepay = ['delivery', 'pickup'].includes(orderMode) || ['delivery', 'pickup'].includes(placedOrderType);
+    const method = methodOverride || placedPaymentMethod || paymentMethod || 'card';
     let chargeAmount = null; // rupees — always the server's amount, never a client estimate
     let payMode = null;      // 'test' | 'live' — surfaced so a test charge is never a surprise
     setPaying(true);
@@ -1416,7 +1461,7 @@ const Cart = () => {
           amount: chargeAmount,
           mode: payMode,
           message: mandatoryPrepay
-            ? 'Payment was not completed. Your delivery order is not placed yet — complete payment to send it to the kitchen.'
+            ? 'Payment was not completed. Your order is not placed yet — complete payment to send it to the kitchen.'
             : 'Payment was not completed. You can pay now, or settle at the counter.',
         });
         return;
@@ -1442,7 +1487,7 @@ const Cart = () => {
         amount: chargeAmount,
         mode: payMode,
         message: err?.message || (mandatoryPrepay
-          ? 'Payment could not be completed. Your delivery order is not placed yet — please try again.'
+          ? 'Payment could not be completed. Your order is not placed yet — please try again.'
           : 'Payment could not be completed. Please try again.'),
       });
     } finally {
@@ -1453,6 +1498,7 @@ const Cart = () => {
   const placeOrder = async (contact = {}) => {
     setPlacing(true);
     setPlacedPayment(null);
+    setPlacedAwaitingPayment(false);
     const wasAddOn = !!activeAddToOrder;
     try {
       const snapshot = cart.map(i => ({ name: i.name, quantity: i.quantity, unit_price: i.price }));
@@ -1470,6 +1516,12 @@ const Cart = () => {
         table_number:    tableForOrder,
         // Checked server-side against qr_token; a stale card is refused there.
         table_token:     orderMode === 'dinein' ? (tableToken || undefined) : undefined,
+        // Dine-in from the website (no table QR): the server checks this
+        // location against the restaurant radius before accepting the order.
+        ...(orderMode === 'dinein' && !qrSession && !activeAddToOrder && dineInCoords ? {
+          customer_lat: dineInCoords.lat,
+          customer_lng: dineInCoords.lng,
+        } : {}),
         // Add-on from WhatsApp: the server merges these lines into the existing order.
         ...(activeAddToOrder ? { add_to_order: activeAddToOrder.orderId } : {}),
         customer_id:     isGuest ? undefined : (user?._id || user?.id),
@@ -1524,6 +1576,7 @@ const Cart = () => {
       setPlacedOrderId(orderId);
       setPlacedOrderType(orderMode);
       setPlacedPaymentMethod(paymentMethod || '');
+      setPlacedAwaitingPayment(Boolean(res.data?.awaiting_payment));
       setPlacedKnockBell(knockBell);
       setPlacedCreatedAt(createdIso);
       setPlacedEtaMinutes(Number.isFinite(etaFromApi) && etaFromApi > 0 ? etaFromApi : null);
@@ -1551,12 +1604,13 @@ const Cart = () => {
       setShowSuccess(true);
 
       // Card / UPI opens the gateway right away. Cash (at the counter or on
-      // delivery) has nothing to collect online. A delivery order paid by
-      // Card/UPI stays awaiting_payment until the gateway confirms, and only
-      // then does it reach the kitchen. An add-on rides on the existing
+      // delivery) has nothing to collect online. A takeaway or delivery order
+      // paid by Card/UPI stays awaiting_payment until the gateway confirms,
+      // and only then does it reach the kitchen — if the payment is not
+      // completed, the order is not placed. An add-on rides on the existing
       // order's bill, so nothing is charged here.
       if (orderId && needsPayment && !wasAddOn && paymentMethod && paymentMethod !== 'cash') {
-        await runPayment(orderId, { orderNumber: orderNum, contact });
+        await runPayment(orderId, { orderNumber: orderNum, contact, method: paymentMethod });
       }
     } catch (err) {
       // The menu changed underneath a persisted cart. Drop the dead lines and ask
@@ -1576,6 +1630,10 @@ const Cart = () => {
           err.message
           || 'This table already has an order in progress. Please complete the current bill before placing a new order.'
         );
+      } else if (err?.code === 'DINE_IN_LOCATION_REQUIRED' || err?.code === 'DINE_IN_OUTSIDE_LOCATION') {
+        // Website dine-in is only accepted at the restaurant — a table QR skips this.
+        setDineInCoords(null);
+        setOrderError(err.message || 'Dine-in from the website is only available when you are at the restaurant. Please scan the QR code on your table to order.');
       } else if (err?.code && (err.code.startsWith('COUPON_') || err.code.startsWith('GIFT_CARD_') || err.code.startsWith('DISCOUNT_'))) {
         // The server rejected the code (expired, already used, wrong amount…):
         // say why and drop the stale code so the next attempt is clean.
@@ -1598,9 +1656,10 @@ const Cart = () => {
     setPlacedOrderId(null); setPlacedOrderNum(''); setPlacedItemsSnap([]); setPlacedTotal(0);
     setNewCoupon(null); setShowTracker(false); setShowSuccess(false);
     setPlacedOrderType('dinein'); setPlacedKnockBell(true); setPickupExtraItems('');
-    setPlacedPaymentMethod('');
+    setPlacedPaymentMethod(''); setPlacedAwaitingPayment(false);
     setPlacedCreatedAt(null); setPlacedEtaMinutes(null); setPlacedDistanceKm(null);
     setPlacedPayment(null); setPaying(false);
+    setDineInCoords(null);
     setCancelledSeed(null);
     setChangeNotice('');
   };
@@ -1701,14 +1760,18 @@ const Cart = () => {
     );
   }
 
-  // Show success banner immediately after placing order. For delivery paid by
-  // Card/UPI the order is only reserved until the prepaid Razorpay payment
-  // succeeds, so the banner waits for payment before calling it placed. Cash
-  // on delivery has nothing to pay online — it is placed straight away.
+  // Show success banner immediately after placing order. For take away and
+  // delivery paid by Card/UPI the order is only reserved until the prepaid
+  // Razorpay payment succeeds, so the banner waits for payment before calling
+  // it placed — if the payment is not completed, the order is not placed. Cash
+  // (at the counter / on delivery) has nothing to pay online — it is placed
+  // straight away.
   if (showSuccess && placedOrderNum) {
-    const awaitingDeliveryPayment = placedOrderType === 'delivery'
+    const prepayType = placedOrderType === 'delivery' || placedOrderType === 'pickup';
+    const awaitingPrepay = prepayType
       && placedPaymentMethod !== 'cash'
-      && placedPayment?.status !== 'paid';
+      && placedPayment?.status !== 'paid'
+      && (placedAwaitingPayment || placedPaymentMethod === 'card' || placedPaymentMethod === 'upi');
     return (
       <div className="cart-page min-h-screen flex items-center justify-center p-6">
         <div className="max-w-md w-full">
@@ -1716,7 +1779,7 @@ const Cart = () => {
             orderNum={placedOrderNum}
             orderType={placedOrderType}
             knockBell={placedKnockBell}
-            awaitingPayment={awaitingDeliveryPayment}
+            awaitingPayment={awaitingPrepay}
             order={{
               _id: placedOrderId,
               order_number: placedOrderNum,
@@ -1724,20 +1787,20 @@ const Cart = () => {
               order_type: placedOrderType === 'dinein' ? 'dine-in' : placedOrderType,
               estimated_cooking_minutes: placedEtaMinutes,
               distance_km: placedDistanceKm,
-              status: awaitingDeliveryPayment ? 'awaiting_payment' : 'pending',
+              status: awaitingPrepay ? 'awaiting_payment' : 'pending',
               payment_status: placedPayment?.status === 'paid' ? 'paid' : (placedPayment ? 'unpaid' : 'cod'),
             }}
             onTrack={() => { setShowSuccess(false); setShowTracker(true); }}
             onAddItems={handleAddItems}
             onOrderChanged={handleOrderChanged}
-            payment={placedPayment || (awaitingDeliveryPayment ? {
+            payment={placedPayment || (awaitingPrepay ? {
               status: 'pending',
-              method: ['card', 'upi'].includes(paymentMethod) ? paymentMethod : 'card',
+              method: ['card', 'upi'].includes(placedPaymentMethod || paymentMethod) ? (placedPaymentMethod || paymentMethod) : 'card',
               amount: placedTotal,
               message: 'Complete the payment to place your order and send it to the kitchen.',
             } : null)}
             paying={paying}
-            onPay={() => runPayment(placedOrderId, { orderNumber: placedOrderNum })}
+            onPay={() => runPayment(placedOrderId, { orderNumber: placedOrderNum, method: placedPaymentMethod || paymentMethod || 'card' })}
           />
         </div>
       </div>
@@ -2186,7 +2249,7 @@ const Cart = () => {
                     {!tablesLoading && !tablesError && floorTables.length > 0 && !selectedTable && (
                       <p className="text-[10px] text-yellow-400 font-bold">⚠ Select your table to continue</p>
                     )}
-                    <p className="text-[10px] text-text-muted">Your order is served at the table — pay after your meal.</p>
+                    <p className="text-[10px] text-text-muted">Dine-in from the website is available only when you are at the restaurant — we check your location when you place the order. Otherwise scan the QR code on your table to order. Your order is served at the table — pay after your meal.</p>
                   </div>
                 )}
 
@@ -2197,7 +2260,7 @@ const Cart = () => {
                       <Package size={14} className="text-primary" />
                       <p className="text-xs font-black text-primary uppercase tracking-widest">Take Away</p>
                     </div>
-                    <p className="text-xs text-text-muted">Your order will be ready at the counter. Show this order number when you arrive.</p>
+                    <p className="text-xs text-text-muted">Your order will be ready at the counter. Show this order number when you arrive. Card/UPI orders are prepaid online and placed only after payment is confirmed — cash orders are paid at the counter.</p>
                     <input id="cart-pickup-notes" name="pickup_notes" aria-label="Pickup instructions" value={deliveryNotes} onChange={e => setDeliveryNotes(e.target.value)}
                       placeholder="Do you want any extra spoons or extra raita?"
                       className="w-full mt-3 bg-bg-main border border-white/10 px-3 py-2 rounded-xl text-white text-xs focus:outline-none focus:border-primary transition-all placeholder:text-text-muted/50" />
@@ -2361,7 +2424,7 @@ const Cart = () => {
               {/* Place order button */}
               <button
                 onClick={openContactForm}
-                disabled={placing || cart.length === 0 || (orderMode === 'dinein' && !selectedTable) || (orderMode === 'delivery' && !deliveryAddr.trim())}
+                disabled={placing || dineInLocating || cart.length === 0 || (orderMode === 'dinein' && !selectedTable) || (orderMode === 'delivery' && !deliveryAddr.trim())}
                 className="relative w-full py-5 rounded-2xl font-black text-sm uppercase tracking-widest overflow-hidden group disabled:opacity-60 disabled:cursor-not-allowed transition-all"
                 style={{ background: 'linear-gradient(135deg, #f59e0b 0%, #d97706 100%)', boxShadow: '0 4px 24px rgba(245,158,11,0.35)' }}
               >
@@ -2369,10 +2432,10 @@ const Cart = () => {
                 <span className="absolute inset-0 opacity-0 group-hover:opacity-100 transition-opacity duration-300"
                   style={{ background: 'linear-gradient(135deg, rgba(255,255,255,0.15) 0%, transparent 60%)' }} />
                 <span className="relative flex items-center justify-center gap-3 text-white">
-                  {placing ? (
+                  {placing || dineInLocating ? (
                     <>
                       <Loader size={18} className="animate-spin" />
-                      <span>Placing Order...</span>
+                      <span>{dineInLocating ? 'Checking your location...' : 'Placing Order...'}</span>
                     </>
                   ) : (
                     <>
@@ -2447,9 +2510,10 @@ const Cart = () => {
                 </label>
               </div>
 
-              {/* Payment — take away and delivery only. Both accept Cash on
-                  Delivery (paid at the counter or to the rider), Card or UPI
-                  via Razorpay; delivery Card/UPI is placed only after payment. */}
+              {/* Payment — take away and delivery only. Cash is paid at the
+                  counter (take away) or to the rider (delivery). Card/UPI opens
+                  Razorpay right away and the order is placed only after the
+                  payment is confirmed. */}
               {needsPayment && !activeAddToOrder && (
                 <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-3.5 space-y-3">
                   <p className="text-[10px] font-black uppercase tracking-widest text-text-muted flex items-center gap-2">
@@ -2477,11 +2541,9 @@ const Cart = () => {
                     {paymentMethod === 'cash'
                       ? (orderMode === 'delivery'
                           ? `Pay cash on delivery when your order arrives — our rider will collect ₹${grandTotal.toFixed(2)} at your door.`
-                          : 'Pay in cash at the counter when you collect your order.')
+                          : `Pay in cash at the counter when you collect your order — nothing to pay online — ₹${grandTotal.toFixed(2)}.`)
                       : paymentMethod === 'card' || paymentMethod === 'upi'
-                        ? (orderMode === 'delivery'
-                            ? `You will be taken to the secure Razorpay page to pay ₹${grandTotal.toFixed(2)} by ${PAYMENT_LABELS[paymentMethod] || paymentMethod}. Your order is sent to the kitchen only after payment is confirmed.`
-                            : `You will be taken to the secure Razorpay page to pay ₹${grandTotal.toFixed(2)} by ${PAYMENT_LABELS[paymentMethod] || paymentMethod} right after the order is placed.`)
+                        ? `You will be taken to the secure Razorpay page to pay ₹${grandTotal.toFixed(2)} by ${PAYMENT_LABELS[paymentMethod] || paymentMethod}. Your order is placed only after the payment is confirmed — if you do not complete the payment, the order is not placed.`
                         : 'Choose how you want to pay, then continue to payment.'}
                   </p>
                   {!paymentMethod && (

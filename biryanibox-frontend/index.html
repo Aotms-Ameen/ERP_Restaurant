@@ -75,16 +75,13 @@
       rel="stylesheet"
     />
     <!-- Leaflet is only needed on the few pages that render a map. Loaded
-         deferred so it never blocks first paint of the storefront. -->
+         deferred so it never blocks first paint of the storefront. The
+         stylesheet uses a plain link rather than an inline onload handler so
+         the page needs no 'unsafe-inline' script permission under CSP. -->
     <link
       rel="stylesheet"
       href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css"
-      media="print"
-      onload="this.onload=null;this.media='all'"
     />
-    <noscript>
-      <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css" />
-    </noscript>
     <script defer src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
   </head>
   <body>

@@ -6,6 +6,9 @@ const securityHeaders = (req, res, next) => {
   res.setHeader('X-Frame-Options', 'DENY');
   res.setHeader('Referrer-Policy', 'no-referrer');
   res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  // The API only returns JSON/files: nothing it serves may load scripts,
+  // frames or plugins. The SPA's own policy lives in vercel.json.
+  res.setHeader('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'; base-uri 'none'");
   // TLS terminates at Cloudflare/Render, so req.secure is only true behind the
   // proxy header; HSTS is still the right signal for the browser to send.
   if (req.secure || req.headers['x-forwarded-proto'] === 'https') {

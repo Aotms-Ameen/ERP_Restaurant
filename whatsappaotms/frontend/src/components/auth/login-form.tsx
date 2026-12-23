@@ -17,11 +17,14 @@ import {
   friendly,
   nextPath,
 } from "@/components/auth/form-bits";
+import { TermsModal } from "@/components/auth/terms-modal";
 import { invalidateWorkspaceRole } from "@/lib/api/workspace";
 import { createClient } from "@/lib/supabase/client";
 import { cn } from "@/lib/utils";
 
 type Mode = "password" | "email-code";
+
+const AGREEMENT_ERROR = "Please agree to the Terms & Conditions to continue.";
 
 function ModeButton({
   active,
@@ -73,6 +76,7 @@ export function LoginForm({
   const emailId = `${id}-email`;
   const passwordId = `${id}-password`;
   const codeId = `${id}-code`;
+  const termsId = `${id}-terms`;
 
   const [mode, setMode] = React.useState<Mode>("password");
   const [pending, setPending] = React.useState<
@@ -84,6 +88,8 @@ export function LoginForm({
   const [password, setPassword] = React.useState("");
   const [codeSent, setCodeSent] = React.useState(false);
   const [code, setCode] = React.useState("");
+  const [agreed, setAgreed] = React.useState(false);
+  const [termsOpen, setTermsOpen] = React.useState(false);
 
   // Sign-up is a second page, so the invitation has to ride along in its link:
   // an account created without it lands in a workspace of its own and can
@@ -95,6 +101,12 @@ export function LoginForm({
   function reset() {
     setError(null);
     setNotice(null);
+  }
+
+  /** Ticking the box (or agreeing in the dialog) clears the agreement error. */
+  function applyAgreed(next: boolean) {
+    setAgreed(next);
+    if (next && error === AGREEMENT_ERROR) setError(null);
   }
 
   function finish() {
@@ -119,6 +131,10 @@ export function LoginForm({
   async function signInWithPassword(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     reset();
+    if (!agreed) {
+      setError(AGREEMENT_ERROR);
+      return;
+    }
     setPending("password");
 
     const { error: signInError } = await createClient().auth.signInWithPassword(
@@ -139,6 +155,10 @@ export function LoginForm({
   async function requestCode(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     reset();
+    if (!agreed) {
+      setError(AGREEMENT_ERROR);
+      return;
+    }
     setPending("code");
 
     const address = email.trim();
@@ -167,6 +187,10 @@ export function LoginForm({
   async function verifyCode(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     reset();
+    if (!agreed) {
+      setError(AGREEMENT_ERROR);
+      return;
+    }
     setPending("verify");
 
     const { error: verifyError } = await createClient().auth.verifyOtp({
@@ -186,6 +210,10 @@ export function LoginForm({
 
   async function continueWithGoogle() {
     reset();
+    if (!agreed) {
+      setError(AGREEMENT_ERROR);
+      return;
+    }
     setPending("google");
 
     const redirectTo = `${window.location.origin}/auth/callback?next=${encodeURIComponent(
@@ -353,6 +381,28 @@ export function LoginForm({
           </span>
         </div>
 
+        <div className="flex items-start gap-2.5">
+          <input
+            checked={agreed}
+            className="mt-0.5 size-4 shrink-0 cursor-pointer rounded border-input accent-brand focus-visible:outline-none"
+            id={termsId}
+            onChange={(event) => applyAgreed(event.target.checked)}
+            type="checkbox"
+          />
+          <span className="text-xs leading-5 text-muted-foreground">
+            <label className="cursor-pointer select-none" htmlFor={termsId}>
+              I agree to the{" "}
+            </label>
+            <button
+              className="font-semibold text-brand underline-offset-4 transition-colors hover:text-brand/80 hover:underline focus-visible:underline focus-visible:outline-none"
+              onClick={() => setTermsOpen(true)}
+              type="button"
+            >
+              Terms &amp; Conditions
+            </button>
+          </span>
+        </div>
+
         <FormMessages error={error} notice={notice} />
 
         <button
@@ -410,6 +460,15 @@ export function LoginForm({
         Passwords need 8 or more characters with upper and lower case, a number
         and a symbol.
       </p>
+
+      <TermsModal
+        onAgree={() => {
+          applyAgreed(true);
+          setTermsOpen(false);
+        }}
+        onOpenChange={setTermsOpen}
+        open={termsOpen}
+      />
     </div>
   );
 }

@@ -32,10 +32,7 @@ const COLUMNS = [
   },
   {
     title: "Legal",
-    links: [
-      { label: "Privacy", href: site.links.privacy },
-      { label: "Terms", href: site.links.terms },
-    ],
+    links: [{ label: "Privacy", href: site.links.privacy }],
   },
 ];
 

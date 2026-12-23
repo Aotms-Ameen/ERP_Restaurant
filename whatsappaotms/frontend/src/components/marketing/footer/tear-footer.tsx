@@ -522,7 +522,6 @@ const DEFAULT_NEWSLETTER = {
 
 const DEFAULT_SIDES: IconLink[] = [
   { icon: "shield", label: "privacy", href: "/legal/privacy" },
-  { icon: "doc", label: "terms", href: "/legal/terms" },
 ];
 
 /** A 160px tile of transparent black/white noise, rasterised once per mount. */

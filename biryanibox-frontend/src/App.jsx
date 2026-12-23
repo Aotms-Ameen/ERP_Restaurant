@@ -11,9 +11,11 @@ import Catering          from './pages/Catering';
 import Reservations      from './pages/Reservations';
 import Contact           from './pages/Contact';
 import PrivacyPolicy     from './pages/PrivacyPolicy';
+import CookiePolicy      from './pages/CookiePolicy';
 import Terms             from './pages/Terms';
 import NotFound          from './pages/NotFound';
 import ProtectedRoute    from './components/ProtectedRoute';
+import CookieConsent     from './components/CookieConsent';
 
 // Staff screens, the profile hub, the games and the design reference are
 // downloaded only when their route is opened — a customer should not pay for
@@ -70,6 +72,8 @@ function App() {
           <Route path="/contact"      element={<Contact />} />
           <Route path="/privacy-policy" element={<PrivacyPolicy />} />
           <Route path="/privacy"      element={<Navigate to="/privacy-policy" replace />} />
+          <Route path="/cookie-policy" element={<CookiePolicy />} />
+          <Route path="/cookies"       element={<Navigate to="/cookie-policy" replace />} />
           <Route path="/terms"        element={<Terms />} />
           <Route path="/profile"      element={<ProfileHub />} />
           <Route path="/games"        element={<Games />} />
@@ -112,6 +116,7 @@ function App() {
           <Route path="*" element={<NotFound />} />
         </Routes>
       </Suspense>
+      <CookieConsent />
     </Router>
   );
 }

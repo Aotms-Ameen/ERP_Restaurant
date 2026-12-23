@@ -1,5 +1,6 @@
 import React from 'react';
 import { useNavigate } from 'react-router-dom';
+import { openConsentSettings } from '../../utils/consent';
 
 export default function LandingFooter({ onScrollToSection }) {
   const navigate = useNavigate();
@@ -56,6 +57,12 @@ export default function LandingFooter({ onScrollToSection }) {
             </button>
             <button type="button" onClick={() => navigate('/privacy-policy')}>
               Privacy Policy
+            </button>
+            <button type="button" onClick={() => navigate('/cookie-policy')}>
+              Cookie Policy
+            </button>
+            <button type="button" onClick={() => openConsentSettings()}>
+              Cookie Preferences
             </button>
           </div>
         </div>

@@ -1,0 +1,165 @@
+/* Cookie / storage consent banner. Self-contained so it renders the same on
+   the landing pages and inside the ERP dashboard without inherited styles. */
+
+.bb-consent {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  left: 16px;
+  z-index: 10000;
+  display: flex;
+  justify-content: flex-end;
+  pointer-events: none;
+}
+
+.bb-consent__card {
+  pointer-events: auto;
+  width: 100%;
+  max-width: 440px;
+  max-height: calc(100vh - 32px);
+  overflow-y: auto;
+  background: #fbf7ef;
+  color: #2b2118;
+  border: 1px solid rgba(43, 33, 24, 0.14);
+  border-radius: 16px;
+  box-shadow: 0 18px 48px rgba(43, 33, 24, 0.22);
+  padding: 20px 20px 18px;
+  font-family: 'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  font-size: 13.5px;
+  line-height: 1.5;
+}
+
+.bb-consent__title {
+  margin: 0 0 6px;
+  font-family: 'Playfair Display', Georgia, serif;
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.bb-consent__text {
+  margin: 0 0 12px;
+  color: #55463a;
+}
+
+.bb-consent__links {
+  margin: 0 0 14px;
+  font-size: 12.5px;
+  color: #55463a;
+}
+
+.bb-consent__links a {
+  color: #8a3b1c;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.bb-consent__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.bb-consent__btn {
+  appearance: none;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  padding: 9px 16px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.bb-consent__btn--primary {
+  background: #1f2a1c;
+  color: #fbf7ef;
+}
+
+.bb-consent__btn--primary:hover {
+  background: #31422c;
+}
+
+.bb-consent__btn--secondary {
+  background: transparent;
+  color: #2b2118;
+  border-color: rgba(43, 33, 24, 0.28);
+}
+
+.bb-consent__btn--secondary:hover {
+  border-color: rgba(43, 33, 24, 0.55);
+  background: rgba(43, 33, 24, 0.04);
+}
+
+.bb-consent__btn--ghost {
+  background: transparent;
+  color: #8a3b1c;
+  padding-left: 8px;
+  padding-right: 8px;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.bb-consent__row {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 10px 12px;
+  border: 1px solid rgba(43, 33, 24, 0.12);
+  border-radius: 12px;
+  margin-bottom: 8px;
+  background: rgba(255, 255, 255, 0.55);
+}
+
+.bb-consent__row input[type='checkbox'] {
+  margin-top: 3px;
+  width: 16px;
+  height: 16px;
+  accent-color: #31422c;
+  cursor: pointer;
+}
+
+.bb-consent__row input[type='checkbox']:disabled {
+  cursor: not-allowed;
+}
+
+.bb-consent__row-label {
+  display: block;
+  font-weight: 600;
+  font-size: 13px;
+}
+
+.bb-consent__row-desc {
+  display: block;
+  font-size: 12px;
+  color: #6b5a4a;
+  margin-top: 1px;
+}
+
+.bb-consent__tag {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(49, 66, 44, 0.12);
+  color: #31422c;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  vertical-align: middle;
+}
+
+@media (max-width: 520px) {
+  .bb-consent {
+    right: 10px;
+    bottom: 10px;
+    left: 10px;
+  }
+
+  .bb-consent__card {
+    max-width: none;
+    padding: 16px;
+  }
+}

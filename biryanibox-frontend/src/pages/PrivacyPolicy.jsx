@@ -1,5 +1,5 @@
 import React, { useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, Link } from 'react-router-dom';
 import { ArrowLeft, ShieldCheck } from 'lucide-react';
 import LandingNavbar from '../components/landing/LandingNavbar';
 import LandingFooter from '../components/landing/LandingFooter';
@@ -292,6 +292,12 @@ export default function PrivacyPolicy() {
                   providers receive standard technical information such as your IP address and
                   browser details when their resources load, and operate under their own privacy
                   policies.
+                </p>
+                <p>
+                  Optional error diagnostics (Sentry) are loaded only after you opt in through
+                  the cookie consent banner. See our{' '}
+                  <Link className="bb-legal-link" to="/cookie-policy">Cookie Policy</Link> for the
+                  storage keys we use and to change your preferences at any time.
                 </p>
               </PolicySection>
 

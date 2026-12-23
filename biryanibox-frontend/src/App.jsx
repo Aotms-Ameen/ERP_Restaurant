@@ -56,7 +56,7 @@ const LoginGuard = ({ children }) => {
 
 function App() {
   return (
-    <Router future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+    <Router>
       <Suspense fallback={<RouteFallback />}>
         <Routes>
           {/* ── Public customer routes ── */}

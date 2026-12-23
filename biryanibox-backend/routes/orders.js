@@ -1,7 +1,9 @@
 const express = require('express');
 const router  = express.Router();
+const crypto = require('crypto');
 const prisma = require('../config/prisma');
 const { withId, withIds, foldRelations } = require('../utils/serialize');
+const { normalizeOrderItems } = require('../utils/orderLines');
 // Converted to Prisma in Phase 4: Order, OrderItem, MenuItem, User.
 // Phase 5a: MenuRecipe, Ingredient, Delivery.
 // Phase 6.3: RestaurantTable (Batch A); ChefOrderAssignment and
@@ -36,7 +38,9 @@ const STAFF_NAME = { select: { id: true, name: true } };
 const ORDER_STAFF_RELATIONS = { waiter_id: 'waiter', chef_id: 'chef', served_by: 'servedBy' };
 
 // The old Mongoose Order schema generated this in a pre('save') hook; Prisma has no hooks.
-const nextOrderNumber = () => 'BOX-' + Date.now();
+// order_number is unique, so two orders created in the same millisecond must still
+// differ — append two random digits to the timestamp.
+const nextOrderNumber = () => 'BOX-' + Date.now() + String(crypto.randomInt(0, 100)).padStart(2, '0');
 
 // Mongoose's findOneAndUpdate() resolved to null when no row matched (e.g. a QR
 // for a deleted table); Prisma's update() throws P2025 — swallow only that code.
@@ -358,6 +362,11 @@ router.get('/live/:customerId', protect, async (req, res, next) => {
 // ── GET /api/orders/my-waiter-orders/:waiterId ──────────────────────────
 router.get('/my-waiter-orders/:waiterId', protect, async (req, res, next) => {
   try {
+    const canViewOthers = ['owner', 'manager'].includes(req.user.role);
+    const isSelf = req.user.role === 'waiter' && String(req.user.id) === String(req.params.waiterId);
+    if (!canViewOthers && !isSelf) {
+      return res.status(403).json({ success: false, message: 'Access denied' });
+    }
     const { period } = req.query;
     let dateFilter = {};
     const now = new Date();
@@ -391,6 +400,11 @@ router.get('/my-waiter-orders/:waiterId', protect, async (req, res, next) => {
 // ── GET /api/orders/my-chef-orders/:chefId ───────────────────────────────
 router.get('/my-chef-orders/:chefId', protect, async (req, res, next) => {
   try {
+    const canViewOthers = ['owner', 'manager'].includes(req.user.role);
+    const isSelf = req.user.role === 'chef' && String(req.user.id) === String(req.params.chefId);
+    if (!canViewOthers && !isSelf) {
+      return res.status(403).json({ success: false, message: 'Access denied' });
+    }
     const { period } = req.query;
     let dateFilter = {};
     if (period === 'today') { const t = new Date(); t.setHours(0,0,0,0); dateFilter = { created_at: { gte: t } }; }
@@ -641,6 +655,10 @@ router.get('/:id', protect, async (req, res, next) => {
       },
     });
     if (!order) return res.status(404).json({ success: false, message: 'Order not found' });
+    // A customer may only read their own order; staff roles need full access.
+    if (req.user.role === 'customer' && String(order.customer_id || '') !== String(req.user.id)) {
+      return res.status(403).json({ success: false, message: 'Access denied' });
+    }
     const items = foldRelations(
       await prisma.orderItem.findMany({
         where: { order_id: order.id },
@@ -981,14 +999,19 @@ const createOrder = async (req, res, next) => {
       });
     }
 
-    let subtotal = 0;
-    const orderItems = [];
-    for (const item of items) {
-      const menuItem = menuById.get(String(item.menu_item_id || ''));
-      subtotal += menuItem.price * item.quantity;
-      orderItems.push({ menu_item_id: menuItem.id, name: menuItem.name, quantity: Number(item.quantity) || 1, unit_price: menuItem.price });
+    // Quantities are validated as whole numbers (1–99) before any money is
+    // calculated, so a negative/fractional/NaN quantity can never corrupt the
+    // subtotal or turn the order into a ₹0 "paid" order.
+    const normalizedLines = normalizeOrderItems(items, menuById);
+    if (normalizedLines.error) {
+      return res.status(normalizedLines.error.status).json({
+        success: false,
+        code: normalizedLines.error.code,
+        message: normalizedLines.error.message,
+      });
     }
-    subtotal = +subtotal.toFixed(2);
+    const { orderItems } = normalizedLines;
+    const subtotal = normalizedLines.subtotal;
 
     const dist = parseFloat(distance_km) || 0;
 
@@ -1880,6 +1903,11 @@ router.patch('/:id/status', protect, requireCheckIn, async (req, res, next) => {
     if ((status === 'start_cooking' || status === 'completed_cooking') && userRole === 'chef') {
       updateData.chef_id = req.user.id;
     }
+    // Closing a bill by staff settles the order in the payment ledger too, so
+    // reports and /payments/order stop showing a paid order as "cod"/"unpaid".
+    if (status === 'paid' && !['paid', 'refunded'].includes(String(order.payment_status || '').toLowerCase())) {
+      updateData.payment_status = 'paid';
+    }
 
     // ── Chef confirmation on start_cooking: cook time + lines the kitchen can't serve ──
     // The kitchen alert opens with a confirm step: the chef promises a cook
@@ -2054,26 +2082,54 @@ router.patch('/:id/status', protect, requireCheckIn, async (req, res, next) => {
     }
 
     const orderInclude = { waiter: STAFF_NAME, chef: STAFF_NAME, servedBy: STAFF_NAME, items: true };
-    const removalOps = [
-      ...(removedItemDeletes.length > 0
-        ? [prisma.orderItem.deleteMany({ where: { id: { in: removedItemDeletes } } })]
-        : []),
-      ...removedItemUpdates.map((item) =>
-        prisma.orderItem.update({
-          where: { id: item.id },
-          data: { quantity: item.quantity, added_quantity: item.added_quantity },
-        })),
-    ];
-    const updated = removalOps.length > 0
-      ? (await prisma.$transaction([
-          ...removalOps,
-          prisma.order.update({ where: { id: req.params.id }, data: updateData, include: orderInclude }),
-        ]))[removalOps.length]
-      : await prisma.order.update({
-          where: { id: req.params.id },
+    // Loyalty points are minted inside the same guarded transaction as the
+    // status move, so two concurrent requests cannot both transition to `paid`
+    // (and award the points twice).
+    const loyaltyPts = status === 'paid' && order.customer_id
+      ? 10 + (Number(order.total) > 500 ? 25 : 0)
+      : 0;
+    let updated;
+    try {
+      updated = await prisma.$transaction(async (tx) => {
+        if (removedItemDeletes.length > 0) {
+          await tx.orderItem.deleteMany({ where: { id: { in: removedItemDeletes } } });
+        }
+        for (const item of removedItemUpdates) {
+          await tx.orderItem.update({
+            where: { id: item.id },
+            data: { quantity: item.quantity, added_quantity: item.added_quantity },
+          });
+        }
+        const claimed = await tx.order.updateMany({
+          where: { id: order.id, status: order.status },
           data: updateData,
-          include: orderInclude,
         });
+        if (claimed.count === 0) {
+          throw Object.assign(
+            new Error('This order was updated by someone else — refresh and try again.'),
+            { statusCode: 409, code: 'ORDER_STATUS_CONFLICT' },
+          );
+        }
+        if (loyaltyPts > 0) {
+          await tx.user.update({
+            where: { id: order.customer_id },
+            data: { loyalty_points: { increment: loyaltyPts } },
+          });
+          await tx.loyaltyTransaction.create({
+            data: {
+              user_id: order.customer_id, order_id: order.id, type: 'earn', points: loyaltyPts,
+              description: `Points for order #${order.order_number}`,
+            },
+          });
+        }
+        return tx.order.findUnique({ where: { id: order.id }, include: orderInclude });
+      });
+    } catch (err) {
+      if (err?.statusCode === 409) {
+        return res.status(409).json({ success: false, code: err.code || 'ORDER_STATUS_CONFLICT', message: err.message });
+      }
+      throw err;
+    }
 
     // Put the ingredient stock back for lines the kitchen could not serve.
     if (removedItems.length > 0) {
@@ -2108,18 +2164,6 @@ router.patch('/:id/status', protect, requireCheckIn, async (req, res, next) => {
           console.error('[Orders] The delivery record was not created:', err?.message || err);
         }
       }
-    }
-
-    // ── Loyalty points on paid ─────────────────────────────────────────────
-    if (status === 'paid' && updated.customer_id) {
-      const pts = 10; // base points per order
-      const bonusPts = updated.total > 500 ? 25 : 0;
-      const totalPts = pts + bonusPts;
-      await prisma.user.update({
-        where: { id: updated.customer_id },
-        data: { loyalty_points: { increment: totalPts } },
-      });
-      await prisma.loyaltyTransaction.create({ data: { user_id: updated.customer_id, order_id: updated.id, type: 'earn', points: totalPts, description: `Points for order #${updated.order_number}` } });
     }
 
     // ── Customer WhatsApp: bill settled — thank-you & please visit again ────
@@ -2407,28 +2451,70 @@ router.patch('/:id/estimate', protect, requireCheckIn, async (req, res, next) =>
 });
 
 // ── PATCH /api/orders/:id/rating ─────────────────────────────────────────
+// Only the order's own customer (or an owner/manager) may rate it, and the
+// one-time 5 loyalty points are awarded on the first rating only — never on
+// repeated calls.
 router.patch('/:id/rating', protect, async (req, res, next) => {
   try {
-    const { rating, feedback } = req.body;
+    const { rating, feedback } = req.body || {};
+    const existing = await prisma.order.findUnique({
+      where: { id: req.params.id },
+      select: { id: true, customer_id: true, status: true, rating: true },
+    });
+    if (!existing) return res.status(404).json({ success: false, message: 'Order not found' });
+
+    const isOwner = String(existing.customer_id || '') === String(req.user.id);
+    const isStaff = ['owner', 'manager'].includes(req.user.role);
+    if (!isOwner && !isStaff) {
+      return res.status(403).json({ success: false, message: 'You can only rate your own order' });
+    }
+    if (existing.status === 'cancelled') {
+      return res.status(400).json({ success: false, message: 'A cancelled order cannot be rated' });
+    }
+
     const data = {};
+    let parsedRating = null;
     if (rating !== undefined) {
       const parsed = Number(rating);
       if (!Number.isFinite(parsed)) return res.status(400).json({ success: false, message: 'rating must be a number' });
-      data.rating = Math.min(5, Math.max(1, Math.round(parsed)));
+      parsedRating = Math.min(5, Math.max(1, Math.round(parsed)));
+      data.rating = parsedRating;
     }
-    if (feedback !== undefined) data.feedback = feedback;
+    if (feedback !== undefined) {
+      data.feedback = String(feedback ?? '').trim().slice(0, 1000);
+    }
+    if (!Object.keys(data).length) {
+      return res.status(400).json({ success: false, message: 'Provide a rating or feedback' });
+    }
 
-    const existing = await prisma.order.findUnique({ where: { id: req.params.id }, select: { id: true } });
-    if (!existing) return res.status(404).json({ success: false, message: 'Order not found' });
-    const order = await prisma.order.update({ where: { id: existing.id }, data });
-    // Award loyalty points for feedback
-    if (order.customer_id) {
-      await prisma.user.update({
-        where: { id: order.customer_id },
-        data: { loyalty_points: { increment: 5 } },
-      });
-      await prisma.loyaltyTransaction.create({ data: { user_id: order.customer_id, order_id: order.id, type: 'earn', points: 5, description: 'Rating submitted' } });
+    const firstRating = parsedRating !== null && existing.rating == null;
+    let firstRatingClaimed = false;
+    if (firstRating) {
+      // Guarded write: only the first request flips rating from null, so two
+      // concurrent submissions cannot both earn the points.
+      const claimed = await prisma.order.updateMany({ where: { id: existing.id, rating: null }, data });
+      firstRatingClaimed = claimed.count === 1;
+      if (!firstRatingClaimed) {
+        if (data.rating !== undefined) delete data.rating;
+        if (Object.keys(data).length) await prisma.order.update({ where: { id: existing.id }, data });
+      }
+    } else {
+      await prisma.order.update({ where: { id: existing.id }, data });
     }
+
+    if (firstRatingClaimed && existing.customer_id) {
+      await prisma.$transaction([
+        prisma.user.update({
+          where: { id: existing.customer_id },
+          data: { loyalty_points: { increment: 5 } },
+        }),
+        prisma.loyaltyTransaction.create({
+          data: { user_id: existing.customer_id, order_id: existing.id, type: 'earn', points: 5, description: 'Rating submitted' },
+        }),
+      ]);
+    }
+
+    const order = await prisma.order.findUnique({ where: { id: existing.id } });
     res.json({ success: true, data: withId(order) });
   } catch (err) { next(err); }
 });

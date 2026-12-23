@@ -18,6 +18,11 @@ const sendEmail = async ({ to, subject, html }) => {
   } catch (err) { console.error('[Email]', err.message); }
 };
 
+// User-supplied values are interpolated into HTML emails — escape them so a
+// reservation name or note cannot inject markup into the message.
+const escapeHtml = (value = '') =>
+  String(value).replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+
 // Mongoose silently dropped keys it did not declare; Prisma rejects the whole
 // statement, so every write is built from an explicit field list.
 const RESERVATION_FIELDS = [
@@ -105,15 +110,31 @@ router.get('/check-conflict', protect, async (req, res, next) => {
 // ── PUBLIC search ──────────────────────────────────────────────────────────
 router.get('/public/search', async (req, res, next) => {
   try {
-    const { name, phone, email } = req.query;
-    if (!name && !phone && !email) return res.json({ success: true, count: 0, data: [] });
+    const { phone, email } = req.query;
+    // Require a phone or email: a bare name (or contains-match) would let anyone
+    // enumerate every reservation and read other customers' details.
+    const phoneQ = typeof phone === 'string' ? phone.trim() : '';
+    const emailQ = typeof email === 'string' ? email.trim().toLowerCase() : '';
+    if (!phoneQ && !emailQ) {
+      return res.status(400).json({ success: false, message: 'Enter the phone number or email used for the reservation.' });
+    }
     const conditions = [];
-    if (name)  conditions.push({ customer_name: { contains: name,  mode: 'insensitive' } });
-    if (phone) conditions.push({ phone:          { contains: phone, mode: 'insensitive' } });
-    if (email) conditions.push({ email:          { contains: email, mode: 'insensitive' } });
-    const items = withIds(await prisma.reservation.findMany({
+    if (phoneQ) conditions.push({ phone: { equals: phoneQ, mode: 'insensitive' } });
+    if (emailQ) conditions.push({ email: { equals: emailQ, mode: 'insensitive' } });
+    const rows = await prisma.reservation.findMany({
       where: { OR: conditions },
       orderBy: { date: 'asc' },
+      select: { id: true, customer_name: true, date: true, time: true, guests: true, status: true, table_assigned: true },
+    });
+    // Only the fields needed to show booking status — never notes, phone or email.
+    const items = rows.map((r) => ({
+      _id: r.id,
+      customer_name: r.customer_name,
+      date: r.date,
+      time: r.time,
+      guests: r.guests,
+      status: r.status,
+      table_assigned: r.table_assigned,
     }));
     res.json({ success: true, count: items.length, data: items });
   } catch (err) { next(err); }
@@ -145,6 +166,10 @@ router.get('/:id', protect, async (req, res, next) => {
   try {
     const item = await prisma.reservation.findUnique({ where: { id: req.params.id } });
     if (!item) return res.status(404).json({ success: false, message: 'Reservation not found' });
+    // Customers may only open their own reservation.
+    if (req.user.role === 'customer' && String(item.email || '').toLowerCase() !== String(req.user.email || '').toLowerCase()) {
+      return res.status(403).json({ success: false, message: 'Access denied' });
+    }
     res.json({ success: true, data: withId(item) });
   } catch (err) { next(err); }
 });
@@ -169,9 +194,9 @@ router.post('/', async (req, res, next) => {
         subject: 'Reservation Request Received — Biryani Box',
         html: `<div style="font-family:sans-serif;max-width:520px;margin:auto;background:#111;padding:36px;border-radius:20px;color:#fff;">
           <h1 style="color:#f97316;">Biryani Box 🍛</h1>
-          <h2>Hi ${item.customer_name}!</h2>
+          <h2>Hi ${escapeHtml(item.customer_name)}!</h2>
           <p style="color:#ccc;">We've received your reservation request. Our team will review and confirm it shortly.</p>
-          <p style="color:#f97316;font-weight:bold;">Date: ${item.date} · Time: ${item.time} · Guests: ${item.guests}</p>
+          <p style="color:#f97316;font-weight:bold;">Date: ${escapeHtml(item.date)} · Time: ${escapeHtml(item.time)} · Guests: ${escapeHtml(item.guests)}</p>
         </div>`,
       });
     }
@@ -180,7 +205,7 @@ router.post('/', async (req, res, next) => {
 });
 
 // ── PUT /api/reservations/:id ─────────────────────────────────────────────
-router.put('/:id', protect, async (req, res, next) => {
+router.put('/:id', protect, authorize('owner', 'manager', 'waiter'), async (req, res, next) => {
   try {
     const item = await prisma.reservation.update({
       where: { id: req.params.id },
@@ -194,7 +219,7 @@ router.put('/:id', protect, async (req, res, next) => {
 });
 
 // ── PATCH /api/reservations/:id ───────────────────────────────────────────
-router.patch('/:id', protect, async (req, res, next) => {
+router.patch('/:id', protect, authorize('owner', 'manager', 'waiter'), async (req, res, next) => {
   try {
     const prev = await prisma.reservation.findUnique({ where: { id: req.params.id } });
     const updated = await prisma.reservation.update({
@@ -211,14 +236,14 @@ router.patch('/:id', protect, async (req, res, next) => {
           <div style="font-family:sans-serif;max-width:520px;margin:auto;background:#111;padding:36px;border-radius:20px;color:#fff;">
             <h1 style="color:#f97316;margin-bottom:4px;">Biryani Box 🍛</h1>
             <p style="color:#888;font-size:13px;margin-bottom:28px;">Your Visit is Complete</p>
-            <h2 style="font-size:22px;">Dear ${item.customer_name},</h2>
+            <h2 style="font-size:22px;">Dear ${escapeHtml(item.customer_name)},</h2>
             <p style="color:#ccc;margin:12px 0 20px;">It was a pleasure having you with us today! We hope you enjoyed your dining experience and that every bite was memorable.</p>
             <div style="background:#1a1a1a;border-radius:14px;padding:20px;margin:20px 0;">
               <table style="width:100%;font-size:14px;">
                 <tr><td style="color:#888;padding:6px 0;">Date</td><td style="text-align:right;color:#fff;">${item.date ? new Date(item.date).toLocaleDateString('en-US',{weekday:'long',day:'numeric',month:'long',year:'numeric'}) : '—'}</td></tr>
-                <tr><td style="color:#888;padding:6px 0;">Time</td><td style="text-align:right;color:#fff;">${item.time || '—'}</td></tr>
-                <tr><td style="color:#888;padding:6px 0;">Guests</td><td style="text-align:right;color:#fff;">${item.guests || '—'}</td></tr>
-                ${item.table_assigned ? `<tr><td style="color:#888;padding:6px 0;">Table</td><td style="text-align:right;color:#f97316;">${item.table_assigned}</td></tr>` : ''}
+                <tr><td style="color:#888;padding:6px 0;">Time</td><td style="text-align:right;color:#fff;">${escapeHtml(item.time) || '—'}</td></tr>
+                <tr><td style="color:#888;padding:6px 0;">Guests</td><td style="text-align:right;color:#fff;">${escapeHtml(item.guests) || '—'}</td></tr>
+                ${item.table_assigned ? `<tr><td style="color:#888;padding:6px 0;">Table</td><td style="text-align:right;color:#f97316;">${escapeHtml(item.table_assigned)}</td></tr>` : ''}
                 <tr><td style="color:#888;padding:6px 0;">Status</td><td style="text-align:right;color:#10b981;font-weight:bold;">✅ Completed</td></tr>
               </table>
             </div>
@@ -234,7 +259,7 @@ router.patch('/:id', protect, async (req, res, next) => {
     }
 
     if (req.body.status === 'cancelled' && prev?.status !== 'cancelled' && item.email) {
-      const cancelReason = req.body.cancellation_reason || req.body.cancel_reason || '';
+      const cancelReason = String(req.body.cancellation_reason || req.body.cancel_reason || '').slice(0, 500);
       await sendEmail({
         to: item.email,
         subject: '❌ Reservation Cancelled — Biryani Box',
@@ -242,19 +267,19 @@ router.patch('/:id', protect, async (req, res, next) => {
           <div style="font-family:sans-serif;max-width:520px;margin:auto;background:#111;padding:36px;border-radius:20px;color:#fff;">
             <h1 style="color:#f97316;margin-bottom:4px;">Biryani Box 🍛</h1>
             <p style="color:#888;font-size:13px;margin-bottom:28px;">Reservation Update</p>
-            <h2 style="font-size:20px;">Dear ${item.customer_name},</h2>
+            <h2 style="font-size:20px;">Dear ${escapeHtml(item.customer_name)},</h2>
             <p style="color:#ccc;margin:12px 0;">We are truly sorry to inform you that your reservation has been <strong style="color:#ef4444;">cancelled</strong>.</p>
             <div style="background:#1a1a1a;border-radius:14px;padding:20px;margin:20px 0;">
               <table style="width:100%;font-size:14px;">
-                <tr><td style="color:#888;padding:4px 0;">Date</td><td style="text-align:right;color:#fff;">${item.date || '—'}</td></tr>
-                <tr><td style="color:#888;padding:4px 0;">Guests</td><td style="text-align:right;color:#fff;">${item.guests || '—'}</td></tr>
+                <tr><td style="color:#888;padding:4px 0;">Date</td><td style="text-align:right;color:#fff;">${escapeHtml(item.date) || '—'}</td></tr>
+                <tr><td style="color:#888;padding:4px 0;">Guests</td><td style="text-align:right;color:#fff;">${escapeHtml(item.guests) || '—'}</td></tr>
                 <tr><td style="color:#888;padding:4px 0;">Status</td><td style="text-align:right;color:#ef4444;font-weight:bold;">❌ Cancelled</td></tr>
               </table>
             </div>
             ${cancelReason ? `
             <div style="background:#1a0000;border-left:3px solid #ef4444;border-radius:8px;padding:16px;margin:16px 0;">
               <p style="color:#ef4444;font-size:12px;font-weight:bold;margin:0 0 6px;text-transform:uppercase;letter-spacing:1px;">Reason for Cancellation</p>
-              <p style="color:#ccc;font-size:14px;line-height:1.6;margin:0;">${cancelReason}</p>
+              <p style="color:#ccc;font-size:14px;line-height:1.6;margin:0;">${escapeHtml(cancelReason).replace(/\r?\n/g, '<br/>')}</p>
             </div>` : ''}
             <div style="background:#1a0000;border-left:3px solid #ef4444;border-radius:8px;padding:16px;margin:16px 0;">
               <p style="color:#ef4444;font-weight:bold;margin:0 0 6px;">We sincerely apologise for any inconvenience caused.</p>
@@ -326,17 +351,17 @@ router.patch('/:id/confirm', protect, authorize('owner','manager','waiter'), asy
         subject: '✅ Reservation Confirmed — Biryani Box',
         html: `<div style="font-family:sans-serif;max-width:520px;margin:auto;background:#111;padding:36px;border-radius:20px;color:#fff;">
           <h1 style="color:#f97316;">Biryani Box 🍛</h1>
-          <h2>Great news, ${shaped.customer_name}! 🎉</h2>
+          <h2>Great news, ${escapeHtml(shaped.customer_name)}! 🎉</h2>
           <p style="color:#ccc;">Your reservation is <strong style="color:#10b981;">confirmed</strong>.</p>
           <div style="background:#1a1a1a;border-radius:14px;padding:20px;margin:16px 0;">
             <table style="width:100%;font-size:14px;">
               <tr><td style="color:#888;">Date</td><td style="text-align:right;color:#fff;">${shaped.date ? new Date(shaped.date).toLocaleDateString('en-US',{weekday:'long',day:'numeric',month:'long',year:'numeric'}) : '—'}</td></tr>
-              <tr><td style="color:#888;">Time</td><td style="text-align:right;color:#fff;">${shaped.time || '—'}</td></tr>
-              <tr><td style="color:#888;">Guests</td><td style="text-align:right;color:#fff;">${shaped.guests}</td></tr>
-              ${table_assigned ? `<tr><td style="color:#888;">Table</td><td style="text-align:right;color:#f97316;font-weight:bold;">${table_assigned}</td></tr>` : ''}
+              <tr><td style="color:#888;">Time</td><td style="text-align:right;color:#fff;">${escapeHtml(shaped.time) || '—'}</td></tr>
+              <tr><td style="color:#888;">Guests</td><td style="text-align:right;color:#fff;">${escapeHtml(shaped.guests)}</td></tr>
+              ${table_assigned ? `<tr><td style="color:#888;">Table</td><td style="text-align:right;color:#f97316;font-weight:bold;">${escapeHtml(table_assigned)}</td></tr>` : ''}
             </table>
           </div>
-          ${quotation_message ? `<div style="background:#1a1a1a;border-left:3px solid #f97316;padding:16px;border-radius:8px;margin:16px 0;"><p style="color:#ccc;">${quotation_message}</p></div>` : ''}
+          ${quotation_message ? `<div style="background:#1a1a1a;border-left:3px solid #f97316;padding:16px;border-radius:8px;margin:16px 0;"><p style="color:#ccc;">${escapeHtml(quotation_message).replace(/\r?\n/g, '<br/>')}</p></div>` : ''}
           <p style="color:#666;font-size:12px;">Please arrive 5 minutes early. Looking forward to seeing you!</p>
           <p style="color:#444;">— The Biryani Box Team</p>
         </div>`,

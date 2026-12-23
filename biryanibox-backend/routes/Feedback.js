@@ -7,6 +7,11 @@ const { protect, optionalProtect, authorize } = require('../middleware/auth');
 
 const resend = new Resend(process.env.RESEND_API_KEY || 're_key_not_configured');
 
+// Feedback text, customer names and replies are user-controlled and get
+// embedded into HTML emails — escape them so no markup is injected.
+const escapeHtml = (value = '') =>
+  String(value).replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+
 // The Mongoose version made four `.populate(...)` calls; these are their Prisma
 // equivalents. The relation keys are also mapped back onto the foreign-key field
 // names the frontend reads (`customer_id.name`, `order_id.order_number`, ...).
@@ -107,7 +112,10 @@ router.post('/', optionalProtect, async (req, res, next) => {
     }
 
     const actor = req.user || null;
-    const customerId = actor ? actor.id : await resolveRef(prisma.user, req.body.customer_id);
+    // Only a verified signed-in customer may link this feedback to an account;
+    // an anonymous submission must never be able to attach itself to that
+    // customer by guessing a customer_id in the body.
+    const customerId = actor ? actor.id : null;
 
     // Prisma rejects unknown keys where Mongoose dropped them, so only the
     // fields a customer may set are copied — never the owner/manager tracking.
@@ -185,8 +193,9 @@ router.patch('/mark-all-read', protect, authorize('owner', 'manager'), async (re
 // POST /api/feedback/:id/reply — saves reply under caller's role field only
 router.post('/:id/reply', protect, authorize('owner', 'manager'), async (req, res, next) => {
   try {
-    const { reply_message } = req.body;
-    if (!reply_message) return res.status(400).json({ success: false, message: 'Reply message is required' });
+    const rawReply = typeof req.body.reply_message === 'string' ? req.body.reply_message.trim() : '';
+    if (!rawReply) return res.status(400).json({ success: false, message: 'Reply message is required' });
+    const replyText = rawReply.slice(0, 2000);
     const role = req.user.role;
     const feedback = await prisma.feedback.findUnique({ where: { id: req.params.id } });
     if (!feedback) return res.status(404).json({ success: false, message: 'Feedback not found' });
@@ -202,13 +211,13 @@ router.post('/:id/reply', protect, authorize('owner', 'manager'), async (req, re
           subject: 'Response to your Biryani Box Feedback',
           html: `<div style="font-family:sans-serif;max-width:520px;margin:auto;padding:32px;background:#111;color:#fff;border-radius:16px;">
             <h2 style="color:#f97316;">Biryani Box 🍛</h2>
-            <p>Dear <strong>${feedback.customer_name || 'Valued Customer'}</strong>,</p>
+            <p>Dear <strong>${escapeHtml(feedback.customer_name || 'Valued Customer')}</strong>,</p>
             <p>Thank you for your feedback. Here is our response from the <strong>${replierLabel}</strong>:</p>
             <div style="background:#1a1a1a;border-left:4px solid #f97316;padding:16px;border-radius:8px;margin:16px 0;">
-              <p style="margin:0;color:#fff;">${reply_message}</p>
+              <p style="margin:0;color:#fff;">${escapeHtml(replyText).replace(/\r?\n/g, '<br/>')}</p>
             </div>
-            <p>Your original feedback (Rating: ${'★'.repeat(feedback.rating)}):</p>
-            <blockquote style="color:#888;border-left:3px solid #444;padding-left:12px;">${feedback.message || ''}</blockquote>
+            <p>Your original feedback (Rating: ${'★'.repeat(Math.min(5, Math.max(1, Math.round(Number(feedback.rating) || 1))))}):</p>
+            <blockquote style="color:#888;border-left:3px solid #444;padding-left:12px;">${escapeHtml(feedback.message || '')}</blockquote>
             <p style="color:#888;font-size:12px;margin-top:24px;">Biryani Box Management Team</p>
           </div>`,
         });
@@ -220,7 +229,7 @@ router.post('/:id/reply', protect, authorize('owner', 'manager'), async (req, re
     // overwrites the other's.
     const data = role === 'manager'
       ? {
-          manager_reply:            reply_message,
+          manager_reply:            replyText,
           manager_replied_by:       req.user.id,
           manager_replied_at:       new Date(),
           manager_reply_sent_email: emailSent,
@@ -229,7 +238,7 @@ router.post('/:id/reply', protect, authorize('owner', 'manager'), async (req, re
           manager_read_at:          feedback.manager_read_at || new Date(),
         }
       : {
-          owner_reply:      reply_message,
+          owner_reply:      replyText,
           owner_replied_by: req.user.id,
           owner_replied_at: new Date(),
           reply_sent_email: emailSent,

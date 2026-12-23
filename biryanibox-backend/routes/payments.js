@@ -50,6 +50,9 @@ router.post('/create', optionalProtect, async (req, res, next) => {
     if (order.payment_status === 'paid') {
       return res.status(409).json({ success: false, code: 'ALREADY_PAID', message: 'This order is already paid.' });
     }
+    if (order.payment_status === 'refunded') {
+      return res.status(409).json({ success: false, code: 'ALREADY_REFUNDED', message: 'This order has already been refunded.' });
+    }
 
     const amount = toPaise(order.total);
     if (!(amount > 0)) {
@@ -139,12 +142,29 @@ router.post('/verify', optionalProtect, async (req, res, next) => {
     const denied = authorizeOrder(req, order);
     if (denied) return res.status(403).json({ success: false, message: denied });
 
+    if (order.status === 'cancelled') {
+      return res.status(409).json({ success: false, code: 'ORDER_CANCELLED', message: 'This order was cancelled — payment cannot be accepted.' });
+    }
+    if (order.payment_status === 'refunded') {
+      return res.status(409).json({ success: false, code: 'ALREADY_REFUNDED', message: 'This order has already been refunded.' });
+    }
+
     const payment = await prisma.payment.findUnique({ where: { order_id: order.id } });
     if (!payment || payment.provider_order_id !== providerOrderId) {
       return res.status(400).json({ success: false, message: 'No payment session matches this order. Start the payment again.' });
     }
     if (payment.status === 'paid') {
-      return res.json({ success: true, data: { status: 'paid', amount: payment.amount, already: true } });
+      // Retry the post-payment placement in case the first attempt failed and
+      // the webhook is not configured — never leave a paid order unplaced.
+      try {
+        await promotePaidDeliveryOrder(order.id);
+      } catch (placeErr) {
+        console.error('[Payments] The paid delivery order was not placed:', placeErr.message);
+      }
+      return res.json({
+        success: true,
+        data: { status: 'paid', amount: payment.amount, method: payment.method, paid_at: payment.verified_at, already: true },
+      });
     }
 
     if (!razorpay.verifyCheckoutSignature({
@@ -159,21 +179,26 @@ router.post('/verify', optionalProtect, async (req, res, next) => {
       return res.status(400).json({ success: false, code: 'SIGNATURE_MISMATCH', message: 'Payment could not be verified. Nothing was charged to this order.' });
     }
 
-    // Signature alone says Razorpay signed it; the amount check says it matches.
+    // Signature alone says Razorpay signed it; the provider read confirms the
+    // amount and captured state. Fail closed when the provider cannot be read:
+    // the signed webhook will confirm the payment once Razorpay reports it.
     let providerPayment = null;
     try {
       providerPayment = await razorpay.fetchPayment(providerPaymentId);
     } catch (providerErr) {
-      console.warn('[Payments] Could not re-read payment:', providerErr.message);
+      console.error('[Payments] Could not re-read payment:', providerErr.message);
+      return res.status(502).json({
+        success: false,
+        code: 'PROVIDER_UNAVAILABLE',
+        message: 'Could not confirm the payment with Razorpay right now. If money was deducted it will be confirmed automatically — please do not pay again.',
+      });
     }
 
-    if (providerPayment) {
-      if (providerPayment.order_id !== providerOrderId || Number(providerPayment.amount) !== payment.amount) {
-        return res.status(400).json({ success: false, message: 'Payment does not match this order.' });
-      }
-      if (!['captured', 'authorized'].includes(providerPayment.status)) {
-        return res.status(402).json({ success: false, message: 'Payment is not complete yet. Please retry in a moment.' });
-      }
+    if (providerPayment.order_id !== providerOrderId || Number(providerPayment.amount) !== payment.amount) {
+      return res.status(400).json({ success: false, message: 'Payment does not match this order.' });
+    }
+    if (!['captured', 'authorized'].includes(providerPayment.status)) {
+      return res.status(402).json({ success: false, message: 'Payment is not complete yet. Please retry in a moment.' });
     }
 
     const verifiedAt = new Date();
@@ -184,7 +209,7 @@ router.post('/verify', optionalProtect, async (req, res, next) => {
           status: 'paid',
           provider_payment_id: providerPaymentId,
           signature,
-          method: providerPayment?.method || null,
+          method: providerPayment.method || null,
           verified_at: verifiedAt,
           error_code: null,
           error_message: null,
@@ -296,32 +321,43 @@ router.post('/webhook', async (req, res) => {
           ],
         },
       });
-      if (payment && payment.status !== 'paid') {
-        await prisma.$transaction([
-          prisma.payment.update({
-            where: { id: payment.id },
-            data: {
-              status: 'paid',
-              provider_payment_id: entity.id,
-              method: entity.method || null,
-              verified_at: new Date(),
-              error_code: null,
-              error_message: null,
-            },
-          }),
-          prisma.order.update({
-            where: { id: payment.order_id },
-            data: { payment_status: 'paid' },
-          }),
-        ]);
-      }
-      // The webhook and /verify race safely: only the first promotion places
-      // the delivery order with the kitchen.
       if (payment) {
-        try {
-          await promotePaidDeliveryOrder(payment.order_id);
-        } catch (placeErr) {
-          console.error('[Payments] The paid delivery order was not placed:', placeErr.message);
+        const orderRow = await prisma.order.findUnique({
+          where: { id: payment.order_id },
+          select: { status: true },
+        });
+        const amountMatches = Number(entity.amount) === Number(payment.amount);
+        if (!amountMatches) {
+          console.warn(`[Payments] Webhook amount mismatch for order ${payment.order_id}: got ${entity.amount}, expected ${payment.amount}`);
+        } else if (orderRow?.status === 'cancelled') {
+          console.warn(`[Payments] Ignoring capture for cancelled order ${payment.order_id}`);
+        } else {
+          if (payment.status !== 'paid') {
+            await prisma.$transaction([
+              prisma.payment.update({
+                where: { id: payment.id },
+                data: {
+                  status: 'paid',
+                  provider_payment_id: entity.id,
+                  method: entity.method || null,
+                  verified_at: new Date(),
+                  error_code: null,
+                  error_message: null,
+                },
+              }),
+              prisma.order.update({
+                where: { id: payment.order_id },
+                data: { payment_status: 'paid', paid_at: new Date() },
+              }),
+            ]);
+          }
+          // The webhook and /verify race safely: only the first promotion places
+          // the delivery order with the kitchen.
+          try {
+            await promotePaidDeliveryOrder(payment.order_id);
+          } catch (placeErr) {
+            console.error('[Payments] The paid delivery order was not placed:', placeErr.message);
+          }
         }
       }
     } else if (type === 'payment.failed' && entity) {
@@ -347,10 +383,16 @@ router.post('/webhook', async (req, res) => {
         },
       });
       if (payment) {
-        await prisma.$transaction([
-          prisma.payment.update({ where: { id: payment.id }, data: { status: 'refunded' } }),
-          prisma.order.update({ where: { id: payment.order_id }, data: { payment_status: 'refunded' } }),
-        ]);
+        const refundAmount = Number(refund.amount) || 0;
+        // A partial refund must not mark the whole order as refunded.
+        if (refundAmount > 0 && refundAmount < Number(payment.amount)) {
+          console.warn(`[Payments] Partial refund of ${refundAmount} paise on order ${payment.order_id} — order stays paid`);
+        } else if (payment.status !== 'refunded') {
+          await prisma.$transaction([
+            prisma.payment.update({ where: { id: payment.id }, data: { status: 'refunded' } }),
+            prisma.order.update({ where: { id: payment.order_id }, data: { payment_status: 'refunded' } }),
+          ]);
+        }
       }
     }
 

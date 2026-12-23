@@ -26,6 +26,11 @@ const resolveUser = async (token) => {
   if (!user.is_active) {
     throw new Error('Account deactivated');
   }
+  // Accounts still awaiting owner approval must not reach protected APIs even
+  // if they already hold a token. `undefined` counts as approved for legacy rows.
+  if (user.is_approved === false) {
+    throw new Error('Account pending approval');
+  }
   return publicUser(user);
 };
 

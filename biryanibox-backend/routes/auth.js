@@ -53,6 +53,11 @@ const resolveSignupRole = (role) => {
   return SELF_SERVICE_ROLES.includes(requested) ? requested : 'customer';
 };
 
+// Self-signup is customer-only. Staff roles (waiter/chef/delivery) reach ERP
+// modules, so they must be provisioned by an owner or manager instead of being
+// claimable by anyone who knows the role name.
+const selfSignupBlocked = (role) => role !== 'customer' && !privilegedSignupAllowed();
+
 const escapeHtml = (value = '') =>
   String(value).replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
 
@@ -318,6 +323,12 @@ router.post('/send-otp', async (req, res, next) => {
         message: 'Owner and manager accounts can only be created by an existing owner.',
       });
     }
+    if (selfSignupBlocked(selectedRole)) {
+      return res.status(403).json({
+        success: false,
+        message: 'Staff accounts can only be created by an owner or manager.',
+      });
+    }
 
     const existing = await prisma.user.findUnique({ where: { email: normalizedEmail } });
     if (existing && existing.is_verified) {
@@ -413,7 +424,8 @@ router.post('/verify-otp', async (req, res, next) => {
     // The role is intentionally NOT read from this request — it was validated and
     // stored by /send-otp, so an OTP cannot be reused to escalate privileges.
     // Re-resolve it so rows pending from an older UI land on a usable role.
-    const resolvedRole = resolveSignupRole(pending.role) || 'customer';
+    let resolvedRole = resolveSignupRole(pending.role) || 'customer';
+    if (selfSignupBlocked(resolvedRole)) resolvedRole = 'customer';
     const nameFields = resolveNameFields(
       {
         name: fullName,
@@ -468,6 +480,12 @@ router.post('/register', async (req, res, next) => {
       return res.status(403).json({
         success: false,
         message: 'Owner and manager accounts can only be created by an existing owner.',
+      });
+    }
+    if (selfSignupBlocked(selectedRole)) {
+      return res.status(403).json({
+        success: false,
+        message: 'Staff accounts can only be created by an owner or manager.',
       });
     }
 
@@ -1271,7 +1289,10 @@ router.post('/forgot-password', async (req, res, next) => {
     if (!normalizedEmail) return res.status(400).json({ success: false, message: 'Email required' });
 
     const user = await prisma.user.findUnique({ where: { email: normalizedEmail } });
-    if (!user) return res.status(404).json({ success: false, message: 'No user with that email' });
+    // Do not reveal whether an account exists for this address.
+    if (!user) {
+      return res.json({ success: true, message: 'If an account exists for that email, a password reset link has been sent.' });
+    }
 
     const resetToken = crypto.randomBytes(20).toString('hex');
     await prisma.user.update({
@@ -1301,7 +1322,9 @@ router.post('/forgot-password', async (req, res, next) => {
           </div>
         `,
       });
-      if (result.skipped) console.warn(`[Email] Password reset token for ${normalizedEmail}: ${resetToken}`);
+      if (result.skipped && process.env.NODE_ENV !== 'production') {
+        console.warn(`[Email] Password reset token for ${normalizedEmail}: ${resetToken}`);
+      }
     } catch (mailErr) {
       console.error('[Email] Reset link delivery failed:', mailErr.message);
       return res.status(502).json({
@@ -1355,7 +1378,11 @@ router.post('/forgot-password-otp', async (req, res, next) => {
     if (!normalizedEmail) return res.status(400).json({ success: false, message: 'Email required' });
 
     const user = await prisma.user.findUnique({ where: { email: normalizedEmail } });
-    if (!user) return res.status(404).json({ success: false, message: 'No account found with that email' });
+    // Same generic answer for unknown addresses so the endpoint cannot be used
+    // to enumerate registered emails.
+    if (!user) {
+      return res.json({ success: true, message: 'If an account exists for that email, an OTP has been sent.' });
+    }
 
     const otp = generateOtp();
     await prisma.user.update({
@@ -1398,7 +1425,7 @@ router.post('/reset-password-otp', async (req, res, next) => {
     if (lock.blocked) return otpLocked(res, lock.retryAfterSeconds);
 
     const user = await prisma.user.findUnique({ where: { email: normalizedEmail } });
-    if (!user) return res.status(404).json({ success: false, message: 'No account found with that email' });
+    if (!user) return otpDenied(res, normalizedEmail);
     if (!(await verifySupabaseOtp(normalizedEmail, otp))) {
       if (!user.otp_code || !safeEqual(user.otp_code, String(otp).trim())) {
         return otpDenied(res, normalizedEmail);

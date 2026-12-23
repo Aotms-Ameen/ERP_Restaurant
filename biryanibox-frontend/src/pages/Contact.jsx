@@ -11,19 +11,19 @@ const CONTACT_CARDS = [
   {
     icon: MapPin,
     label: 'Visit Us',
-    lines: ['Trenset Mall, Benz Circle', 'Vijayawada, AP 520010'],
+    lines: ['2nd Floor, Pothuri Towers', 'Opposite DV Manor, MG Road, Vijayawada'],
   },
   {
     icon: Phone,
     label: 'Call Us',
-    lines: ['+91 98765 43210'],
-    href: 'tel:+919876543210',
+    lines: ['+91 80199 52233'],
+    href: 'tel:+918019952233',
   },
   {
     icon: Mail,
     label: 'Email Us',
-    lines: ['hello@biryani-box.com'],
-    href: 'mailto:hello@biryani-box.com',
+    lines: ['ameen@aotms.com'],
+    href: 'mailto:ameen@aotms.com',
   },
   {
     icon: Clock,

@@ -37,12 +37,13 @@ const DESCRIPTION = 'Answers menu, timings and ordering questions on WhatsApp fo
 // model key configured the answer is copied sentence by sentence out of this
 // text, and a fact only reaches a customer if the question's own words appear
 // in the same line as the fact.
-const FACTS = `Biryani Box is a biryani restaurant and kitchen at Benz Circle in Vijayawada, Andhra Pradesh, and every biryani is cooked dum style in a sealed handi; the rest of the menu covers pulao, curries, starters, dosa, tiffins, street-style rice and noodles, desserts and beverages.
+const FACTS = `Biryani Box is a biryani restaurant and kitchen at Pothuri Towers, MG Road in Vijayawada, Andhra Pradesh, and every biryani is cooked dum style in a sealed handi; the rest of the menu covers pulao, curries, starters, dosa, tiffins, street-style rice and noodles, desserts and beverages.
 The WhatsApp number customers are chatting on is +91 80199 42233.
 
-Location and address: Biryani Box is located at Trenset Mall, Benz Circle, Vijayawada, Andhra Pradesh 520010, India.
+Location and address: Biryani Box is located at 2nd Floor, Pothuri Towers, opposite DV Manor, MG Road, Vijayawada, Andhra Pradesh 520010, India.
 Opening hours and times: Biryani Box opens at 11:30 AM and closes at 10:00 PM, Monday to Saturday.
 Sunday opening hours and times: Biryani Box opens at 12:00 PM and closes at 9:00 PM on Sunday.
+Contact: the restaurant phone number is +91 80199 52233, the email address is ameen@aotms.com and the website is https://www.biryani-box.com.
 
 Dine in: order at the table, the waiter takes the table number, and the order goes straight to the kitchen.
 Takeaway and pickup: order on the website or in the app and collect the parcel from the counter.

@@ -60,7 +60,7 @@ export default function ContactSection() {
                 <MapPin size={16} strokeWidth={1.6} />
                 <div>
                   <strong>Flagship Kitchen</strong>
-                  <span>Trenset Mall, Benz Circle, Vijayawada, AP 520010</span>
+                  <span>2nd Floor, Pothuri Towers, Opposite DV Manor, MG Road, Vijayawada</span>
                 </div>
               </div>
               <div className="bb-meta-item">
@@ -74,7 +74,7 @@ export default function ContactSection() {
                 <Phone size={16} strokeWidth={1.6} />
                 <div>
                   <strong>Concierge Desk</strong>
-                  <span>+91 98765 43210 · www.biryani-box.com</span>
+                  <span>+91 80199 52233 · ameen@aotms.com · www.biryani-box.com</span>
                 </div>
               </div>
             </div>

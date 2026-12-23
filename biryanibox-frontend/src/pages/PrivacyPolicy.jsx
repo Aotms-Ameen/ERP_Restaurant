@@ -6,7 +6,7 @@ import LandingFooter from '../components/landing/LandingFooter';
 import '../styles/landing.css';
 
 const LAST_UPDATED = 'December 16, 2026';
-const CONTACT_EMAIL = 'hello@biryani-box.com';
+const CONTACT_EMAIL = 'ameen@aotms.com';
 
 const SECTIONS = [
   { id: 'introduction', title: 'Introduction' },
@@ -137,12 +137,12 @@ export default function PrivacyPolicy() {
               <PolicySection id="who-we-are" number={2} title="Who we are">
                 <p>
                   Biryani Box — A South Indian Authentic Kitchen, with our flagship kitchen at
-                  Trenset Mall, Benz Circle, Vijayawada, Andhra Pradesh 520010, India.
+                  2nd Floor, Pothuri Towers, Opposite DV Manor, MG Road, Vijayawada, Andhra Pradesh 520010, India.
                 </p>
                 <p>
                   For privacy questions or requests, contact us at{' '}
                   <a className="bb-legal-link" href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a>{' '}
-                  or on +91 98765 43210.
+                  or on +91 80199 52233.
                 </p>
               </PolicySection>
 
@@ -372,7 +372,7 @@ export default function PrivacyPolicy() {
                 <p>
                   To exercise these rights, email us at{' '}
                   <a className="bb-legal-link" href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a> or
-                  contact our team on WhatsApp or at +91 98765 43210. Please include enough
+                  contact our team on WhatsApp or at +91 80199 52233. Please include enough
                   information for us to identify your account or orders. We may need to verify your
                   identity before acting on a request, and we will respond within a reasonable time
                   as required by applicable law. Some records may need to be retained for legal,
@@ -412,11 +412,11 @@ export default function PrivacyPolicy() {
                 <address className="bb-legal-address">
                   <strong>Biryani Box — A South Indian Authentic Kitchen</strong>
                   <br />
-                  Trenset Mall, Benz Circle, Vijayawada, Andhra Pradesh 520010, India
+                  2nd Floor, Pothuri Towers, Opposite DV Manor, MG Road, Vijayawada, Andhra Pradesh 520010, India
                   <br />
                   Email: <a className="bb-legal-link" href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a>
                   <br />
-                  Phone: <a className="bb-legal-link" href="tel:+919876543210">+91 98765 43210</a>
+                  Phone: <a className="bb-legal-link" href="tel:+918019952233">+91 80199 52233</a>
                   <br />
                   Website: <a className="bb-legal-link" href="https://www.biryani-box.com" target="_blank" rel="noopener noreferrer">www.biryani-box.com</a>
                 </address>

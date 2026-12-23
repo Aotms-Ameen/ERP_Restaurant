@@ -453,7 +453,7 @@ export default function DesignSystem() {
               mediaKind="IMAGE"
               header="Weekend biryani offer"
               body="Hi Priya, the dum handi is open till 10 tonight. Chicken Dum Biryani, hot from the sealed pot."
-              footer="Biryani Box · Benz Circle"
+              footer="Biryani Box · MG Road"
               buttons={[
                 { label: 'See the menu' },
                 { label: 'Order on WhatsApp' },

@@ -26,12 +26,12 @@ const Footer = () => {
             <ul className="space-y-4">
               <li className="flex items-start gap-2 text-text-muted text-sm">
                 <MapPin size={14} className="text-primary mt-0.5 flex-shrink-0" />
-                <span>Trenset Mall, Benz Circle<br />Vijayawada, AP 520010</span>
+                <span>2nd Floor, Pothuri Towers<br />Opposite DV Manor, MG Road, Vijayawada</span>
               </li>
               <li>
-                <a href="tel:+919876543210" className="flex items-center gap-2 text-text-muted text-sm hover:text-primary transition-colors">
+                <a href="tel:+918019952233" className="flex items-center gap-2 text-text-muted text-sm hover:text-primary transition-colors">
                   <Phone size={14} className="text-primary flex-shrink-0" />
-                  +91 98765 43210
+                  +91 80199 52233
                 </a>
               </li>
               <li>
@@ -82,7 +82,7 @@ const Footer = () => {
             © 2026 Biryani Box · A South Indian Authentic Kitchen
           </p>
           <p className="text-xs text-white/20">
-            Trenset Mall, Benz Circle, Vijayawada, AP 520010 · +91 98765 43210
+            2nd Floor, Pothuri Towers, Opposite DV Manor, MG Road, Vijayawada · +91 80199 52233
           </p>
           <Navigation size={18} className="text-white/20" />
         </div>

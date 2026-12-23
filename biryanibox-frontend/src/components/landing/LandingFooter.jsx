@@ -59,7 +59,7 @@ export default function LandingFooter({ onScrollToSection }) {
 
         <div className="bb-footer-bottom">
           <span>© 2026 Biryani Box · A South Indian Authentic Kitchen</span>
-          <span>Trenset Mall, Benz Circle, Vijayawada, AP 520010 · +91 98765 43210</span>
+          <span>2nd Floor, Pothuri Towers, Opposite DV Manor, MG Road, Vijayawada · +91 80199 52233</span>
         </div>
       </div>
     </footer>

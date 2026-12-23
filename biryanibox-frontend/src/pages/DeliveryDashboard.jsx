@@ -1004,7 +1004,7 @@ export default function DeliveryDashboard() {
               <RefreshCw size={14} className={refreshing ? 'animate-spin' : ''} />
             </button>
             <NotifBell onOpen={loadAll} />
-            <button onClick={() => { logout(); navigate('/login'); }}
+            <button onClick={() => { logout(); navigate('/'); }}
               className="w-9 h-9 rounded-xl bg-rose-50 border border-rose-200 flex items-center justify-center text-rose-600 hover:bg-rose-100 transition-all">
               <LogOut size={14} />
             </button>

@@ -12069,7 +12069,7 @@ const navigate = useNavigate();
   // Stable logout handler — created once so Sidebar memo is never broken
   const handleLogout = useCallback(() => {
     logout();
-    navigate('/login');
+    navigate('/');
   }, [logout, navigate]);
 
   const handleTabChange = useCallback((tab) => {

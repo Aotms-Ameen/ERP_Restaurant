@@ -23,48 +23,36 @@ export default defineConfig({
     },
   },
   build: {
-    rollupOptions: {
+    // Vite 8 builds with Rolldown; manualChunks' function form is deprecated, so
+    // vendor chunks are described with codeSplitting groups (first match wins).
+    rolldownOptions: {
       output: {
-        manualChunks: (id) => {
-          // React core — must ALL be together to avoid createContext undefined error
-          if (
-            id.includes('node_modules/react/') ||
-            id.includes('node_modules/react-dom/') ||
-            id.includes('node_modules/react-router') ||
-            id.includes('node_modules/scheduler/')
-          ) {
-            return 'vendor-react';
-          }
-
-          // Heavy UI libraries in their own chunk
-          if (
-            id.includes('node_modules/framer-motion') ||
-            id.includes('node_modules/lucide-react')
-          ) {
-            return 'vendor-ui';
-          }
-
-          // Error monitoring stays in its own chunk and is only requested when
-          // VITE_SENTRY_DSN is configured (dynamic import in services/monitoring).
-          if (id.includes('node_modules/@sentry/')) {
-            return 'vendor-monitoring';
-          }
-
-          // All other node_modules
-          if (id.includes('node_modules/')) {
-            return 'vendor';
-          }
-
-          // App-level code splitting
-          if (id.includes('src/pages/Dashboard')) return 'dashboard';
-          if (id.includes('src/components/POS'))  return 'pos';
-          if (id.includes('src/pages/Home'))       return 'home';
-          if (
-            id.includes('src/pages/Login') ||
-            id.includes('src/pages/CustomerAuth')
-          ) return 'auth';
-        }
-      }
+        codeSplitting: {
+          groups: [
+            {
+              // React core — must ALL be together to avoid createContext undefined error
+              name: 'vendor-react',
+              test: /node_modules[\\/](react[\\/]|react-dom[\\/]|react-router|scheduler[\\/])/,
+            },
+            {
+              // Heavy UI libraries in their own chunk
+              name: 'vendor-ui',
+              test: /node_modules[\\/](framer-motion|lucide-react)/,
+            },
+            {
+              // Error monitoring stays in its own chunk and is only requested
+              // when VITE_SENTRY_DSN is configured (dynamic import in monitoring).
+              name: 'vendor-monitoring',
+              test: /node_modules[\\/]@sentry[\\/]/,
+            },
+            {
+              // All other node_modules
+              name: 'vendor',
+              test: /node_modules[\\/]/,
+            },
+          ],
+        },
+      },
     },
     chunkSizeWarningLimit: 700,
   }

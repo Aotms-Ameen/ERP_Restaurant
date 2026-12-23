@@ -22,7 +22,7 @@ const SECRET_KEY =
   process.env.SUPABASE_KEY;
 
 const isConfigured = Boolean(SUPABASE_URL && PUBLISHABLE_KEY && SECRET_KEY);
-const ISSUER = 'Biryani Box';
+const ISSUER = 'AOTMS ERP';
 
 class MfaError extends Error {
   constructor(message, status = 400, code = null) {

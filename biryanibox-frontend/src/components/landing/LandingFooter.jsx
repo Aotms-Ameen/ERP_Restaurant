@@ -19,7 +19,7 @@ export default function LandingFooter({ onScrollToSection }) {
         <div className="bb-footer-inner">
           <div className="bb-footer-brand">
             <span className="bb-brand-mark" aria-hidden="true" />
-            <span className="bb-brand-text">BIRYANI BOX</span>
+            <span className="bb-brand-text">AOTMS ERP</span>
           </div>
 
           <p className="bb-footer-tagline">
@@ -58,7 +58,7 @@ export default function LandingFooter({ onScrollToSection }) {
         </div>
 
         <div className="bb-footer-bottom">
-          <span>© 2026 Biryani Box · A South Indian Authentic Kitchen</span>
+          <span>© 2026 AOTMS ERP · A South Indian Authentic Kitchen</span>
           <span>2nd Floor, Pothuri Towers, Opposite DV Manor, MG Road, Vijayawada · +91 80199 52233</span>
         </div>
       </div>

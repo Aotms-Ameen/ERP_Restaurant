@@ -367,7 +367,7 @@ const Checkout = () => {
                       <div className="flex items-start gap-4 p-4 bg-white/5 rounded-xl border border-white/10">
                         <Home size={20} className="text-primary mt-1 shrink-0" />
                         <div>
-                          <p className="text-sm font-bold text-white">Biryani Box — Main Kitchen</p>
+                          <p className="text-sm font-bold text-white">AOTMS ERP — Main Kitchen</p>
                           <p className="text-xs text-text-muted mt-1">
                             {orderType === 'pickup'
                               ? 'Ready in 15–20 minutes after order confirmation'

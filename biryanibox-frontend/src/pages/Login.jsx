@@ -117,7 +117,7 @@ const Login = () => {
         {/* Logo */}
         <div className="text-center mb-10">
           <h1 className="text-4xl font-black tracking-tight mb-2">
-            <span className="text-primary">BIRYANI</span><span className="text-white">BOX</span>
+            <span className="text-primary">AOTMS</span><span className="text-white">ERP</span>
           </h1>
           <p className="text-text-muted text-sm font-medium">Staff Management Portal</p>
         </div>

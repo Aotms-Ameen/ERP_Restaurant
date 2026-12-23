@@ -1,6 +1,6 @@
-# Biryani Box — Backend API
+# AOTMS ERP — Backend API
 
-Complete Express.js + PostgreSQL backend for Biryani Box restaurant management system.
+Complete Express.js + PostgreSQL backend for AOTMS ERP restaurant management system.
 
 ## Tech Stack
 - Node.js + Express.js

@@ -27,7 +27,7 @@ const resend = new Resend(process.env.RESEND_API_KEY || 're_key_not_configured')
 const sendEmail = async ({ to, subject, html }) => {
   if (!process.env.RESEND_API_KEY) return;
   try {
-    await resend.emails.send({ from: process.env.RESEND_FROM || 'Biryani Box <no-reply@biryanibox.com>', to, subject, html });
+    await resend.emails.send({ from: process.env.RESEND_FROM || 'AOTMS ERP <no-reply@biryanibox.com>', to, subject, html });
   } catch (err) { console.error('[Email]', err.message); }
 };
 
@@ -2217,7 +2217,7 @@ router.patch('/:id/status', protect, requireCheckIn, async (req, res, next) => {
       });
 
       // Delivery riders: WhatsApp alert to accept or reject the order, linking
-      // straight into the Biryani Box app (web Rider Hub fallback). Fired
+      // straight into the AOTMS ERP app (web Rider Hub fallback). Fired
       // without waiting so Meta never holds the kitchen response.
       if (String(updated.order_type || '').toLowerCase() === 'delivery') {
         orderBooking.notifyRidersOnAccept({

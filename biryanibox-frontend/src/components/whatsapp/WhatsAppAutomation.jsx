@@ -947,7 +947,7 @@ const ProfilePane = () => {
       <div className="gl-panel">
         <div className="gl-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))' }}>
           <Field label="Display name">
-            <input className={INPUT} value={draft.display_name} onChange={(e) => setDraft({ ...draft, display_name: e.target.value })} placeholder="Biryani Box" />
+            <input className={INPUT} value={draft.display_name} onChange={(e) => setDraft({ ...draft, display_name: e.target.value })} placeholder="AOTMS ERP" />
           </Field>
           <Field label="Website">
             <input className={INPUT} value={draft.website} onChange={(e) => setDraft({ ...draft, website: e.target.value })} placeholder="https://biriyani-box.com" />

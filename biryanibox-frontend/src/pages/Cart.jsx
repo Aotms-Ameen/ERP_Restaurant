@@ -148,7 +148,7 @@ const OrderBillModal = ({ order, fallbackOrderNumber, fallbackTotal, onClose }) 
         {/* Header */}
         <div className="flex items-start justify-between gap-3">
           <div>
-            <p className="text-[10px] font-black uppercase tracking-widest text-primary">Biryani Box</p>
+            <p className="text-[10px] font-black uppercase tracking-widest text-primary">AOTMS ERP</p>
             <h3 className="text-xl font-black text-white mt-1">Order Bill</h3>
             <p className="text-xs text-text-muted mt-1">
               {orderNo ? `#${orderNo}` : ''}{order.created_at ? ` · ${formatWhen(order.created_at)}` : ''}
@@ -332,7 +332,7 @@ const LiveOrderTracker = ({ orderId, orderNumber, placedItems, grandTotal, newCo
     completed_cooking: '✅ Your order is ready at the counter!',
     at_counter:        '🏪 Your order is packed and at the counter!',
     dispatched:        '📦 Order is packed and waiting at the counter',
-    paid:              '🎉 Picked up! Thank you for choosing Biryani Box',
+    paid:              '🎉 Picked up! Thank you for choosing AOTMS ERP',
   };
   const displayTotal   = order?.total ?? grandTotal;
   const displayOrderNum = order?.order_number || orderNumber;

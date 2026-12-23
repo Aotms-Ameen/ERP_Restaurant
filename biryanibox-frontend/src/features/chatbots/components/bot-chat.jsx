@@ -23,7 +23,7 @@ const nextKey = () => {
   return `m${seq}`;
 };
 
-export function BotChat({ flow, businessName = 'Biryani Box' }) {
+export function BotChat({ flow, businessName = 'AOTMS ERP' }) {
   const [thread, setThread] = useState([]);
   const [text, setText] = useState('');
   const [paused, setPaused] = useState(false);

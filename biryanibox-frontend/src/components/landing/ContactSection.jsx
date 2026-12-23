@@ -48,7 +48,7 @@ export default function ContactSection() {
             <span className="bb-eyebrow">PRIVATE DINING & ATELIER</span>
             <h2 className="bb-section-title">
               Visit the
-              <span className="bb-serif-italic"> Biryani Box Kitchen.</span>
+              <span className="bb-serif-italic"> AOTMS ERP Kitchen.</span>
             </h2>
             <p className="bb-section-lead">
               A South Indian Authentic Kitchen — available daily for sealed handi dispatch,

@@ -42,7 +42,7 @@ const resend = new Resend(process.env.RESEND_API_KEY || 're_key_not_configured')
 
 const sendEmail = async ({ to, subject, html }) => {
   if (!process.env.RESEND_API_KEY) { console.log(`[Email] ${subject} → ${to}`); return; }
-  try { await resend.emails.send({ from: process.env.RESEND_FROM || 'Biryani Box <no-reply@biryanibox.com>', to, subject, html }); }
+  try { await resend.emails.send({ from: process.env.RESEND_FROM || 'AOTMS ERP <no-reply@biryanibox.com>', to, subject, html }); }
   catch (err) { console.error('[Email]', err.message); }
 };
 
@@ -209,11 +209,11 @@ router.post('/', protect, authorize('owner', 'manager'), async (req, res, next) 
           // Send all emails concurrently (Promise.allSettled so one failure doesn't block others)
           await Promise.allSettled(customers.map(customer => sendEmail({
             to: customer.email,
-            subject: `${emoji} ${title} — Biryani Box`,
+            subject: `${emoji} ${title} — AOTMS ERP`,
             html: `
               <div style="font-family:sans-serif;max-width:520px;margin:auto;background:#111;padding:36px;border-radius:20px;color:#fff;">
                 <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:24px;">
-                  <h1 style="color:#f97316;margin:0;font-size:22px;">Biryani Box 🍛</h1>
+                  <h1 style="color:#f97316;margin:0;font-size:22px;">AOTMS ERP 🍛</h1>
                   <span style="background:${badgeColor}22;color:${badgeColor};border:1px solid ${badgeColor}44;padding:4px 12px;border-radius:20px;font-size:11px;font-weight:800;letter-spacing:0.1em;">${badgeText}</span>
                 </div>
 
@@ -233,13 +233,13 @@ router.post('/', protect, authorize('owner', 'manager'), async (req, res, next) 
                 </div>` : ''}
 
                 <div style="background:#1a1a1a;border-radius:12px;padding:16px;margin-bottom:20px;border-left:3px solid #f97316;">
-                  <p style="color:#888;font-size:11px;margin:0 0 4px;text-transform:uppercase;letter-spacing:0.1em;">From Biryani Box</p>
+                  <p style="color:#888;font-size:11px;margin:0 0 4px;text-transform:uppercase;letter-spacing:0.1em;">From AOTMS ERP</p>
                   <p style="color:#aaa;font-size:12px;margin:0;">Hi ${customer.name || 'Valued Customer'}, thank you for being a part of our community. We hope to see you soon!</p>
                 </div>
 
                 <p style="color:#444;font-size:11px;margin-top:20px;text-align:center;">
-                  You are receiving this because you have an account with Biryani Box.<br/>
-                  <strong style="color:#f97316;">The Biryani Box Team</strong>
+                  You are receiving this because you have an account with AOTMS ERP.<br/>
+                  <strong style="color:#f97316;">The AOTMS ERP Team</strong>
                 </p>
               </div>
             `,

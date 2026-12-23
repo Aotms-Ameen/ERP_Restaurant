@@ -156,7 +156,7 @@ const TrackOrder = () => {
         {/* Header */}
         <div className="flex items-center justify-between">
           <Link to="/" className="text-left">
-            <p className="text-[10px] font-black uppercase tracking-[0.25em] text-primary">Biryani Box</p>
+            <p className="text-[10px] font-black uppercase tracking-[0.25em] text-primary">AOTMS ERP</p>
             <h1 className="text-2xl font-serif font-bold text-white">Live Order Tracking</h1>
           </Link>
           <button
@@ -331,7 +331,7 @@ const TrackOrder = () => {
             </div>
 
             <div className="text-center">
-              <Link to="/" className="text-xs font-bold text-primary hover:underline">← Back to Biryani Box</Link>
+              <Link to="/" className="text-xs font-bold text-primary hover:underline">← Back to AOTMS ERP</Link>
             </div>
           </>
         ) : null}

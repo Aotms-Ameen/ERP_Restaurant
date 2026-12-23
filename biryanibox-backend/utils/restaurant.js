@@ -8,7 +8,7 @@ const parseCoord = (value, fallback) => {
 };
 
 const restaurant = {
-  name: String(process.env.RESTAURANT_NAME || process.env.BILL_RESTAURANT_NAME || 'Biryani Box').trim(),
+  name: String(process.env.RESTAURANT_NAME || process.env.BILL_RESTAURANT_NAME || 'AOTMS ERP').trim(),
   address: String(process.env.RESTAURANT_ADDRESS || '2nd Floor, Pothuri Towers, Opposite DV Manor, MG Road, Vijayawada').trim(),
   phone: String(process.env.RESTAURANT_PHONE || '').trim(),
   lat: parseCoord(process.env.RESTAURANT_LAT, 16.5077),

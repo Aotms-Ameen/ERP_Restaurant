@@ -12,7 +12,7 @@ const resend = new Resend(process.env.RESEND_API_KEY || 're_key_not_configured')
 
 const sendEmail = async ({ to, subject, html }) => {
   if (!process.env.RESEND_API_KEY) { console.log(`[Email] ${subject} → ${to}`); return; }
-  try { await resend.emails.send({ from: process.env.RESEND_FROM || 'Biryani Box <no-reply@biryanibox.com>', to, subject, html }); }
+  try { await resend.emails.send({ from: process.env.RESEND_FROM || 'AOTMS ERP <no-reply@biryanibox.com>', to, subject, html }); }
   catch (err) { console.error('[Email]', err.message); }
 };
 
@@ -108,10 +108,10 @@ router.post('/', async (req, res, next) => {
       const typeLabel     = escapeHtml(item.event_type || 'Catering');
       await sendEmail({
         to: customerEmail,
-        subject: 'Catering Request Received — Biryani Box',
+        subject: 'Catering Request Received — AOTMS ERP',
         html: `
           <div style="font-family:sans-serif;max-width:520px;margin:auto;background:#111;padding:36px;border-radius:20px;color:#fff;">
-            <h1 style="color:#f97316;margin-bottom:4px;">Biryani Box 🍛</h1>
+            <h1 style="color:#f97316;margin-bottom:4px;">AOTMS ERP 🍛</h1>
             <p style="color:#888;font-size:13px;margin-bottom:28px;">Catering Request</p>
             <h2 style="font-size:20px;margin-bottom:8px;">Hi ${customerName}!</h2>
             <p style="color:#ccc;margin-bottom:20px;">We've received your catering request. Our team will prepare a detailed quotation and send it to you shortly.</p>
@@ -176,10 +176,10 @@ router.patch('/:id/status', protect, authorize('owner','manager'), async (req, r
         const guestLabel     = escapeHtml(item.guests || item.guest_count || '—');
         await sendEmail({
           to: customerEmail,
-          subject: '❌ Catering Request Cancelled — Biryani Box',
+          subject: '❌ Catering Request Cancelled — AOTMS ERP',
           html: `
             <div style="font-family:sans-serif;max-width:520px;margin:auto;background:#111;padding:36px;border-radius:20px;color:#fff;">
-              <h1 style="color:#f97316;margin-bottom:4px;">Biryani Box 🍛</h1>
+              <h1 style="color:#f97316;margin-bottom:4px;">AOTMS ERP 🍛</h1>
               <p style="color:#888;font-size:13px;margin-bottom:28px;">Catering Cancellation</p>
               <h2 style="font-size:20px;margin-bottom:8px;">Dear ${customerName},</h2>
               <p style="color:#ccc;margin-bottom:20px;">We are truly sorry to inform you that your catering request has been <strong style="color:#ef4444;">cancelled</strong>.</p>
@@ -195,7 +195,7 @@ router.patch('/:id/status', protect, authorize('owner','manager'), async (req, r
                 <p style="color:#ccc;font-size:13px;line-height:1.6;margin:0;">We are sorry for the disappointment this may have caused. Our team was unable to accommodate your catering request at this time. We genuinely hope you will give us another opportunity to serve you — please reach out and we will do our best to make it right!</p>
               </div>
               <p style="color:#666;font-size:12px;">Please contact us if you would like to discuss alternative options or reschedule.</p>
-              <p style="color:#444;font-size:12px;margin-top:20px;">With sincere apologies,<br/><strong style="color:#f97316;">The Biryani Box Team</strong></p>
+              <p style="color:#444;font-size:12px;margin-top:20px;">With sincere apologies,<br/><strong style="color:#f97316;">The AOTMS ERP Team</strong></p>
             </div>
           `,
         });
@@ -213,10 +213,10 @@ router.patch('/:id/status', protect, authorize('owner','manager'), async (req, r
       if (customerEmail) {
         await sendEmail({
           to: customerEmail,
-          subject: '🎉 Thank You — Catering Event Completed! | Biryani Box',
+          subject: '🎉 Thank You — Catering Event Completed! | AOTMS ERP',
           html: `
             <div style="font-family:sans-serif;max-width:520px;margin:auto;background:#111;padding:36px;border-radius:20px;color:#fff;">
-              <h1 style="color:#f97316;margin-bottom:4px;">Biryani Box 🍛</h1>
+              <h1 style="color:#f97316;margin-bottom:4px;">AOTMS ERP 🍛</h1>
               <p style="color:#888;font-size:13px;margin-bottom:28px;">Event Completion</p>
               <h2 style="font-size:22px;margin-bottom:8px;">Thank you, ${customerName}! 🎊</h2>
               <p style="color:#ccc;line-height:1.7;margin-bottom:20px;">
@@ -235,7 +235,7 @@ router.patch('/:id/status', protect, authorize('owner','manager'), async (req, r
                 <p style="color:#22c55e;font-size:13px;font-weight:bold;margin:0 0 6px;">We would love to hear from you!</p>
                 <p style="color:#ccc;font-size:13px;line-height:1.6;margin:0;">Your feedback means the world to us. We look forward to being part of your next celebration. 🍛</p>
               </div>
-              <p style="color:#444;font-size:12px;margin-top:24px;">With warm regards,<br/><strong style="color:#f97316;">The Biryani Box Team</strong></p>
+              <p style="color:#444;font-size:12px;margin-top:24px;">With warm regards,<br/><strong style="color:#f97316;">The AOTMS ERP Team</strong></p>
             </div>
           `,
         });
@@ -273,13 +273,13 @@ router.patch('/:id/send-quotation', protect, authorize('owner','manager'), async
       const safeMessage    = quotation_message ? escapeHtml(quotation_message).replace(/\r?\n/g, '<br/>') : '';
       await sendEmail({
         to: customerEmail,
-        subject: '📋 Your Catering Quotation — Biryani Box',
+        subject: '📋 Your Catering Quotation — AOTMS ERP',
         html: `
           <div style="font-family:sans-serif;max-width:520px;margin:auto;background:#111;padding:36px;border-radius:20px;color:#fff;">
-            <h1 style="color:#f97316;margin-bottom:4px;">Biryani Box 🍛</h1>
+            <h1 style="color:#f97316;margin-bottom:4px;">AOTMS ERP 🍛</h1>
             <p style="color:#888;font-size:13px;margin-bottom:28px;">Catering Quotation</p>
             <h2 style="font-size:20px;margin-bottom:8px;">Dear ${customerName},</h2>
-            <p style="color:#ccc;margin-bottom:20px;">Thank you for choosing Biryani Box for your event! Here is our quotation for your catering request.</p>
+            <p style="color:#ccc;margin-bottom:20px;">Thank you for choosing AOTMS ERP for your event! Here is our quotation for your catering request.</p>
             <div style="background:#1a1a1a;border-radius:14px;padding:20px;margin-bottom:20px;">
               <p style="color:#888;font-size:12px;margin:0 0 12px;text-transform:uppercase;letter-spacing:0.1em;">Event Details</p>
               <table style="width:100%;font-size:14px;">
@@ -295,7 +295,7 @@ router.patch('/:id/send-quotation', protect, authorize('owner','manager'), async
               <p style="color:#ccc;font-size:14px;line-height:1.6;margin:0;">${safeMessage}</p>
             </div>` : ''}
             <p style="color:#666;font-size:12px;">Please reply to this email or contact us to confirm your booking. We look forward to making your event special!</p>
-            <p style="color:#444;font-size:12px;margin-top:20px;">Warm regards,<br/><strong style="color:#f97316;">The Biryani Box Team</strong></p>
+            <p style="color:#444;font-size:12px;margin-top:20px;">Warm regards,<br/><strong style="color:#f97316;">The AOTMS ERP Team</strong></p>
           </div>
         `,
       });
@@ -384,10 +384,10 @@ router.get('/send-reminders', protect, authorize('owner', 'manager'), async (req
       for (const chef of chefs) {
         await sendEmail({
           to: chef.email,
-          subject: '👨‍🍳 Catering Event Tomorrow — Prep Heads Up! | Biryani Box',
+          subject: '👨‍🍳 Catering Event Tomorrow — Prep Heads Up! | AOTMS ERP',
           html: `
             <div style="font-family:sans-serif;max-width:520px;margin:auto;background:#111;padding:36px;border-radius:20px;color:#fff;">
-              <h1 style="color:#f97316;">Biryani Box 🍛</h1>
+              <h1 style="color:#f97316;">AOTMS ERP 🍛</h1>
               <p>Hi <strong>${escapeHtml(chef.name)}</strong>,</p>
               <p style="color:#ccc;">Just a heads-up — there's a <strong style="color:#f97316;">catering event tomorrow</strong> that needs your prep:</p>
               <div style="background:#1a1a1a;border-radius:14px;padding:20px;margin:20px 0;">
@@ -399,7 +399,7 @@ router.get('/send-reminders', protect, authorize('owner', 'manager'), async (req
                 </table>
               </div>
               <p style="color:#666;font-size:12px;">Please coordinate with the manager for any special preparations.</p>
-              <p style="color:#444;font-size:12px;margin-top:20px;">Biryani Box Kitchen Team</p>
+              <p style="color:#444;font-size:12px;margin-top:20px;">AOTMS ERP Kitchen Team</p>
             </div>
           `,
         });
@@ -412,10 +412,10 @@ router.get('/send-reminders', protect, authorize('owner', 'manager'), async (req
       for (const mgr of managers) {
         await sendEmail({
           to: mgr.email,
-          subject: '📅 Catering Reminder — Event Tomorrow | Biryani Box',
+          subject: '📅 Catering Reminder — Event Tomorrow | AOTMS ERP',
           html: `
             <div style="font-family:sans-serif;max-width:520px;margin:auto;background:#111;padding:36px;border-radius:20px;color:#fff;">
-              <h1 style="color:#f97316;">Biryani Box 🍛</h1>
+              <h1 style="color:#f97316;">AOTMS ERP 🍛</h1>
               <p>Hi <strong>${escapeHtml(mgr.name)}</strong>,</p>
               <p style="color:#ccc;">Reminder — catering event scheduled for <strong style="color:#f97316;">tomorrow (${tomorrowStr})</strong>:</p>
               <div style="background:#1a1a1a;border-radius:14px;padding:20px;margin:20px 0;">
@@ -427,7 +427,7 @@ router.get('/send-reminders', protect, authorize('owner', 'manager'), async (req
                   <tr><td style="color:#888;padding:4px 0;">Status</td><td style="text-align:right;color:#f97316;font-weight:bold;">${statusLabel}</td></tr>
                 </table>
               </div>
-              <p style="color:#666;font-size:12px;">Biryani Box Management System</p>
+              <p style="color:#666;font-size:12px;">AOTMS ERP Management System</p>
             </div>
           `,
         });
@@ -438,10 +438,10 @@ router.get('/send-reminders', protect, authorize('owner', 'manager'), async (req
       if (customerEmail) {
         await sendEmail({
           to: customerEmail,
-          subject: '⏰ Your Catering Event is Tomorrow — Biryani Box',
+          subject: '⏰ Your Catering Event is Tomorrow — AOTMS ERP',
           html: `
             <div style="font-family:sans-serif;max-width:520px;margin:auto;background:#111;padding:36px;border-radius:20px;color:#fff;">
-              <h1 style="color:#f97316;">Biryani Box 🍛</h1>
+              <h1 style="color:#f97316;">AOTMS ERP 🍛</h1>
               <p style="color:#888;font-size:13px;margin-bottom:28px;">Catering Reminder</p>
               <h2 style="font-size:20px;">Your event is tomorrow, ${customerLabel}!</h2>
               <p style="color:#ccc;margin:16px 0;">This is a friendly reminder that your catering order is scheduled for <strong style="color:#f97316;">${tomorrowStr}</strong>.</p>
@@ -453,7 +453,7 @@ router.get('/send-reminders', protect, authorize('owner', 'manager'), async (req
                 </table>
               </div>
               <p style="color:#666;font-size:12px;">If you have any last-minute changes, please contact us immediately. We look forward to serving you!</p>
-              <p style="color:#444;font-size:12px;margin-top:20px;">Warm regards,<br/><strong style="color:#f97316;">The Biryani Box Team</strong></p>
+              <p style="color:#444;font-size:12px;margin-top:20px;">Warm regards,<br/><strong style="color:#f97316;">The AOTMS ERP Team</strong></p>
             </div>
           `,
         });

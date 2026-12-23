@@ -20,12 +20,12 @@ const sendGiftCardEmail = async ({ receiver_email, receiver_name, sender_name, c
   }
   try {
     await resend.emails.send({
-      from:    process.env.RESEND_FROM || 'Biryani Box <no-reply@biryanibox.com>',
+      from:    process.env.RESEND_FROM || 'AOTMS ERP <no-reply@biryanibox.com>',
       to:      receiver_email,
-      subject: `${sender_name || 'Someone'} sent you a Biryani Box Gift Card!`,
+      subject: `${sender_name || 'Someone'} sent you an AOTMS ERP Gift Card!`,
       html: `
         <div style="font-family:sans-serif;max-width:520px;margin:auto;background:#111;padding:40px;border-radius:20px;color:#fff;">
-          <h1 style="color:#f97316;font-size:28px;margin-bottom:4px;">BIRYANI BOX</h1>
+          <h1 style="color:#f97316;font-size:28px;margin-bottom:4px;">AOTMS ERP</h1>
           <p style="color:#888;font-size:13px;margin-bottom:30px;">Gift Card</p>
           <h2 style="font-size:20px;margin-bottom:8px;">Hi ${escapeHtml(receiver_name || 'Friend')} 🎁</h2>
           <p style="color:#ccc;margin-bottom:20px;">${escapeHtml(sender_name || 'Someone special')} sent you a gift card worth <strong style="color:#f97316;">₹${escapeHtml(denomination)}</strong>!</p>
@@ -34,7 +34,7 @@ const sendGiftCardEmail = async ({ receiver_email, receiver_name, sender_name, c
             <p style="font-size:32px;font-weight:900;letter-spacing:8px;color:#f97316;font-family:monospace;">${escapeHtml(code)}</p>
           </div>
           <p style="color:#f97316;font-size:13px;font-weight:bold;margin-top:8px;">⚠️ One-time use only — this code becomes invalid after first use.</p>
-          <p style="color:#888;font-size:12px;margin-top:8px;">Use this code at checkout on Biryani Box. Valid for 1 year.</p>
+          <p style="color:#888;font-size:12px;margin-top:8px;">Use this code at checkout on AOTMS ERP. Valid for 1 year.</p>
           <p style="color:#444;font-size:11px;margin-top:24px;">Do not share this code with anyone you don't trust.</p>
         </div>
       `,

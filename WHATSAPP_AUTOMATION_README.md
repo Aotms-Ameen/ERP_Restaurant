@@ -8,7 +8,7 @@
 
 ## 1. Goal
 
-Make the BiryaniBox WhatsApp Automation module actually *work* end to end:
+Make the AOTMS ERP WhatsApp Automation module actually *work* end to end:
 
 1. An owner or manager opens **Dashboard → Automation → WhatsApp Automation → WhatsApp**.
 2. They paste the **six Meta connection values** (the same values the reference product asks for).
@@ -35,7 +35,7 @@ The single most important outcome: **an inbound message from a real phone reache
 
 ---
 
-## 3. Current state in BiryaniBox
+## 3. Current state in AOTMS ERP
 
 Already built and working (do **not** rebuild these):
 
@@ -59,7 +59,7 @@ So the module is **a partial port that cannot currently complete a connection re
 
 These are the fields to take from the reference product. Order matters — it is the order the operator reads them off the Meta console.
 
-| # | Reference field | Where it comes from in Meta | BiryaniBox column | Today |
+| # | Reference field | Where it comes from in Meta | AOTMS ERP column | Today |
 |---|---|---|---|---|
 | 1 | `accessToken` | Business settings → Users → **System users** → Generate token (`whatsapp_business_messaging` + `whatsapp_business_management`) | `access_token` | Exists — **stored in plaintext** |
 | 2 | `phoneNumberId` | WhatsApp Manager → **Phone numbers** → numeric ID under the display number (not the phone number) | `phone_number_id` | Exists (nullable, not unique) |
@@ -76,7 +76,7 @@ Validation rules to carry over (server-side is authoritative; the browser mirror
 | Access token | trimmed, length 20–2048, must not be empty |
 | Phone number ID | digits only, 5–25 |
 | App ID | optional; when present digits only, 6–25 |
-| App secret | 16–128 chars of `A-Z a-z 0-9 _ -` (widen BiryaniBox's current strict 32-hex rule, which rejects valid secrets) |
+| App secret | 16–128 chars of `A-Z a-z 0-9 _ -` (widen AOTMS ERP's current strict 32-hex rule, which rejects valid secrets) |
 | Graph version | `v` + 1–2 digits + `.` + 1 digit |
 | WABA ID | digits only, 5–25 |
 

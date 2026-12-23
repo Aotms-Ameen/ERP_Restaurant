@@ -307,11 +307,11 @@ export default function ScrollytellingStage({ onOrderNow, onExploreMenu }) {
   };
 
   return (
-    <section id="top" ref={stageRef} className="bb-stage" aria-label="Biryani Box Interactive Reveal">
+    <section id="top" ref={stageRef} className="bb-stage" aria-label="AOTMS ERP Interactive Reveal">
       <div className="bb-sticky-viewport">
         <img
           src={frameUrl(0)}
-          alt="Biryani Box signature porcelain handi with saffron basmati, marinated meat, egg, gold leaf, and raita"
+          alt="AOTMS ERP signature porcelain handi with saffron basmati, marinated meat, egg, gold leaf, and raita"
           fetchpriority="high"
           decoding="async"
           className={`bb-fallback-hero ${firstFrameReady && !deviceConfig.lowPower ? 'is-hidden' : ''}`}
@@ -321,7 +321,7 @@ export default function ScrollytellingStage({ onOrderNow, onExploreMenu }) {
           <canvas
             ref={canvasRef}
             className="bb-stage-canvas"
-            aria-label="Scroll-linked 360 separation of Biryani Box signature handi"
+            aria-label="Scroll-linked 360 separation of AOTMS ERP signature handi"
           />
         )}
 

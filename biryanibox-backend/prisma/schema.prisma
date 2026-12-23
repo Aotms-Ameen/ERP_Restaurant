@@ -1,4 +1,4 @@
-// Biryani Box — Prisma schema
+// AOTMS ERP — Prisma schema
 // Mongoose -> Postgres migration. Converted domains so far:
 //   Phase 1: User, MenuItem
 //   Phase 4: Order, OrderItem, CartItem, Address
@@ -1873,7 +1873,7 @@ model WhatsAppBotFlow {
 model WhatsAppAssistant {
   id String @id @default("assistant")
 
-  name            String @default("Biryani Box assistant")
+  name            String @default("AOTMS ERP assistant")
   description     String @default("")
   // The owner's own instruction, appended to the built-in prompt.
   system_prompt   String @default("")

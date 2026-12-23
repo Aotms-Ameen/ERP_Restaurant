@@ -35,7 +35,7 @@ class _LegalSheet extends StatelessWidget {
             children: <Widget>[
               Text(title, style: AppTypography.section),
               const SizedBox(height: AppSpacing.xs),
-              Text('BiryaniBox Rider · app version 1.0', style: AppTypography.caption),
+              Text('AOTMS ERP Rider · app version 1.0', style: AppTypography.caption),
               const SizedBox(height: AppSpacing.lg),
               for (final (String heading, String body) in sections) ...<Widget>[
                 Text(heading, style: AppTypography.bodyStrong),
@@ -54,11 +54,11 @@ class _LegalSheet extends StatelessWidget {
 const List<(String, String)> _termsSections = <(String, String)>[
   (
     'Using the rider app',
-    'BiryaniBox Rider is provided to registered delivery partners of BiryaniBox so they can receive, accept and complete delivery requests placed with the outlet.',
+    'AOTMS ERP Rider is provided to registered delivery partners of AOTMS ERP so they can receive, accept and complete delivery requests placed with the outlet.',
   ),
   (
     'Account approval',
-    'New registrations are reviewed by the BiryaniBox owner. You can sign in only after your profile and documents are approved, and you must keep your vehicle, licence and payout details accurate and up to date.',
+    'New registrations are reviewed by the AOTMS ERP owner. You can sign in only after your profile and documents are approved, and you must keep your vehicle, licence and payout details accurate and up to date.',
   ),
   (
     'Deliveries and OTPs',
@@ -74,7 +74,7 @@ const List<(String, String)> _termsSections = <(String, String)>[
   ),
   (
     'Contact',
-    'Questions about these terms can be raised with the BiryaniBox outlet you deliver for.',
+    'Questions about these terms can be raised with the AOTMS ERP outlet you deliver for.',
   ),
 ];
 

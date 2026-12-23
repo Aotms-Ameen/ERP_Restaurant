@@ -241,7 +241,7 @@ const Reservations = () => {
             Book Your <span className="text-primary">Experience.</span>
           </h1>
           <p className="text-text-muted max-w-lg">
-            Reserve your perfect table at Biryani Box. We'll confirm within 30 minutes.
+            Reserve your perfect table at AOTMS ERP. We'll confirm within 30 minutes.
           </p>
         </MotionDiv>
 

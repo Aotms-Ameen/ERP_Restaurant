@@ -3,7 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../constants/app_constants.dart';
 import 'token_store.dart';
 
-/// Shared HTTP client for the BiryaniBox ERP backend. Every request carries the
+/// Shared HTTP client for the AOTMS ERP backend. Every request carries the
 /// rider's JWT once a session exists.
 final apiClientProvider = Provider<Dio>((Ref ref) {
   final TokenStore tokens = ref.watch(tokenStoreProvider);

@@ -28,12 +28,12 @@ DATABASE_URL=postgres://... ADMIN_SETUP_SECRET=... COOKIE_INSECURE=1 npm run dev
 `COOKIE_INSECURE=1` is only for plain-http localhost. Tables are created automatically on first request.
 Create the first admin once at `/setup` (needs `ADMIN_SETUP_SECRET`).
 
-To run it inside the platform (at `/party`, sharing the BiryaniBox Postgres), see
-[Run inside BiryaniBox](#run-inside-biryanibox-at-party) below.
+To run it inside the platform (at `/party`, sharing the AOTMS ERP Postgres), see
+[Run inside AOTMS ERP](#run-inside-aotms-erp-at-party) below.
 
-## Run inside BiryaniBox at /party
+## Run inside AOTMS ERP at /party
 
-BiryaniBox serves this app on its own origin under `/party`, so for the customer it is one
+AOTMS ERP serves this app on its own origin under `/party`, so for the customer it is one
 site: **Games** and **Party** in the navbar, plus a "Party Animal" card on `/games`. The app
 keeps its own database, its own login and its own deploy — only the path and the header
 change.
@@ -58,7 +58,7 @@ NEXT_PUBLIC_PARENT_URL=http://localhost:5173
 ### Database: its own schema, never `public`
 
 `lib/db.js` creates `users`, `sessions`, `rooms`, `audit_log`, `bank_*` … with unqualified
-names, and BiryaniBox (Prisma) already owns `public.users` — `CREATE TABLE IF NOT EXISTS
+names, and AOTMS ERP (Prisma) already owns `public.users` — `CREATE TABLE IF NOT EXISTS
 users` would silently match the wrong table and every query would fail on missing columns.
 So point `DATABASE_URL` at a schema of its own:
 
@@ -91,7 +91,7 @@ nothing else in this app has to change.
 `next/link` and `next/navigation` add the base path themselves. The only hand-built URLs go
 through `lib/basePath.js` → `withBase()`: `components/api.js` (every JSON call), the avatar
 `<img src>` in `components/party/pics.js`, and the avatar upload in `app/me/page.js`. The
-header's "← BiryaniBox" link uses `NEXT_PUBLIC_PARENT_URL` and collapses to its arrow below
+header's "← AOTMS ERP" link uses `NEXT_PUBLIC_PARENT_URL` and collapses to its arrow below
 480 px.
 
 ## Adding a game

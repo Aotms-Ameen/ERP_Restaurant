@@ -98,7 +98,7 @@ const seed = async () => {
   ] });
   console.log('Chef profiles seeded (6 chefs)');
 
-  // ── Menu Items (from Biryani Box Menu) ───────────────────────────────────────
+  // ── Menu Items (from AOTMS ERP Menu) ───────────────────────────────────────
   await prisma.menuItem.createMany({ data: [
 
     // ── DOSA CORNER (11 items) ──
@@ -532,7 +532,7 @@ const seed = async () => {
       description: 'Thick sweetened hung curd with saffron, cardamom, and dry fruits.',
     },
   ] });
-  console.log('Menu items seeded (59 items — full Biryani Box Menu)');
+  console.log('Menu items seeded (59 items — full AOTMS ERP Menu)');
 
   // ── Ingredients (25 items) ─────────────────────────────────────────────────
   await prisma.ingredient.createMany({ data: [

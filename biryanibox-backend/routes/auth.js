@@ -164,7 +164,7 @@ const sendViaResend = async ({ to, subject, html }) => {
   if (!client) return false;
 
   const { data, error } = await client.emails.send({
-    from: process.env.RESEND_FROM || 'Biryani Box <no-reply@biriyani-box.com>',
+    from: process.env.RESEND_FROM || 'AOTMS ERP <no-reply@biriyani-box.com>',
     to,
     subject,
     html,
@@ -181,7 +181,7 @@ const sendViaSmtp = async ({ to, subject, html }) => {
   if (!transport) return false;
 
   const info = await transport.sendMail({
-    from:    `"Biryani Box" <${process.env.SMTP_USER}>`,
+    from:    `"AOTMS ERP" <${process.env.SMTP_USER}>`,
     to,
     subject,
     html,
@@ -204,7 +204,7 @@ const sendViaBrevo = async ({ to, subject, html }) => {
       Accept: 'application/json',
     },
     body: JSON.stringify({
-      sender:      { name: 'Biryani Box', email: process.env.BREVO_SENDER || process.env.SMTP_USER || 'maheshchoudare21@gmail.com' },
+      sender:      { name: 'AOTMS ERP', email: process.env.BREVO_SENDER || process.env.SMTP_USER || 'maheshchoudare21@gmail.com' },
       to:          [{ email: to }],
       subject,
       htmlContent: html,
@@ -279,7 +279,7 @@ const verifySupabaseOtp = async (email, otp) => {
   }
 };
 
-const sendOTPEmail = async (email, otp, name, subject = 'Your Biryani Box OTP Code') => {
+const sendOTPEmail = async (email, otp, name, subject = 'Your AOTMS ERP OTP Code') => {
   if (await sendOTPEmailViaSupabase(email, name)) return;
 
   const result = await sendEmail({
@@ -287,7 +287,7 @@ const sendOTPEmail = async (email, otp, name, subject = 'Your Biryani Box OTP Co
     subject,
     html: `
       <div style="font-family:sans-serif;max-width:480px;margin:auto;padding:32px;background:#111;color:#fff;border-radius:16px;">
-        <h2 style="color:#f97316;">Biryani Box 🍛</h2>
+        <h2 style="color:#f97316;">AOTMS ERP 🍛</h2>
         <p>Hi <strong>${escapeHtml(name || 'there')}</strong>,</p>
         <p>Your one-time verification code is:</p>
         <div style="font-size:40px;font-weight:900;letter-spacing:8px;color:#f97316;padding:20px 0;">${otp}</div>
@@ -533,7 +533,7 @@ async function notifyOwnersOfAccountRequest(user) {
 
     const html = `
       <div style="font-family:sans-serif;max-width:480px;margin:auto;padding:32px;background:#111;color:#fff;border-radius:16px;">
-        <h2 style="color:#f97316;">Biryani Box 🍛</h2>
+        <h2 style="color:#f97316;">AOTMS ERP 🍛</h2>
         <p>A new account requested access from the sign-in portal:</p>
         <table style="width:100%;font-size:14px;margin:16px 0;">
           <tr><td style="color:#888;padding:4px 0;">Name</td><td style="text-align:right;">${escapeHtml(user.name)}</td></tr>
@@ -545,7 +545,7 @@ async function notifyOwnersOfAccountRequest(user) {
     `;
     for (const owner of emailOwners) {
       try {
-        await sendEmail({ to: owner.email, subject: 'New account request — Biryani Box', html });
+        await sendEmail({ to: owner.email, subject: 'New account request — AOTMS ERP', html });
       } catch (mailErr) {
         console.warn('[Auth] Owner email for account request failed:', mailErr.message);
       }
@@ -607,7 +607,7 @@ router.post('/register-request/send-otp', async (req, res, next) => {
     }
 
     try {
-      await sendOTPEmail(normalizedEmail, otp.otp_code, fullName || existing?.name || 'there', 'Verify your email — Biryani Box');
+      await sendOTPEmail(normalizedEmail, otp.otp_code, fullName || existing?.name || 'there', 'Verify your email — AOTMS ERP');
     } catch (mailErr) {
       console.error('[Email] Signup OTP delivery failed:', mailErr.message);
       if (mailErr.code === 'OTP_COOLDOWN') {
@@ -989,7 +989,7 @@ router.post('/mfa/setup', mfaActorAuth, async (req, res, next) => {
       qr_code: enrolled.qrCode,
       secret: enrolled.secret,
       uri: enrolled.uri,
-      issuer: 'Biryani Box',
+      issuer: 'AOTMS ERP',
       account: user.email,
     });
   } catch (err) { return sendMfaError(res, err); }
@@ -1288,10 +1288,10 @@ router.post('/forgot-password', async (req, res, next) => {
     try {
       const result = await sendEmail({
         to: normalizedEmail,
-        subject: 'Reset your Biryani Box password',
+        subject: 'Reset your AOTMS ERP password',
         html: `
           <div style="font-family:sans-serif;max-width:480px;margin:auto;padding:32px;background:#111;color:#fff;border-radius:16px;">
-            <h2 style="color:#f97316;">Biryani Box 🍛</h2>
+            <h2 style="color:#f97316;">AOTMS ERP 🍛</h2>
             <p>Hi <strong>${escapeHtml(user.name || 'there')}</strong>,</p>
             <p>We received a request to reset your password. This link expires in 10 minutes.</p>
             <p style="padding:20px 0;">
@@ -1364,7 +1364,7 @@ router.post('/forgot-password-otp', async (req, res, next) => {
     });
 
     try {
-      await sendOTPEmail(normalizedEmail, otp.otp_code, user.name, 'Reset Your Biryani Box Password');
+      await sendOTPEmail(normalizedEmail, otp.otp_code, user.name, 'Reset Your AOTMS ERP Password');
     } catch (mailErr) {
       console.error('[Email] Reset OTP delivery failed:', mailErr.message);
       if (mailErr.code === 'OTP_COOLDOWN') {

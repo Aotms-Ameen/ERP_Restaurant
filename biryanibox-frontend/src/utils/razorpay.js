@@ -72,7 +72,7 @@ export const openRazorpayCheckout = async ({ session, customer = {}, description
       amount: session.amount,
       currency: session.currency || 'INR',
       order_id: session.razorpay_order_id,
-      name: 'Biryani Box',
+      name: 'AOTMS ERP',
       description: description || `Order ${session.order?.number || ''}`.trim(),
       image: '/image.png',
       prefill: {

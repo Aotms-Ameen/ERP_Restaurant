@@ -37,7 +37,7 @@ export default class ErrorBoundary extends React.Component {
         <div style={{ maxWidth: 420, textAlign: 'center' }}>
           <h1 style={{ fontSize: 22, fontWeight: 800, marginBottom: 8 }}>Something went wrong</h1>
           <p style={{ fontSize: 14, color: '#6B7280', marginBottom: 20, lineHeight: 1.6 }}>
-            Please refresh the page to try again. If the problem continues, contact the Biryani Box
+            Please refresh the page to try again. If the problem continues, contact the AOTMS ERP
             team on WhatsApp or at ameen@aotms.com.
           </p>
           <button

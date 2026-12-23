@@ -55,8 +55,8 @@ class PendingApprovalScreen extends StatelessWidget {
             const SizedBox(height: AppSpacing.md),
             Text(
               email == null
-                  ? 'Your rider application has been received. The BiryaniBox owner will review your profile and documents before activating your account.'
-                  : 'Your rider application for $email has been received. The BiryaniBox owner will review your profile and documents before activating your account.',
+                  ? 'Your rider application has been received. The AOTMS ERP owner will review your profile and documents before activating your account.'
+                  : 'Your rider application for $email has been received. The AOTMS ERP owner will review your profile and documents before activating your account.',
               style: AppTypography.body.copyWith(color: AppColors.darkGrey),
               textAlign: TextAlign.center,
             ),

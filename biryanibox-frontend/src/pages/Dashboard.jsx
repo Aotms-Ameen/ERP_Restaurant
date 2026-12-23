@@ -1296,7 +1296,7 @@ const PickupOtpModal = ({ deliveryId, orderNumber, onClose }) => {
               </p>
             </div>
             <p className="gl-muted" style={{ fontSize: 11, marginTop: 10, lineHeight: 1.5 }}>
-              The rider enters this 4-digit code in the BiryaniBox Rider app to confirm pickup. Share it only when the rider is at the counter.
+              The rider enters this 4-digit code in the AOTMS ERP Rider app to confirm pickup. Share it only when the rider is at the counter.
             </p>
           </div>
         ) : (
@@ -9363,7 +9363,7 @@ const FinanceCenter = ({ orders }) => {
                   const blob = new Blob([csv], { type: 'text/csv' });
                   const url = URL.createObjectURL(blob);
                   const a = document.createElement('a'); a.href = url;
-                  a.download = 'biryanibox_budget_template.csv';
+                  a.download = 'aotms_erp_budget_template.csv';
                   document.body.appendChild(a); a.click();
                   document.body.removeChild(a); URL.revokeObjectURL(url);
                 }}
@@ -11289,7 +11289,7 @@ const CustomersPanel = () => {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = 'biryanibox_customers.csv';
+    a.download = 'aotms_erp_customers.csv';
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);

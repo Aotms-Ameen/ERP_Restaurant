@@ -109,7 +109,7 @@ export default function LandingNavbar({ onScrollToSection, forceVisible = false,
           }}
         >
           <span className="bb-brand-mark" aria-hidden="true" />
-          <span className="bb-brand-text">BIRYANI BOX</span>
+          <span className="bb-brand-text">AOTMS ERP</span>
         </a>
 
         <nav className="bb-nav-links" aria-label="Primary Navigation">

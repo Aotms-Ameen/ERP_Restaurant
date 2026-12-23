@@ -240,7 +240,7 @@ router.patch('/:id/approval', protect, authorize('owner'), async (req, res, next
       user_id: user.id,
       type: 'account_approved',
       title: '✅ Account Approved',
-      message: 'Your Biryani Box account has been approved by the owner. You can now sign in.',
+      message: 'Your AOTMS ERP account has been approved by the owner. You can now sign in.',
     }).catch(() => {});
 
     res.json({ success: true, message: `${user.name}'s account approved.`, data: selectSafeUser(user) });

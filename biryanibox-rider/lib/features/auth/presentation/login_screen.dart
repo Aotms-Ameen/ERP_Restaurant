@@ -93,7 +93,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
             Text('Welcome back', style: AppTypography.heading),
             const SizedBox(height: AppSpacing.xs),
             Text(
-              'Sign in with your BiryaniBox rider account to start receiving delivery requests.',
+              'Sign in with your AOTMS ERP rider account to start receiving delivery requests.',
               style: AppTypography.body.copyWith(color: AppColors.darkGrey),
             ),
             const SizedBox(height: AppSpacing.xxl),
@@ -164,7 +164,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                 const Expanded(child: Divider()),
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
-                  child: Text('New to BiryaniBox?', style: AppTypography.caption),
+                  child: Text('New to AOTMS ERP?', style: AppTypography.caption),
                 ),
                 const Expanded(child: Divider()),
               ],

@@ -78,12 +78,12 @@ export default function Terms() {
             </h1>
             <p className="bb-section-lead">
               The agreement between you and {TERMS_COMPANY} for access to and use of the
-              Biryani Box ordering services, staff tools and related messaging features.
+              AOTMS ERP ordering services, staff tools and related messaging features.
             </p>
             <div className="bb-legal-meta">
               <span>{TERMS_UPDATED}</span>
               <span className="bb-legal-meta-dot" aria-hidden="true">·</span>
-              <span>Applies to www.biryani-box.com and the Biryani Box ordering services</span>
+              <span>Applies to www.biryani-box.com and the AOTMS ERP ordering services</span>
             </div>
             <button type="button" className="bb-btn-secondary bb-legal-back" onClick={() => navigate('/')}>
               <ArrowLeft size={15} strokeWidth={1.75} />

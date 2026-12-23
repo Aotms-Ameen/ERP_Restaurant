@@ -74,7 +74,7 @@ const missing = () => new AssistantError(
 /** What an empty assistant is, so the screen renders before the first save. */
 const defaults = () => ({
   id: ID,
-  name: 'Biryani Box assistant',
+  name: 'AOTMS ERP assistant',
   description: '',
   system_prompt: '',
   max_reply_chars: 900,
@@ -171,7 +171,7 @@ async function current() {
 }
 
 const agentOf = (row) => ({
-  name: row.name || 'Biryani Box assistant',
+  name: row.name || 'AOTMS ERP assistant',
   systemPrompt: String(row.system_prompt || '').trim(),
   maxReplyChars: CAPS.includes(Number(row.max_reply_chars)) ? Number(row.max_reply_chars) : 900,
 });
@@ -181,7 +181,7 @@ async function save(input) {
   const data = {};
 
   if (input.name !== undefined) {
-    data.name = String(input.name || '').trim().slice(0, MAX_NAME) || 'Biryani Box assistant';
+    data.name = String(input.name || '').trim().slice(0, MAX_NAME) || 'AOTMS ERP assistant';
   }
 
   if (input.description !== undefined) {

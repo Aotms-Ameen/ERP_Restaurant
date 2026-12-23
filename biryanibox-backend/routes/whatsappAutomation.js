@@ -42,7 +42,7 @@ const isDuplicate = (err) => err && err.code === 'P2002';
 // Customer-facing replies always speak as the restaurant. `account.business_name`
 // is whatever Meta verified on the connected WABA (it can be another venture's
 // legal name), so it must never leak into an assistant reply or fallback line.
-const RESTAURANT_NAME = 'Biryani Box';
+const RESTAURANT_NAME = 'AOTMS ERP';
 
 /** The kinds Meta sends that carry a file this inbox must keep a handle on. */
 const ATTACHMENT_KINDS = new Set(['image', 'video', 'audio', 'document', 'sticker']);

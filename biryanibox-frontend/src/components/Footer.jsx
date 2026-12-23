@@ -13,8 +13,8 @@ const Footer = () => {
           {/* Logo + Tagline */}
           <div className="space-y-6">
             <a href="/" className="text-4xl font-black flex items-center gap-2">
-              <span className="text-primary">BIRYANI</span>
-              <span className="text-white">BOX</span>
+              <span className="text-primary">AOTMS</span>
+              <span className="text-white">ERP</span>
             </a>
             <p className="text-text-muted text-sm leading-relaxed">
               A South Indian Authentic Kitchen — crafted with tradition, love, and the finest spices.
@@ -80,7 +80,7 @@ const Footer = () => {
         {/* Bottom bar */}
         <div className="pt-10 border-t border-white/5 flex flex-wrap justify-between items-center gap-4">
           <p className="text-xs text-white/30">
-            © 2026 Biryani Box · A South Indian Authentic Kitchen ·{' '}
+            © 2026 AOTMS ERP · A South Indian Authentic Kitchen ·{' '}
             <Link to="/privacy-policy" className="hover:text-white/60 transition-colors">Privacy Policy</Link>
           </p>
           <p className="text-xs text-white/20">

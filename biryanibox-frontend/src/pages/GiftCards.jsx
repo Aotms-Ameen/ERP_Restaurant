@@ -202,7 +202,7 @@ const GiftCards = () => {
   useAutoRefresh(loadCards, 30000);
 
   const handlePurchase = async () => {
-    if (!isStaff) { setError('Gift cards can only be issued by the Biryani Box team.'); return; }
+    if (!isStaff) { setError('Gift cards can only be issued by the AOTMS ERP team.'); return; }
     if (!form.sender_name.trim())    { setError('Your name is required'); return; }
     if (!form.sender_email.trim())   { setError('Your email is required'); return; }
     if (!form.receiver_email.trim()) { setError('Receiver email is required'); return; }
@@ -351,7 +351,7 @@ const GiftCards = () => {
           !isStaff ? (
             <div className="text-center py-16 bg-secondary/40 border border-white/10 rounded-3xl px-6">
               <Gift size={40} className="mx-auto mb-4 text-white/20" />
-              <p className="text-white/70 font-bold mb-2">Gift cards are issued by the Biryani Box team</p>
+              <p className="text-white/70 font-bold mb-2">Gift cards are issued by the AOTMS ERP team</p>
               <p className="text-white/40 text-xs max-w-md mx-auto mb-6">
                 Ask at the restaurant or contact us to purchase a gift card. Once issued, the code is emailed to the recipient and the card appears under Received Cards.
               </p>
@@ -368,7 +368,7 @@ const GiftCards = () => {
                 <div className="absolute top-0 right-0 p-10 opacity-10"><Gift size={260} /></div>
                 <div className="h-full flex flex-col justify-between relative z-10">
                   <div className="flex justify-between items-start">
-                    <div className="text-2xl font-black italic tracking-tighter">BIRYANI BOX</div>
+                    <div className="text-2xl font-black italic tracking-tighter">AOTMS ERP</div>
                     <div className="w-10 h-10 bg-white/10 rounded-xl border border-white/20 flex items-center justify-center">
                       <span className="text-[9px] font-black uppercase">1×USE</span>
                     </div>

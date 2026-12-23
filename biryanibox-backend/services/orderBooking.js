@@ -1015,7 +1015,7 @@ const sendKitchenConfirmation = async ({ order, items = [], removedItems = [], e
 // answers come back through the webhook (handleBillTap) and never need the bot
 // flow: the button id carries both the payment option and the order.
 
-const RESTAURANT_NAME = process.env.BILL_RESTAURANT_NAME || 'Biryani Box';
+const RESTAURANT_NAME = process.env.BILL_RESTAURANT_NAME || 'AOTMS ERP';
 
 const billUpi = () => ({
   id: String(process.env.BILL_UPI_ID || process.env.UPI_ID || 'biryanibox@upi').trim(),
@@ -1678,7 +1678,7 @@ const sendStaffWhatsApp = async ({
 };
 
 /**
- * Opens the Rider Hub in the Biryani Box app (or the web Rider Hub when the app
+ * Opens the Rider Hub in the AOTMS ERP app (or the web Rider Hub when the app
  * is not installed) on the rider's phone. The optional delivery id lets the hub
  * accept or reject that exact order straight from the WhatsApp notification.
  */
@@ -1733,7 +1733,7 @@ const notifyRidersOnAccept = async ({ order, etaMinutes, deliveryId = null } = {
       ? `Payment: Collect ₹${total} cash on delivery.`
       : 'Payment: Prepaid — no cash to collect.');
   }
-  lines.push('', 'Tap Accept to reserve the delivery in the Biryani Box app, or Reject to skip it. You will get an ERP alert once the order is prepared.');
+  lines.push('', 'Tap Accept to reserve the delivery in the AOTMS ERP app, or Reject to skip it. You will get an ERP alert once the order is prepared.');
   const text = lines.join('\n');
 
   const facts = {

@@ -80,7 +80,7 @@ async function geocodeAddress(address) {
         + `?q=${encodeURIComponent(query)}&format=json&limit=1&addressdetails=0&viewbox=${viewbox}`;
       const response = await fetch(url, {
         headers: {
-          'User-Agent': 'BiryaniBox/1.0 (restaurant-delivery-management)',
+          'User-Agent': 'AOTMS-ERP/1.0 (restaurant-delivery-management)',
           'Accept-Language': 'en',
           'Accept': 'application/json',
         },

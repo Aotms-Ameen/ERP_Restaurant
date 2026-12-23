@@ -135,7 +135,7 @@ export default function QrAccessSection() {
               <span className="bb-serif-italic"> Our Website.</span>
             </h2>
             <p className="bb-section-lead">
-              Point any iPhone or Android camera at the Biryani Box QR code to open our live royal
+              Point any iPhone or Android camera at the AOTMS ERP QR code to open our live royal
               menu, interactive dish reveal, and ordering experience directly in your mobile
               browser.
             </p>
@@ -195,7 +195,7 @@ export default function QrAccessSection() {
             <div className="bb-qr-card">
               <div className="bb-qr-card-brand">
                 <span className="bb-brand-mark" aria-hidden="true" />
-                <span>BIRYANI BOX · VIJAYAWADA, AP</span>
+                <span>AOTMS ERP · VIJAYAWADA, AP</span>
               </div>
 
               {activeUrl && pngDataUrl ? (

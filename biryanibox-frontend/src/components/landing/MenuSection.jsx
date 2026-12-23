@@ -132,7 +132,7 @@ export default function MenuSection({ orderSummary, onChangeOrderMode } = {}) {
         <div className="bb-menu-header">
           <div>
             <span className="bb-eyebrow">
-              BIRYANI BOX CULINARY COLLECTION · {menu.length} CREATIONS
+              AOTMS ERP CULINARY COLLECTION · {menu.length} CREATIONS
             </span>
             <h2 className="bb-section-title">
               The Royal Menu,

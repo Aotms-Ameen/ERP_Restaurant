@@ -136,7 +136,7 @@ app.use('/api/delivery-pricing', require('./routes/deliveryPricing'));
 app.use('/api/payments',        require('./routes/payments'));
 app.use('/api/whatsapp-automation', require('./routes/whatsappAutomation'));
 
-app.get('/', (req, res) => res.json({ message: 'Biryani Box API Running', status: 'ok' }));
+app.get('/', (req, res) => res.json({ message: 'AOTMS ERP API Running', status: 'ok' }));
 
 // Render injects the revision it deployed. From outside, a stale instance and a
 // successful deploy look identical, so this is the one field that tells them
@@ -262,7 +262,7 @@ function startCateringReminderJob() {
 
   const sendEmail = async ({ to, subject, html }) => {
     if (!process.env.RESEND_API_KEY) { console.log(`[CateringReminder] ${subject} → ${to}`); return; }
-    try { await resend.emails.send({ from: process.env.RESEND_FROM || 'Biryani Box <no-reply@biryanibox.com>', to, subject, html }); }
+    try { await resend.emails.send({ from: process.env.RESEND_FROM || 'AOTMS ERP <no-reply@biryanibox.com>', to, subject, html }); }
     catch (err) { console.error('[CateringReminder Email]', err.message); }
   };
 
@@ -312,7 +312,7 @@ function startCateringReminderJob() {
 
         const staffHtml = `
           <div style="font-family:sans-serif;max-width:520px;margin:auto;background:#111;padding:36px;border-radius:20px;color:#fff;">
-            <h1 style="color:#f97316;margin:0 0 4px;">Biryani Box 🍛</h1>
+            <h1 style="color:#f97316;margin:0 0 4px;">AOTMS ERP 🍛</h1>
             <p style="color:#888;font-size:13px;margin-bottom:24px;">24-Hour Catering Alert</p>
             <div style="background:#1a1200;border:2px solid #f97316;border-radius:14px;padding:16px;margin-bottom:20px;text-align:center;">
               <p style="color:#f97316;font-size:18px;font-weight:900;margin:0;">⚠️ Catering Event Tomorrow!</p>
@@ -341,7 +341,7 @@ function startCateringReminderJob() {
               <p style="color:#888;font-size:11px;margin:0 0 8px;text-transform:uppercase;letter-spacing:0.1em;">Menu Items</p>
               <p style="color:#ccc;font-size:13px;line-height:1.6;margin:0;">${safe.menuItems}</p>
             </div>` : ''}
-            <p style="color:#444;font-size:12px;margin-top:20px;">Please ensure all preparations are complete.<br/><strong style="color:#f97316;">Biryani Box System</strong></p>
+            <p style="color:#444;font-size:12px;margin-top:20px;">Please ensure all preparations are complete.<br/><strong style="color:#f97316;">AOTMS ERP System</strong></p>
           </div>
         `;
 
@@ -365,7 +365,7 @@ function startCateringReminderJob() {
           select: { email: true },
         });
         for (const mgr of managers) {
-          await sendEmail({ to: mgr.email, subject: `⚠️ Catering Tomorrow: ${eventType} for ${guestCount} Guests — Biryani Box`, html: staffHtml });
+          await sendEmail({ to: mgr.email, subject: `⚠️ Catering Tomorrow: ${eventType} for ${guestCount} Guests — AOTMS ERP`, html: staffHtml });
         }
 
         // Email chefs

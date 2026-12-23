@@ -34,7 +34,7 @@ class PushMessage {
     }
 
     return PushMessage(
-      title: message.notification?.title ?? read('title') ?? 'BiryaniBox Rider',
+      title: message.notification?.title ?? read('title') ?? 'AOTMS ERP Rider',
       body: message.notification?.body ?? read('body') ?? '',
       type: read('type'),
       event: read('event'),

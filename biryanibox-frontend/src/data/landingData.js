@@ -3,7 +3,7 @@ export const SCROLL_BEATS = [
     id: 'intro',
     range: [0, 0.15],
     align: 'bottom-center',
-    eyebrow: 'BIRYANI BOX · SIGNATURE HANDI',
+    eyebrow: 'AOTMS ERP · SIGNATURE HANDI',
     headline: 'FLAVOUR, REVEALED.',
     subcopy: 'Where tradition becomes an object of desire.',
     isHero: true,

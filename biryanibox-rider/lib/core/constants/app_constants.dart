@@ -1,6 +1,6 @@
 /// App-wide constants.
 abstract final class AppConstants {
-  static const String appName = 'BiryaniBox Rider';
+  static const String appName = 'AOTMS ERP Rider';
   static const String appTagline = 'Deliver happiness, one order at a time.';
   static const String appVersion = '1.0.0';
 

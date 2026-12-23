@@ -197,11 +197,11 @@ router.post('/:id/reply', protect, authorize('owner', 'manager'), async (req, re
       try {
         const replierLabel = role === 'manager' ? 'Manager' : 'Owner';
         await resend.emails.send({
-          from:    process.env.RESEND_FROM || 'Biryani Box <no-reply@biryanibox.com>',
+          from:    process.env.RESEND_FROM || 'AOTMS ERP <no-reply@biryanibox.com>',
           to:      feedback.customer_email,
-          subject: 'Response to your Biryani Box Feedback',
+          subject: 'Response to your AOTMS ERP Feedback',
           html: `<div style="font-family:sans-serif;max-width:520px;margin:auto;padding:32px;background:#111;color:#fff;border-radius:16px;">
-            <h2 style="color:#f97316;">Biryani Box 🍛</h2>
+            <h2 style="color:#f97316;">AOTMS ERP 🍛</h2>
             <p>Dear <strong>${feedback.customer_name || 'Valued Customer'}</strong>,</p>
             <p>Thank you for your feedback. Here is our response from the <strong>${replierLabel}</strong>:</p>
             <div style="background:#1a1a1a;border-left:4px solid #f97316;padding:16px;border-radius:8px;margin:16px 0;">
@@ -209,7 +209,7 @@ router.post('/:id/reply', protect, authorize('owner', 'manager'), async (req, re
             </div>
             <p>Your original feedback (Rating: ${'★'.repeat(feedback.rating)}):</p>
             <blockquote style="color:#888;border-left:3px solid #444;padding-left:12px;">${feedback.message || ''}</blockquote>
-            <p style="color:#888;font-size:12px;margin-top:24px;">Biryani Box Management Team</p>
+            <p style="color:#888;font-size:12px;margin-top:24px;">AOTMS ERP Management Team</p>
           </div>`,
         });
         emailSent = true;

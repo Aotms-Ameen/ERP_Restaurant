@@ -9,7 +9,7 @@ const securityHeaders = [
 
 const nextConfig = {
   poweredByHeader: false,
-  // BiryaniBox serves these games from its own origin at /party (rewrite on the
+  // AOTMS ERP serves these games from its own origin at /party (rewrite on the
   // platform host), so the app is built with that prefix. Empty = standalone.
   basePath: process.env.NEXT_PUBLIC_BASE_PATH || '',
   serverExternalPackages: ['@node-rs/argon2', 'pg'],

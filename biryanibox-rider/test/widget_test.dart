@@ -240,7 +240,7 @@ RiderDelivery _delivery({
     returnStatus: returnStatus,
     items: const <String>['2 × Chicken Dum Biryani'],
     restaurant: const RestaurantInfo(
-      name: 'Biryani Box',
+      name: 'AOTMS ERP',
       address: 'Trenset Mall, Benz Circle, Vijayawada',
     ),
   );
@@ -1176,7 +1176,7 @@ void main() {
       (WidgetTester tester) async {
     await tester.pumpWidget(_buildApp(tokens: _MemoryTokenStore(), repo: _FakeAuthRepository()));
 
-    expect(find.text('BiryaniBox Rider'), findsOneWidget);
+    expect(find.text('AOTMS ERP Rider'), findsOneWidget);
     expect(find.text('Checking your session…'), findsOneWidget);
 
     await _finishSplash(tester);
@@ -1600,7 +1600,7 @@ void main() {
 
     expect(find.byKey(const ValueKey('request-d1')), findsOneWidget);
     expect(find.text('#BB-2048'), findsOneWidget);
-    expect(find.text('Biryani Box'), findsOneWidget);
+    expect(find.text('AOTMS ERP'), findsOneWidget);
     expect(find.text('Trenset Mall, Benz Circle, Vijayawada'), findsOneWidget);
     expect(find.text('Customer · Sneha Reddy'), findsOneWidget);
     expect(find.text('Madhapur, Hyderabad'), findsOneWidget);
@@ -1874,7 +1874,7 @@ void main() {
       '#BB-7001',
     );
     expect(find.byKey(const ValueKey('pickup-restaurant-name')), findsOneWidget);
-    expect(find.text('Biryani Box'), findsOneWidget);
+    expect(find.text('AOTMS ERP'), findsOneWidget);
     expect(find.text('Trenset Mall, Benz Circle, Vijayawada'), findsOneWidget);
     expect(find.text('Order ID'), findsOneWidget);
     expect(find.text('Restaurant contact'), findsOneWidget);

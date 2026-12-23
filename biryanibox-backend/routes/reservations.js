@@ -13,7 +13,7 @@ const resend = new Resend(process.env.RESEND_API_KEY || 're_key_not_configured')
 const sendEmail = async ({ to, subject, html }) => {
   if (!process.env.RESEND_API_KEY) { console.log(`[Email] Would send to ${to}: ${subject}`); return; }
   try {
-    await resend.emails.send({ from: process.env.RESEND_FROM || 'Biryani Box <no-reply@biryanibox.com>', to, subject, html });
+    await resend.emails.send({ from: process.env.RESEND_FROM || 'AOTMS ERP <no-reply@biryanibox.com>', to, subject, html });
     console.log(`[Email] Sent to ${to}`);
   } catch (err) { console.error('[Email]', err.message); }
 };
@@ -166,9 +166,9 @@ router.post('/', async (req, res, next) => {
     if (item.email) {
       await sendEmail({
         to: item.email,
-        subject: 'Reservation Request Received — Biryani Box',
+        subject: 'Reservation Request Received — AOTMS ERP',
         html: `<div style="font-family:sans-serif;max-width:520px;margin:auto;background:#111;padding:36px;border-radius:20px;color:#fff;">
-          <h1 style="color:#f97316;">Biryani Box 🍛</h1>
+          <h1 style="color:#f97316;">AOTMS ERP 🍛</h1>
           <h2>Hi ${item.customer_name}!</h2>
           <p style="color:#ccc;">We've received your reservation request. Our team will review and confirm it shortly.</p>
           <p style="color:#f97316;font-weight:bold;">Date: ${item.date} · Time: ${item.time} · Guests: ${item.guests}</p>
@@ -206,10 +206,10 @@ router.patch('/:id', protect, async (req, res, next) => {
     if (req.body.status === 'completed' && prev?.status !== 'completed' && item.email) {
       await sendEmail({
         to: item.email,
-        subject: '🎉 Thank You for Dining with Us — Biryani Box',
+        subject: '🎉 Thank You for Dining with Us — AOTMS ERP',
         html: `
           <div style="font-family:sans-serif;max-width:520px;margin:auto;background:#111;padding:36px;border-radius:20px;color:#fff;">
-            <h1 style="color:#f97316;margin-bottom:4px;">Biryani Box 🍛</h1>
+            <h1 style="color:#f97316;margin-bottom:4px;">AOTMS ERP 🍛</h1>
             <p style="color:#888;font-size:13px;margin-bottom:28px;">Your Visit is Complete</p>
             <h2 style="font-size:22px;">Dear ${item.customer_name},</h2>
             <p style="color:#ccc;margin:12px 0 20px;">It was a pleasure having you with us today! We hope you enjoyed your dining experience and that every bite was memorable.</p>
@@ -226,8 +226,8 @@ router.patch('/:id', protect, async (req, res, next) => {
               <p style="color:#10b981;font-weight:bold;margin:0 0 8px;">We'd love to see you again!</p>
               <p style="color:#ccc;margin:0;font-size:14px;">Your satisfaction is our greatest reward. We look forward to welcoming you back soon for another unforgettable experience.</p>
             </div>
-            <p style="color:#666;font-size:12px;margin-top:20px;">Thank you for choosing Biryani Box. See you next time! 🙏</p>
-            <p style="color:#444;margin-top:16px;">Warm regards,<br/><strong style="color:#f97316;">The Biryani Box Team</strong></p>
+            <p style="color:#666;font-size:12px;margin-top:20px;">Thank you for choosing AOTMS ERP. See you next time! 🙏</p>
+            <p style="color:#444;margin-top:16px;">Warm regards,<br/><strong style="color:#f97316;">The AOTMS ERP Team</strong></p>
           </div>
         `,
       });
@@ -237,10 +237,10 @@ router.patch('/:id', protect, async (req, res, next) => {
       const cancelReason = req.body.cancellation_reason || req.body.cancel_reason || '';
       await sendEmail({
         to: item.email,
-        subject: '❌ Reservation Cancelled — Biryani Box',
+        subject: '❌ Reservation Cancelled — AOTMS ERP',
         html: `
           <div style="font-family:sans-serif;max-width:520px;margin:auto;background:#111;padding:36px;border-radius:20px;color:#fff;">
-            <h1 style="color:#f97316;margin-bottom:4px;">Biryani Box 🍛</h1>
+            <h1 style="color:#f97316;margin-bottom:4px;">AOTMS ERP 🍛</h1>
             <p style="color:#888;font-size:13px;margin-bottom:28px;">Reservation Update</p>
             <h2 style="font-size:20px;">Dear ${item.customer_name},</h2>
             <p style="color:#ccc;margin:12px 0;">We are truly sorry to inform you that your reservation has been <strong style="color:#ef4444;">cancelled</strong>.</p>
@@ -260,7 +260,7 @@ router.patch('/:id', protect, async (req, res, next) => {
               <p style="color:#ef4444;font-weight:bold;margin:0 0 6px;">We sincerely apologise for any inconvenience caused.</p>
               <p style="color:#ccc;margin:0;">Please feel free to make a new reservation — we would love to make it up to you!</p>
             </div>
-            <p style="color:#444;font-size:12px;margin-top:24px;">With sincere apologies,<br/><strong style="color:#f97316;">The Biryani Box Team</strong></p>
+            <p style="color:#444;font-size:12px;margin-top:24px;">With sincere apologies,<br/><strong style="color:#f97316;">The AOTMS ERP Team</strong></p>
           </div>
         `,
       });
@@ -323,9 +323,9 @@ router.patch('/:id/confirm', protect, authorize('owner','manager','waiter'), asy
     if (shaped.email) {
       await sendEmail({
         to: shaped.email,
-        subject: '✅ Reservation Confirmed — Biryani Box',
+        subject: '✅ Reservation Confirmed — AOTMS ERP',
         html: `<div style="font-family:sans-serif;max-width:520px;margin:auto;background:#111;padding:36px;border-radius:20px;color:#fff;">
-          <h1 style="color:#f97316;">Biryani Box 🍛</h1>
+          <h1 style="color:#f97316;">AOTMS ERP 🍛</h1>
           <h2>Great news, ${shaped.customer_name}! 🎉</h2>
           <p style="color:#ccc;">Your reservation is <strong style="color:#10b981;">confirmed</strong>.</p>
           <div style="background:#1a1a1a;border-radius:14px;padding:20px;margin:16px 0;">
@@ -338,7 +338,7 @@ router.patch('/:id/confirm', protect, authorize('owner','manager','waiter'), asy
           </div>
           ${quotation_message ? `<div style="background:#1a1a1a;border-left:3px solid #f97316;padding:16px;border-radius:8px;margin:16px 0;"><p style="color:#ccc;">${quotation_message}</p></div>` : ''}
           <p style="color:#666;font-size:12px;">Please arrive 5 minutes early. Looking forward to seeing you!</p>
-          <p style="color:#444;">— The Biryani Box Team</p>
+          <p style="color:#444;">— The AOTMS ERP Team</p>
         </div>`,
       });
     }

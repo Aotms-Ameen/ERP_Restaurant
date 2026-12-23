@@ -87,14 +87,14 @@ export default function PrivacyPolicy() {
               <span className="bb-serif-italic"> Policy.</span>
             </h1>
             <p className="bb-section-lead">
-              How Biryani Box collects, uses, stores and protects your personal information when
+              How AOTMS ERP collects, uses, stores and protects your personal information when
               you visit our website, order at a table, get a delivery, book an event or message us
               on WhatsApp.
             </p>
             <div className="bb-legal-meta">
               <span>Last updated: {LAST_UPDATED}</span>
               <span className="bb-legal-meta-dot" aria-hidden="true">·</span>
-              <span>Applies to www.biryani-box.com and the Biryani Box ordering services</span>
+              <span>Applies to www.biryani-box.com and the AOTMS ERP ordering services</span>
             </div>
             <button type="button" className="bb-btn-secondary bb-legal-back" onClick={() => navigate('/')}>
               <ArrowLeft size={15} strokeWidth={1.75} />
@@ -121,7 +121,7 @@ export default function PrivacyPolicy() {
             <article className="bb-legal-content">
               <PolicySection id="introduction" number={1} title="Introduction">
                 <p>
-                  Biryani Box (“Biryani Box”, “we”, “our” or “us”) respects your privacy and is
+                  AOTMS ERP (“AOTMS ERP”, “we”, “our” or “us”) respects your privacy and is
                   committed to handling personal information responsibly. This Privacy Policy
                   explains what we collect, why we collect it, who we share it with and the choices
                   you have when you use our website, table-QR ordering, reservations, catering, gift
@@ -136,7 +136,7 @@ export default function PrivacyPolicy() {
 
               <PolicySection id="who-we-are" number={2} title="Who we are">
                 <p>
-                  Biryani Box — A South Indian Authentic Kitchen, with our flagship kitchen at
+                  AOTMS ERP — A South Indian Authentic Kitchen, with our flagship kitchen at
                   2nd Floor, Pothuri Towers, Opposite DV Manor, MG Road, Vijayawada, Andhra Pradesh 520010, India.
                 </p>
                 <p>
@@ -298,7 +298,7 @@ export default function PrivacyPolicy() {
               <PolicySection id="sharing" number={7} title="Sharing and third-party services">
                 <p>
                   We do not sell your personal information. We share it only with service providers
-                  who help us run Biryani Box, and only as needed for the services they provide:
+                  who help us run AOTMS ERP, and only as needed for the services they provide:
                 </p>
                 <PolicyList
                   items={[
@@ -314,8 +314,8 @@ export default function PrivacyPolicy() {
                 />
                 <p>
                   We may also disclose information if required by law, court order or a lawful
-                  request from authorities, or to protect the rights, safety and security of Biryani
-                  Box, our customers and our staff. Our service providers are permitted to process
+                  request from authorities, or to protect the rights, safety and security of AOTMS
+                  ERP, our customers and our staff. Our service providers are permitted to process
                   information only to provide their services to us.
                 </p>
               </PolicySection>
@@ -382,7 +382,7 @@ export default function PrivacyPolicy() {
 
               <PolicySection id="children" number={12} title="Children's privacy">
                 <p>
-                  Biryani Box is a restaurant service not directed at children. We do not knowingly
+                  AOTMS ERP is a restaurant service not directed at children. We do not knowingly
                   collect personal information from children under 18 without the involvement of a
                   parent or guardian. If you believe a child has provided us personal information,
                   contact us and we will take appropriate steps to remove it.
@@ -410,7 +410,7 @@ export default function PrivacyPolicy() {
               <PolicySection id="contact" number={15} title="Contact us">
                 <p>For questions, privacy requests or complaints, reach out to:</p>
                 <address className="bb-legal-address">
-                  <strong>Biryani Box — A South Indian Authentic Kitchen</strong>
+                  <strong>AOTMS ERP — A South Indian Authentic Kitchen</strong>
                   <br />
                   2nd Floor, Pothuri Towers, Opposite DV Manor, MG Road, Vijayawada, Andhra Pradesh 520010, India
                   <br />

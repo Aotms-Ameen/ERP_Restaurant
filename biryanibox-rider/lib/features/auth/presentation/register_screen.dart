@@ -615,7 +615,7 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
       ),
       const SizedBox(height: AppSpacing.lg),
       Text(
-        'Your details are reviewed by the BiryaniBox owner before your account is activated.',
+        'Your details are reviewed by the AOTMS ERP owner before your account is activated.',
         style: AppTypography.caption,
       ),
     ];

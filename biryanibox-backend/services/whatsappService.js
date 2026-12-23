@@ -1744,7 +1744,7 @@ const fallbackAnswer = (question, settings, businessName) => {
   // contact first writes, so gluing it onto an answer would say it twice.
   if (best) return best;
 
-  const name = businessName || 'Biryani Box';
+  const name = businessName || 'AOTMS ERP';
   return `Thanks for reaching out to ${name}. Our team will reply shortly — you can also call us or order from the website.`;
 };
 
@@ -1765,7 +1765,7 @@ const aiReply = async ({ question, settings, history = [], businessName }) => {
 
   const tone = settings.ai_tone || 'friendly';
   const system = [
-    `You are the WhatsApp assistant for ${businessName || 'Biryani Box'}, a restaurant.`,
+    `You are the WhatsApp assistant for ${businessName || 'AOTMS ERP'}, a restaurant.`,
     `Tone: ${tone}. Keep answers under 90 words, warm and specific.`,
     'Never invent prices, offers or delivery times that are not in the facts below.',
     settings.business_hours_only ? 'If asked outside opening hours, say the team will reply when it opens.' : '',

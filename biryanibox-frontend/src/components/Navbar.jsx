@@ -128,8 +128,8 @@ const Navbar = () => {
 
         {/* Logo */}
         <a onClick={() => navigate(homeHref)} className="text-3xl font-black flex items-center gap-2 group cursor-pointer shrink-0 whitespace-nowrap">
-          <span className="text-primary group-hover:scale-110 transition-transform">BIRYANI</span>
-          <span className="text-white">BOX</span>
+          <span className="text-primary group-hover:scale-110 transition-transform">AOTMS</span>
+          <span className="text-white">ERP</span>
         </a>
 
         {/* Desktop nav */}

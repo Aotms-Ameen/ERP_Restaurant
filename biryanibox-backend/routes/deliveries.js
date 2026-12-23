@@ -322,7 +322,7 @@ router.get('/geocode', protect, async (req, res, next) => {
     const url = `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(q)}&format=json&limit=1&addressdetails=0`;
     const response = await fetch(url, {
       headers: {
-        'User-Agent': 'BiryaniBox/1.0 (restaurant-delivery-management)',
+        'User-Agent': 'AOTMS-ERP/1.0 (restaurant-delivery-management)',
         'Accept-Language': 'en',
         'Accept': 'application/json',
       },
@@ -348,7 +348,7 @@ router.get('/reverse-geocode', optionalProtect, async (req, res) => {
     const url = `https://nominatim.openstreetmap.org/reverse?lat=${lat}&lon=${lng}&format=json&zoom=18&addressdetails=1`;
     const response = await fetch(url, {
       headers: {
-        'User-Agent': 'BiryaniBox/1.0 (restaurant-delivery-management)',
+        'User-Agent': 'AOTMS-ERP/1.0 (restaurant-delivery-management)',
         'Accept-Language': 'en',
         'Accept': 'application/json',
       },

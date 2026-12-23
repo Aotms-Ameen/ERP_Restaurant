@@ -232,7 +232,7 @@ class AvailableFeed {
 /// Pickup counter details (`utils/restaurant.js` on the backend).
 class RestaurantInfo {
   const RestaurantInfo({
-    this.name = 'Biryani Box',
+    this.name = 'AOTMS ERP',
     this.address = '',
     this.phone = '',
     this.lat,
@@ -248,7 +248,7 @@ class RestaurantInfo {
   factory RestaurantInfo.fromJson(Map<String, dynamic>? json) {
     if (json == null) return const RestaurantInfo();
     return RestaurantInfo(
-      name: _str(json['name']) ?? 'Biryani Box',
+      name: _str(json['name']) ?? 'AOTMS ERP',
       address: _str(json['address']) ?? '',
       phone: _str(json['phone']) ?? '',
       lat: _double(json['lat']),

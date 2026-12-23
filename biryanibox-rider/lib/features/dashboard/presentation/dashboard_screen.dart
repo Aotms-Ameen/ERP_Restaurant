@@ -377,7 +377,7 @@ class _ActiveDeliveryCard extends StatelessWidget {
           const SizedBox(height: AppSpacing.lg),
           const _RouteLine(
             icon: Icons.storefront_rounded,
-            title: 'BiryaniBox Kitchen',
+            title: 'AOTMS ERP Kitchen',
             subtitle: 'Pickup · Collect from the kitchen counter',
           ),
           const Padding(

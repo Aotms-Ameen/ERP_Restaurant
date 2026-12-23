@@ -169,7 +169,7 @@ export function AssistantPane() {
                   }}
                 />
                 <span style={{ fontSize: 13.5, fontWeight: 800, color: 'var(--gl-ink-strong)', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  {assistant.name || 'Biryani Box assistant'}
+                  {assistant.name || 'AOTMS ERP assistant'}
                 </span>
               </div>
               <p className="gl-muted" style={{ margin: '6px 0 0', fontSize: 11.5 }}>

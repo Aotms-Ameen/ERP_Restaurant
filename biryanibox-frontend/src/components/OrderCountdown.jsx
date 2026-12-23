@@ -212,7 +212,7 @@ const OrderCountdown = ({ order, className = '' }) => {
           </p>
           {!cancelled && (
             <p className="mt-0.5 text-center text-[10px] font-bold text-white/50">
-              Thank you for dining with Biryani Box — enjoy your meal!
+              Thank you for dining with AOTMS ERP — enjoy your meal!
             </p>
           )}
         </div>

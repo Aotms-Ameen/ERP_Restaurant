@@ -588,8 +588,8 @@ const Auth = () => {
         {/* Brand Header */}
         <div className="text-center mb-8">
           <h1 className="text-4xl font-black tracking-tight mb-1.5">
-            <span className="text-amber-500">BIRYANI</span>
-            <span className="text-gray-900">BOX</span>
+            <span className="text-amber-500">AOTMS</span>
+            <span className="text-gray-900">ERP</span>
           </h1>
           <p className="text-gray-500 text-sm font-medium">
             {mfaStage === 'verify'
@@ -649,7 +649,7 @@ const Auth = () => {
               </div>
               <h2 className="text-lg font-black tracking-tight text-gray-900">Enter your authenticator code</h2>
               <p className="text-xs text-gray-500 font-medium leading-relaxed">
-                Open your authenticator app (Google Authenticator, Authy, Microsoft Authenticator…) and enter the 6-digit code for Biryani Box.
+                Open your authenticator app (Google Authenticator, Authy, Microsoft Authenticator…) and enter the 6-digit code for AOTMS ERP.
               </p>
             </div>
 

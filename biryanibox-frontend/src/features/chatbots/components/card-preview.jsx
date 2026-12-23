@@ -268,7 +268,7 @@ export function CardBubble({ card, side = 'out', onTap }) {
   );
 }
 
-export function CardPreview({ card, businessName = 'Biryani Box' }) {
+export function CardPreview({ card, businessName = 'AOTMS ERP' }) {
   if (!card) {
     return (
       <div className="gl-panel" style={{ padding: 20, textAlign: 'center' }}>

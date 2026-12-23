@@ -74,7 +74,7 @@ export const openRazorpayCheckout = async ({ session, customer = {}, description
       order_id: session.razorpay_order_id,
       name: 'Biryani Box',
       description: description || `Order ${session.order?.number || ''}`.trim(),
-      image: '/favicon.svg',
+      image: '/image.png',
       prefill: {
         name:    customer.name    || undefined,
         email:   customer.email   || undefined,

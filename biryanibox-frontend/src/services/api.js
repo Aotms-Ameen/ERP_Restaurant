@@ -48,77 +48,105 @@ const clearAuthOnUnauthorized = () => {
  */
 const REQUEST_TIMEOUT_MS = 120000;
 
+/**
+ * Identical GET requests that are already in flight (two panels mounting at
+ * once, StrictMode double effects, a poll overlapping a manual refresh) share
+ * one network call instead of hitting the server twice. Nothing is cached: as
+ * soon as the call settles the entry is removed, so later reads stay fresh.
+ */
+const inflightGets = new Map();
+
 const request = async (path, options = {}) => {
-  const { timeout = REQUEST_TIMEOUT_MS, ...rest } = options;
-  // AbortSignal.timeout() exists in every browser this dashboard supports; the
-  // guard keeps the helper usable where it does not.
-  const deadline = typeof AbortSignal !== 'undefined' && AbortSignal.timeout
-    ? AbortSignal.timeout(timeout)
-    : undefined;
+  const { timeout = REQUEST_TIMEOUT_MS, dedupe = true, ...rest } = options;
+  const method = String(rest.method || 'GET').toUpperCase();
+  const canShare = dedupe && method === 'GET' && !rest.signal && !rest.body;
+  const shareKey = canShare
+    ? `${getToken() || ''}|${path}|${rest.headers ? JSON.stringify(rest.headers) : ''}`
+    : null;
 
-  let res;
-  try {
-    res = await fetch(joinUrl(path), {
-      ...rest,
-      signal: rest.signal || deadline,
-      headers: headers(rest.headers, rest.body instanceof FormData),
-    });
-  } catch (networkErr) {
-    if (networkErr?.name === 'TimeoutError' || networkErr?.name === 'AbortError') {
-      throw new Error('The server took too long to answer — check the connection and try again.');
+  if (shareKey && inflightGets.has(shareKey)) return inflightGets.get(shareKey);
+
+  const run = async () => {
+    // AbortSignal.timeout() exists in every browser this dashboard supports; the
+    // guard keeps the helper usable where it does not.
+    const deadline = typeof AbortSignal !== 'undefined' && AbortSignal.timeout
+      ? AbortSignal.timeout(timeout)
+      : undefined;
+
+    let res;
+    try {
+      res = await fetch(joinUrl(path), {
+        ...rest,
+        signal: rest.signal || deadline,
+        headers: headers(rest.headers, rest.body instanceof FormData),
+      });
+    } catch (networkErr) {
+      if (networkErr?.name === 'TimeoutError' || networkErr?.name === 'AbortError') {
+        throw new Error('The server took too long to answer — check the connection and try again.');
+      }
+      throw new Error('Network error — is the server running?');
     }
-    throw new Error('Network error — is the server running?');
-  }
 
-  // 401 = token expired or invalid — clear it to stop cascade errors
-  if (res.status === 401) {
-    // Pre-auth endpoints (login / Google / two-step login) carry their own error
-    // message and must not wipe an unrelated session.
-    const preAuth = path.includes('/auth/login') || path.includes('/auth/staff-login') || path.includes('/auth/google')
-      || path.includes('/auth/mfa/verify') || path.includes('/auth/mfa/challenge')
-      || path.includes('/auth/mfa/setup') || path.includes('/auth/mfa/setup-verify');
-    if (preAuth) {
-      let errData;
-      try { errData = await res.json(); } catch { errData = {}; }
-      const err = new Error(errData.message || 'Invalid credentials. Please check your email and password.');
-      err.code = errData.code;
-      err.status = 401;
+    // 401 = token expired or invalid — clear it to stop cascade errors
+    if (res.status === 401) {
+      // Pre-auth endpoints (login / Google / two-step login) carry their own error
+      // message and must not wipe an unrelated session.
+      const preAuth = path.includes('/auth/login') || path.includes('/auth/staff-login') || path.includes('/auth/google')
+        || path.includes('/auth/mfa/verify') || path.includes('/auth/mfa/challenge')
+        || path.includes('/auth/mfa/setup') || path.includes('/auth/mfa/setup-verify');
+      if (preAuth) {
+        let errData;
+        try { errData = await res.json(); } catch { errData = {}; }
+        const err = new Error(errData.message || 'Invalid credentials. Please check your email and password.');
+        err.code = errData.code;
+        err.status = 401;
+        throw err;
+      }
+      if (!path.includes('/auth/register')) {
+        clearAuthOnUnauthorized();
+      }
+      throw new Error('401');
+    }
+
+    // 404 on cart endpoints — silently return empty data instead of crashing
+    if (res.status === 404 && path.startsWith('/cart')) {
+      return { success: false, data: [], message: 'Not found' };
+    }
+
+    let data;
+    try {
+      const text = await res.text();
+      data = text ? JSON.parse(text) : {};
+    } catch {
+      // A proxy/host error page (HTML) instead of our JSON envelope — report the
+      // status so a stale backend or gateway failure is visible, not cryptic.
+      throw new Error(res.ok
+        ? 'Invalid response from server'
+        : `Server error (HTTP ${res.status}). Please try again in a moment.`);
+    }
+
+    if (!res.ok) {
+      const err = new Error(data.message || 'Request failed');
+      // Carry the machine-readable code through so callers can react to a specific
+      // failure (e.g. a cart line that is no longer on the menu) without matching
+      // on message text.
+      err.code = data.code;
+      err.data = data;
+      err.status = res.status;
       throw err;
     }
-    if (!path.includes('/auth/register')) {
-      clearAuthOnUnauthorized();
-    }
-    throw new Error('401');
-  }
+    return data;
+  };
 
-  // 404 on cart endpoints — silently return empty data instead of crashing
-  if (res.status === 404 && path.startsWith('/cart')) {
-    return { success: false, data: [], message: 'Not found' };
-  }
+  if (!shareKey) return run();
 
-  let data;
-  try {
-    const text = await res.text();
-    data = text ? JSON.parse(text) : {};
-  } catch {
-    // A proxy/host error page (HTML) instead of our JSON envelope — report the
-    // status so a stale backend or gateway failure is visible, not cryptic.
-    throw new Error(res.ok
-      ? 'Invalid response from server'
-      : `Server error (HTTP ${res.status}). Please try again in a moment.`);
-  }
-
-  if (!res.ok) {
-    const err = new Error(data.message || 'Request failed');
-    // Carry the machine-readable code through so callers can react to a specific
-    // failure (e.g. a cart line that is no longer on the menu) without matching
-    // on message text.
-    err.code = data.code;
-    err.data = data;
-    err.status = res.status;
-    throw err;
-  }
-  return data;
+  const promise = run();
+  inflightGets.set(shareKey, promise);
+  const release = () => {
+    if (inflightGets.get(shareKey) === promise) inflightGets.delete(shareKey);
+  };
+  promise.then(release, release);
+  return promise;
 };
 
 /**

@@ -85,7 +85,7 @@ const ActiveOrderStrip = ({ active }) => {
     };
 
     load();
-    interval = setInterval(load, 12000);
+    interval = setInterval(() => { if (!document.hidden) load(); }, 12000);
     return () => { alive = false; clearInterval(interval); };
   }, [active?.orderId]);
 

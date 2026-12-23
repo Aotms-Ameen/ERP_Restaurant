@@ -331,7 +331,8 @@ export const CartProvider = ({ children }) => {
     };
 
     checkActiveOrder();
-    timer = setInterval(checkActiveOrder, 12000);
+    // Skip hidden-tab ticks; the next visible tick catches up.
+    timer = setInterval(() => { if (!document.hidden) checkActiveOrder(); }, 12000);
     return () => { stopped = true; clearInterval(timer); };
   }, [tableNumber, endTableSession, releaseTableSession]);
 

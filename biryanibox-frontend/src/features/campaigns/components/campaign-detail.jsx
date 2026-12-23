@@ -94,6 +94,7 @@ export function CampaignDetail({ id, onBack, notify }) {
     if (status !== 'RUNNING') return undefined;
 
     const timer = setInterval(() => {
+      if (document.hidden) return;
       fetchCampaign(id)
         .then(apply)
         .catch(() => {

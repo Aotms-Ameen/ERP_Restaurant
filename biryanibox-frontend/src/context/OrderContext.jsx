@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback, useContext } from 'react';
 import { AuthContext, OrderContext } from './contexts';
 import { menuAPI, ingredientsAPI, ordersAPI, normalizeIngredient, normalizeOrder } from '../services/api';
 import { MOCK_MENU } from './menuData';
+import { useVisibilityInterval } from '../utils/polling';
 
 export const OrderProvider = ({ children }) => {
   const { user } = useContext(AuthContext) || {};
@@ -90,12 +91,11 @@ export const OrderProvider = ({ children }) => {
     }
   }, []);
 
-  useEffect(() => {
-    loadOrders();
-    // Poll every 10 seconds so dashboards stay in sync
-    const interval = setInterval(loadOrders, 10000);
-    return () => clearInterval(interval);
-  }, [loadOrders]);
+  // Initial load, then poll every 10 seconds only while the tab is visible so
+  // dashboards stay in sync without background network traffic. Returning to
+  // the tab refreshes immediately.
+  useEffect(() => { loadOrders(); }, [loadOrders]);
+  useVisibilityInterval(loadOrders, 10000);
 
   // Coupon system (kept local)
   const [coupons, setCoupons] = useState(() => {

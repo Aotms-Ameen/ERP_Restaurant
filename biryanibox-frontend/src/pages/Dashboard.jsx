@@ -48,8 +48,15 @@ const useAutoRefresh = (callback, intervalMs = 30000) => {
   const savedCallback = useRef(callback);
   useEffect(() => { savedCallback.current = callback; }, [callback]);
   useEffect(() => {
-    const id = setInterval(() => savedCallback.current(true), intervalMs);
-    return () => clearInterval(id);
+    // Visible-tab polling only: hidden tabs stop hitting the API, and returning
+    // to the tab triggers one silent refresh right away.
+    const tick = () => { if (!document.hidden) savedCallback.current(true); };
+    const id = setInterval(tick, intervalMs);
+    document.addEventListener('visibilitychange', tick);
+    return () => {
+      clearInterval(id);
+      document.removeEventListener('visibilitychange', tick);
+    };
   }, [intervalMs]);
 };
 
@@ -8635,8 +8642,10 @@ const Overview = ({ orders }) => {
       const BASE = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
       const token = localStorage.getItem('bb_token');
       const res = await fetch(`${BASE}${url}`, {
-        headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) }
+        headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+        signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(30000) : undefined,
       });
+      if (!res.ok) return;
       const json = await res.json();
       if (json.success) setHubData(json.data);
     } catch {}
@@ -11917,7 +11926,7 @@ const navigate = useNavigate();
       } catch {}
     };
     loadDeliveries();
-    const interval = setInterval(loadDeliveries, 15000);
+    const interval = setInterval(() => { if (!document.hidden) loadDeliveries(); }, 15000);
     return () => clearInterval(interval);
   }, []);
   // ── URL tab history: back/forward navigates between tabs ──────────────────

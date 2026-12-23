@@ -310,7 +310,7 @@ const LiveOrderTracker = ({ orderId, orderNumber, placedItems, grandTotal, newCo
   useEffect(() => {
     fetchOrder();
     const keepWatching = !isCancelled && !isPaid && (ot === 'dine-in' || !isDone || !paymentDone);
-    const id = setInterval(() => { if (keepWatching) fetchOrder(); }, 12000);
+    const id = setInterval(() => { if (keepWatching && !document.hidden) fetchOrder(); }, 12000);
     return () => clearInterval(id);
   }, [fetchOrder, isCancelled, isDone, paymentDone, isPaid, ot]);
 

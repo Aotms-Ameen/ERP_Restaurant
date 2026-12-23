@@ -128,7 +128,7 @@ const TrackOrder = () => {
 
   useEffect(() => {
     if (isDone) return undefined;
-    const id = setInterval(() => fetchOrder(), 10000);
+    const id = setInterval(() => { if (!document.hidden) fetchOrder(); }, 10000);
     return () => clearInterval(id);
   }, [fetchOrder, isDone]);
 

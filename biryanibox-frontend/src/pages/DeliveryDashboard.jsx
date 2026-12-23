@@ -15,8 +15,9 @@ import '../styles/glass-system.css';
 const useAutoRefresh = (cb, ms = 5000) => {
   const ref = useRef(cb);
   useEffect(() => { ref.current = cb; }, [cb]);
-  useEffect(() => {
-    const id = setInterval(() => ref.current(), ms);
+  useEffect(() => {      
+    // Background tabs do not poll; useVisibilityRefresh already reloads on return.
+    const id = setInterval(() => { if (!document.hidden) ref.current(); }, ms);
     return () => clearInterval(id);
   }, [ms]);
 };
@@ -785,7 +786,7 @@ export default function DeliveryDashboard() {
         }
       } catch {}
     };
-    const id = setInterval(checkDispatch, 4000);
+    const id = setInterval(() => { if (!document.hidden) checkDispatch(); }, 4000);
     return () => clearInterval(id);
   }, [loadAll]);
 

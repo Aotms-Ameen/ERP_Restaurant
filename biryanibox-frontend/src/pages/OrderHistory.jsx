@@ -39,8 +39,14 @@ const useAutoRefresh = (callback, ms = 7000) => {
   const cbRef = useRef(callback);
   useEffect(() => { cbRef.current = callback; }, [callback]);
   useEffect(() => {
-    const id = setInterval(() => cbRef.current(true), ms);
-    return () => clearInterval(id);
+    // Poll only while the tab is visible; returning to it refreshes once.
+    const tick = () => { if (!document.hidden) cbRef.current(true); };
+    const id = setInterval(tick, ms);
+    document.addEventListener('visibilitychange', tick);
+    return () => {
+      clearInterval(id);
+      document.removeEventListener('visibilitychange', tick);
+    };
   }, [ms]);
 };
 

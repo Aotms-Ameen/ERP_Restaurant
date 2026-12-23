@@ -10,12 +10,16 @@
 // failure three times, and recomputes the summary from the rows it actually
 // wrote. Nothing in this file trusts a counter it did not just derive.
 //
-// One process runs this service, so a Set is enough to stop a campaign from
-// being drained twice. The database is still the source of truth: every claim
-// is an `updateMany` that only matches rows still `queued`, so a second worker
-// would take different rows rather than the same ones.
+// The claim is still safe with several API instances: every claim is an
+// `updateMany` that only matches rows still `queued`, the `inflight` Set stops
+// the same process from draining a campaign twice, and a shared-state lease
+// (`job:wa-campaign:<id>`) stops two instances from draining the same campaign
+// at once. The periodic scheduler ticks and boot recovery run under their own
+// lease, so only one instance fires them per interval.
 
 const prisma = require('../config/prisma');
+const sharedState = require('../utils/sharedState');
+const jobLease = require('../utils/jobLease');
 const wa = require('./whatsappService');
 const templateLibrary = require('./whatsappTemplateLibrary');
 const templateSend = require('./whatsappTemplateSend');
@@ -30,6 +34,10 @@ const MAX_AUDIENCE = 5000;
 const STALE_CLAIM_MS = 15 * 60 * 1000;
 
 const inflight = new Set();
+
+/** A campaign drain holds this lease; renewed each batch, expires on crash. */
+const CAMPAIGN_LEASE_MS = 90 * 1000;
+const campaignLease = (campaignId) => `job:wa-campaign:${campaignId}`;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -222,6 +230,27 @@ const run = async (campaignId) => {
   if (inflight.has(campaignId)) return { alreadyRunning: true };
   inflight.add(campaignId);
 
+  // Another instance may already be draining this campaign. Its lease expires
+  // within CAMPAIGN_LEASE_MS if it crashes, after which a tick takes over.
+  let leaseToken = null;
+  try {
+    leaseToken = await sharedState.acquireLease(campaignLease(campaignId), CAMPAIGN_LEASE_MS);
+  } catch (err) {
+    console.error('[WhatsAppCampaign] Could not acquire campaign lease:', err.message);
+  }
+  if (!leaseToken) {
+    inflight.delete(campaignId);
+    return { alreadyRunning: true };
+  }
+
+  const renewLease = async () => {
+    try {
+      await sharedState.renewLease(campaignLease(campaignId), leaseToken, CAMPAIGN_LEASE_MS);
+    } catch (err) {
+      console.error('[WhatsAppCampaign] Campaign lease renew failed:', err.message);
+    }
+  };
+
   let lastError = null;
 
   try {
@@ -269,6 +298,10 @@ const run = async (campaignId) => {
       : {};
 
     for (;;) {
+      // Keep the lease alive across pauses; a slow batch must not let another
+      // instance decide this drain was abandoned.
+      await renewLease();
+
       // A pause or a stop lands between batches: the batch in flight finishes,
       // and nothing new is claimed after it.
       const current = await prisma.whatsAppCampaign.findUnique({
@@ -378,6 +411,12 @@ const run = async (campaignId) => {
     return { failed: true, message: err.message };
   } finally {
     inflight.delete(campaignId);
+    try {
+      await sharedState.releaseLease(campaignLease(campaignId), leaseToken);
+    } catch (err) {
+      // The TTL still releases it; a failed release only delays the next run.
+      console.error('[WhatsAppCampaign] Could not release campaign lease:', err.message);
+    }
   }
 };
 
@@ -502,8 +541,15 @@ const recoverStale = async () => {
  * window is a single batch.
  */
 const recoverOnBoot = async () => {
+  // Single-instance mode: nothing else can be sending, so every `sending` row
+  // belongs to the dead process. Multi-instance mode: another replica may still
+  // be draining its batch, so only rows past the stale claim window are
+  // released here — the campaign lease decides who drains them.
+  const where = sharedState.driverName() === sharedState.MEMORY
+    ? { status: 'sending' }
+    : { status: 'sending', updated_at: { lt: new Date(Date.now() - STALE_CLAIM_MS) } };
   await prisma.whatsAppCampaignRecipient.updateMany({
-    where: { status: 'sending' },
+    where,
     data: { status: 'queued' },
   });
 
@@ -516,6 +562,20 @@ const recoverOnBoot = async () => {
   if (pending.length) console.log(`[WhatsAppCampaign] Resumed ${pending.length} campaign(s)`);
 
   return { resumed: pending.length };
+};
+
+/**
+ * Drains campaigns left `sending`. Safe to call on every tick: `run()` skips a
+ * campaign whose lease is still held, so only an orphaned drain is picked up.
+ */
+const resumeOrphaned = async () => {
+  const pending = await prisma.whatsAppCampaign.findMany({
+    where: { status: 'sending' },
+    select: { id: true },
+    take: 20,
+  });
+  for (const row of pending) drain(row.id);
+  return { checked: pending.length };
 };
 
 /** Scheduled campaigns whose moment has come. */
@@ -539,21 +599,29 @@ const startScheduled = async () => {
 
 let started = false;
 
+const SCHEDULER_LEASE = 'job:wa-campaign-scheduler';
+const SCHEDULER_TICK_MS = 60 * 1000;
+
 const start = () => {
   if (started) return;
   started = true;
 
   // Give the database connection a moment, then pick up what a restart cut off.
   setTimeout(() => {
-    recoverOnBoot().catch((err) => console.error('[WhatsAppCampaign] Boot recovery failed:', err.message));
+    jobLease.withLease(SCHEDULER_LEASE, 50 * 1000, recoverOnBoot)
+      .catch((err) => console.error('[WhatsAppCampaign] Boot recovery failed:', err.message));
   }, 20000);
 
   setInterval(() => {
-    startScheduled().catch((err) => console.error('[WhatsAppCampaign] Schedule tick failed:', err.message));
-  }, 60 * 1000);
+    jobLease.runScheduled(SCHEDULER_LEASE, SCHEDULER_TICK_MS, async () => {
+      await startScheduled();
+      await resumeOrphaned();
+    }).catch((err) => console.error('[WhatsAppCampaign] Schedule tick failed:', err.message));
+  }, SCHEDULER_TICK_MS);
 
   setInterval(() => {
-    recoverStale().catch((err) => console.error('[WhatsAppCampaign] Stale claim sweep failed:', err.message));
+    jobLease.runScheduled('job:wa-stale-claims', 5 * 60 * 1000, recoverStale)
+      .catch((err) => console.error('[WhatsAppCampaign] Stale claim sweep failed:', err.message));
   }, 5 * 60 * 1000);
 };
 
@@ -571,6 +639,7 @@ module.exports = {
   run,
   recoverStale,
   recoverOnBoot,
+  resumeOrphaned,
   startScheduled,
   start,
 };

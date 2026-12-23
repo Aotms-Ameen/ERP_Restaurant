@@ -1,3 +1,4 @@
+const os = require('os');
 const express = require('express');
 const cors = require('cors');
 const dotenv = require('dotenv');
@@ -5,6 +6,8 @@ const errorHandler = require('./middleware/errorHandler');
 const { securityHeaders } = require('./middleware/securityHeaders');
 const { rateLimit } = require('./middleware/rateLimit');
 const { initErrorMonitoring, attachExpressErrorHandler } = require('./services/monitoring');
+const sharedState = require('./utils/sharedState');
+const jobLease = require('./utils/jobLease');
 
 dotenv.config();
 
@@ -16,6 +19,14 @@ initErrorMonitoring();
 const prisma = require('./config/prisma');
 
 const app = express();
+
+// Identifies the answering process in logs and health output so a load balancer
+// or a rollout can be verified as spreading requests over every instance.
+const INSTANCE_ID = `${process.env.RENDER_INSTANCE_ID || process.env.HOSTNAME || os.hostname() || 'local'}-${process.pid}`;
+
+// Flipped by SIGTERM/SIGINT: in-flight requests finish, new ones are told to
+// retry (with Connection: close so the balancer drops this instance quickly).
+let shuttingDown = false;
 
 // User-supplied strings embedded in HTML emails must be escaped so a customer
 // cannot inject markup into staff inboxes.
@@ -29,7 +40,13 @@ const escapeHtml = (value) => String(value ?? '')
 app.disable('x-powered-by');
 // Cloudflare and Render both proxy the app: without trusting one hop every
 // request would share the proxy's address and a single rate-limit bucket.
-app.set('trust proxy', 1);
+// TRUST_PROXY_HOPS overrides the hop count when another proxy is added in front.
+app.set('trust proxy', Number(process.env.TRUST_PROXY_HOPS) || 1);
+app.use((req, res, next) => {
+  if (!shuttingDown) return next();
+  res.setHeader('Connection', 'close');
+  return res.status(503).json({ success: false, message: 'Server is restarting, please retry shortly' });
+});
 app.use(securityHeaders);
 
 // ── CORS ──────────────────────────────────────────────────────────────────────
@@ -158,6 +175,9 @@ app.get('/api/health', async (req, res) => {
       database: 'up',
       latency_ms: Date.now() - startedAt,
       uptime_s: Math.round(process.uptime()),
+      instance: INSTANCE_ID,
+      memory_rss_mb: Math.round(process.memoryUsage().rss / (1024 * 1024)),
+      shared_state: sharedState.driverName(),
       build,
     });
   } catch (err) {
@@ -167,9 +187,29 @@ app.get('/api/health', async (req, res) => {
       status: 'degraded',
       database: 'down',
       message: 'Database unreachable',
+      instance: INSTANCE_ID,
       build,
     });
   }
+});
+
+// Readiness for a load balancer: the instance takes traffic only when both the
+// database and the selected shared-state driver answer. In memory mode the
+// shared-state check is trivially true; in postgres mode it also proves the
+// shared_state migration has been applied.
+app.get('/api/ready', async (req, res) => {
+  const checks = { database: false, shared_state: false };
+  try { await prisma.$queryRaw`SELECT 1`; checks.database = true; } catch { /* reported below */ }
+  try { await sharedState.probe(); checks.shared_state = true; } catch { /* reported below */ }
+  const ready = checks.database && checks.shared_state;
+  res.status(ready ? 200 : 503).json({
+    success: ready,
+    status: ready ? 'ready' : 'not-ready',
+    checks,
+    shared_state_driver: sharedState.driverName(),
+    instance: INSTANCE_ID,
+    build,
+  });
 });
 
 // Unknown API paths answer JSON, so the frontend never has to parse an HTML
@@ -182,8 +222,12 @@ attachExpressErrorHandler(app);
 app.use(errorHandler);
 
 const PORT = process.env.PORT || 5000;
-app.listen(PORT, () => {
-  console.log(`Server running on port ${PORT}`);
+const server = app.listen(PORT, () => {
+  console.log(`Server running on port ${PORT} (instance ${INSTANCE_ID})`);
+  console.log(`[SharedState] driver: ${sharedState.driverName()}`);
+  if (sharedState.driverName() === sharedState.MEMORY && process.env.NODE_ENV === 'production') {
+    console.warn('[SharedState] memory driver in production — rate limits, login/OTP lockouts, AI counters and the inbox SSE bus are per instance. Apply the shared_state migration and set SHARED_STATE_DRIVER=postgres before running more than one instance.');
+  }
 
   // Payment mode is read from the key prefix, so this line is the cheapest way
   // to notice that a live deploy is still holding a test key (or has no
@@ -225,6 +269,38 @@ app.listen(PORT, () => {
   require('./services/whatsappCampaignRunner').start();
 });
 
+// ── Graceful shutdown ────────────────────────────────────────────────────────
+// A load balancer rolls instances by sending SIGTERM, then waits for the health
+// check to go red before routing elsewhere. Draining here keeps in-flight
+// requests and SSE streams from being cut mid-response during a deploy.
+function shutdown(signal) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  console.log(`[Server] ${signal} received — draining connections`);
+
+  try {
+    require('./utils/inboxBus').closeAll();
+  } catch { /* bus never loaded */ }
+
+  server.close(() => {
+    prisma.$disconnect()
+      .catch(() => {})
+      .finally(() => process.exit(0));
+  });
+  // Keep-alive sockets sitting idle must not hold the drain open.
+  if (typeof server.closeIdleConnections === 'function') server.closeIdleConnections();
+
+  // A stuck connection must not keep a dying instance in the pool forever.
+  const forceMs = Math.max(1000, Number(process.env.SHUTDOWN_TIMEOUT_MS) || 10000);
+  setTimeout(() => {
+    console.error(`[Server] Drain timed out after ${forceMs}ms — forcing exit`);
+    process.exit(1);
+  }, forceMs).unref();
+}
+
+process.on('SIGTERM', () => shutdown('SIGTERM'));
+process.on('SIGINT', () => shutdown('SIGINT'));
+
 // ── Background job: WhatsApp delivery receipts ────────────────────────────────
 // Meta sends each status callback once and never replays it, so a message that
 // never heard back would otherwise sit at "sent" for good. The sweep marks it
@@ -234,18 +310,15 @@ app.listen(PORT, () => {
 function startWhatsAppReceiptJob() {
   const receipts = require('./services/whatsappReceipts');
 
-  const tick = async () => {
-    try {
-      await receipts.run();
-    } catch (err) {
-      console.error('[WhatsAppReceiptJob] Error:', err.message);
-    }
-  };
+  const runTick = () => jobLease.runScheduled('job:whatsapp-receipt-sweep', 10 * 60 * 1000, () => receipts.run())
+    .catch((err) => console.error('[WhatsAppReceiptJob] Error:', err.message));
+  const bootTick = () => jobLease.withLease('job:whatsapp-receipt-sweep:boot', 5 * 60 * 1000, () => receipts.run())
+    .catch((err) => console.error('[WhatsAppReceiptJob] Error:', err.message));
 
   // Every ten minutes: quick enough to matter, slow enough to stay quiet.
-  setInterval(tick, 10 * 60 * 1000);
+  setInterval(runTick, 10 * 60 * 1000);
   // Also run once at startup, after the DB connection has settled.
-  setTimeout(tick, 15000);
+  setTimeout(bootTick, 15000);
   console.log('[WhatsAppReceiptJob] delivery-receipt repair started (runs every 10 min)');
 }
 
@@ -390,10 +463,15 @@ function startCateringReminderJob() {
     }
   }
 
+  const runTick = () => jobLease.runScheduled('job:catering-reminder', 60 * 60 * 1000, checkCateringReminders)
+    .catch((err) => console.error('[CateringReminderJob] Error:', err.message));
+  const bootTick = () => jobLease.withLease('job:catering-reminder:boot', 5 * 60 * 1000, checkCateringReminders)
+    .catch((err) => console.error('[CateringReminderJob] Error:', err.message));
+
   // Run every hour — the guard flag (reminder_24h_sent) prevents duplicate sends
-  setInterval(checkCateringReminders, 60 * 60 * 1000);
+  setInterval(runTick, 60 * 60 * 1000);
   // Also run once at startup (after 10s to let DB connect)
-  setTimeout(checkCateringReminders, 10000);
+  setTimeout(bootTick, 10000);
   console.log('[CateringReminderJob] 24-hour catering reminder scheduler started (runs every hour)');
 }
 
@@ -486,9 +564,14 @@ function startReservationJob() {
     }
   }
 
+  const runTick = () => jobLease.runScheduled('job:reservation-auto-reserve', 5 * 60 * 1000, checkReservations)
+    .catch((err) => console.error('[ReservationJob] Error:', err.message));
+  const bootTick = () => jobLease.withLease('job:reservation-auto-reserve:boot', 2 * 60 * 1000, checkReservations)
+    .catch((err) => console.error('[ReservationJob] Error:', err.message));
+
   // Run every 5 minutes
-  setInterval(checkReservations, 5 * 60 * 1000);
+  setInterval(runTick, 5 * 60 * 1000);
   // Also run once at startup
-  setTimeout(checkReservations, 5000);
+  setTimeout(bootTick, 5000);
   console.log('[ReservationJob] Auto-reserve scheduler started (runs every 5 min)');
 }

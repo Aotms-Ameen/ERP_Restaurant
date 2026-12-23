@@ -77,8 +77,8 @@ const otpLocked = (res, retryAfterSeconds) => res.status(429).json({
   message: `Too many wrong codes. Please try again in ${Math.max(1, Math.ceil(retryAfterSeconds / 60))} minute(s) or request a new code.`,
 });
 
-const otpDenied = (res, email) => {
-  const result = recordFailure(email);
+const otpDenied = async (res, email) => {
+  const result = await recordFailure(email);
   if (result.blocked) return otpLocked(res, result.retryAfterSeconds);
   return res.status(400).json({ success: false, message: 'Invalid OTP' });
 };
@@ -92,8 +92,8 @@ const loginLocked = (res, retryAfterSeconds) => res.status(429).json({
   retry_after: retryAfterSeconds,
 });
 
-const loginDenied = (res, email) => {
-  const result = loginAttempts.recordFailure(email);
+const loginDenied = async (res, email) => {
+  const result = await loginAttempts.recordFailure(email);
   if (result.blocked) return loginLocked(res, result.retryAfterSeconds);
   return res.status(401).json({ success: false, message: 'Invalid credentials' });
 };
@@ -379,7 +379,7 @@ router.post('/send-otp', async (req, res, next) => {
       });
     }
 
-    clearFailures(normalizedEmail);
+    await clearFailures(normalizedEmail);
     res.json({ success: true, message: 'OTP sent to your email' });
   } catch (err) { next(err); }
 });
@@ -401,7 +401,7 @@ router.post('/verify-otp', async (req, res, next) => {
       return res.status(400).json({ success: false, message: `Password must be at least ${PASSWORD_MIN_LENGTH} characters` });
     }
 
-    const lock = isLocked(normalizedEmail);
+    const lock = await isLocked(normalizedEmail);
     if (lock.blocked) return otpLocked(res, lock.retryAfterSeconds);
 
     const pending = await prisma.user.findUnique({ where: { email: normalizedEmail } });
@@ -411,13 +411,13 @@ router.post('/verify-otp', async (req, res, next) => {
     }
     if (!(await verifySupabaseOtp(normalizedEmail, otp))) {
       if (!pending.otp_code || !safeEqual(pending.otp_code, String(otp).trim())) {
-        return otpDenied(res, normalizedEmail);
+        return await otpDenied(res, normalizedEmail);
       }
       if (isExpired(pending.otp_expires)) {
         return res.status(400).json({ success: false, message: 'OTP expired. Request a new one.' });
       }
     }
-    clearFailures(normalizedEmail);
+    await clearFailures(normalizedEmail);
 
     const fullName = (name || `${first_name || ''} ${last_name || ''}`.trim()) || pending.name;
 
@@ -637,7 +637,7 @@ router.post('/register-request/send-otp', async (req, res, next) => {
       });
     }
 
-    clearFailures(normalizedEmail);
+    await clearFailures(normalizedEmail);
     res.json({ success: true, message: `OTP sent to ${normalizedEmail}` });
   } catch (err) {
     if (err?.code === 'P2002') {
@@ -659,7 +659,7 @@ router.post('/register-request/verify-otp', async (req, res, next) => {
       return res.status(400).json({ success: false, message: 'Email and OTP required' });
     }
 
-    const lock = isLocked(normalizedEmail);
+    const lock = await isLocked(normalizedEmail);
     if (lock.blocked) return otpLocked(res, lock.retryAfterSeconds);
 
     const pending = await prisma.user.findUnique({ where: { email: normalizedEmail } });
@@ -671,13 +671,13 @@ router.post('/register-request/verify-otp', async (req, res, next) => {
     }
     if (!(await verifySupabaseOtp(normalizedEmail, otp))) {
       if (!pending.otp_code || !safeEqual(pending.otp_code, String(otp).trim())) {
-        return otpDenied(res, normalizedEmail);
+        return await otpDenied(res, normalizedEmail);
       }
       if (isExpired(pending.otp_expires)) {
         return res.status(400).json({ success: false, message: 'OTP expired. Request a new one.' });
       }
     }
-    clearFailures(normalizedEmail);
+    await clearFailures(normalizedEmail);
 
     await prisma.user.update({
       where: { id: pending.id },
@@ -1112,18 +1112,18 @@ router.post('/login', async (req, res, next) => {
       return res.status(400).json({ success: false, message: 'Email and password required' });
     }
 
-    const lock = loginAttempts.isLocked(normalizedEmail);
+    const lock = await loginAttempts.isLocked(normalizedEmail);
     if (lock.blocked) return loginLocked(res, lock.retryAfterSeconds);
 
     const user = await prisma.user.findUnique({ where: { email: normalizedEmail } });
     if (!user || !user.password_hash) {
-      return loginDenied(res, normalizedEmail);
+      return await loginDenied(res, normalizedEmail);
     }
 
     // A malformed/garbage hash makes bcrypt throw — treat it as a failed login.
     const isMatch = await matchPassword(password, user.password_hash);
-    if (!isMatch) return loginDenied(res, normalizedEmail);
-    loginAttempts.clearFailures(normalizedEmail);
+    if (!isMatch) return await loginDenied(res, normalizedEmail);
+    await loginAttempts.clearFailures(normalizedEmail);
 
     // Accounts that never finished the OTP step used to keep the literal "TEMP"
     // as the password; that must never produce a session.
@@ -1403,7 +1403,7 @@ router.post('/forgot-password-otp', async (req, res, next) => {
       });
     }
 
-    clearFailures(normalizedEmail);
+    await clearFailures(normalizedEmail);
     res.json({ success: true, message: 'OTP sent to your email. Enter it to set a new password.' });
   } catch (err) { next(err); }
 });
@@ -1421,20 +1421,20 @@ router.post('/reset-password-otp', async (req, res, next) => {
       return res.status(400).json({ success: false, message: `Password must be at least ${PASSWORD_MIN_LENGTH} characters` });
     }
 
-    const lock = isLocked(normalizedEmail);
+    const lock = await isLocked(normalizedEmail);
     if (lock.blocked) return otpLocked(res, lock.retryAfterSeconds);
 
     const user = await prisma.user.findUnique({ where: { email: normalizedEmail } });
-    if (!user) return otpDenied(res, normalizedEmail);
+    if (!user) return await otpDenied(res, normalizedEmail);
     if (!(await verifySupabaseOtp(normalizedEmail, otp))) {
       if (!user.otp_code || !safeEqual(user.otp_code, String(otp).trim())) {
-        return otpDenied(res, normalizedEmail);
+        return await otpDenied(res, normalizedEmail);
       }
       if (isExpired(user.otp_expires)) {
         return res.status(400).json({ success: false, message: 'OTP expired. Request a new one.' });
       }
     }
-    clearFailures(normalizedEmail);
+    await clearFailures(normalizedEmail);
 
     // Proving control of the inbox also verifies the address and clears any
     // half-finished signup state.

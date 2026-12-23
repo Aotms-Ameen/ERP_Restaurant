@@ -1,13 +1,18 @@
 // Per-IP fixed-window rate limiter (audit A-02).
 //
-// Dependency-free on purpose: the API only needs a coarse budget to stop OTP
-// brute-forcing and public form spam, and the counters live in memory because
-// the API runs as a single Render instance. A restart resets the budgets,
-// which is acceptable — it never widens an already-limited window.
+// Counters live in sharedState so the budget is fleet-wide: with
+// SHARED_STATE_DRIVER=postgres every instance adds to the same window instead
+// of each replica handing out its own. In the default memory mode the buckets
+// are process-local, which is correct for a single instance.
+//
+// The key carries the window number, so a window expires by TTL and two
+// instances cannot disagree about where it started. If the shared store is
+// unreachable the request is allowed through and the error is logged — a spam
+// limiter must not take the API down with it.
 //
 // Only mutating requests are counted, so reads (health, menu, tracking) are
 // never throttled and polling cannot lock a screen out.
-const buckets = new Map(); // `${name}:${ip}` -> { count, resetAt }
+const sharedState = require('../utils/sharedState');
 
 const MUTATING = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 
@@ -20,39 +25,31 @@ function clientKey(req) {
 }
 
 function rateLimit({ name, windowMs, max }) {
-  return (req, res, next) => {
+  return async (req, res, next) => {
     if (!MUTATING.has(req.method)) return next();
 
     const now = Date.now();
-    const key = `${name}:${clientKey(req)}`;
-    let bucket = buckets.get(key);
-    if (!bucket || bucket.resetAt <= now) {
-      bucket = { count: 0, resetAt: now + windowMs };
-      buckets.set(key, bucket);
-    }
+    const windowStart = Math.floor(now / windowMs) * windowMs;
+    const resetAt = windowStart + windowMs;
+    const key = `rl:${name}:${clientKey(req)}:${windowStart}`;
 
-    bucket.count += 1;
-    if (bucket.count > max) {
-      const retryAfter = Math.max(1, Math.ceil((bucket.resetAt - now) / 1000));
-      res.setHeader('Retry-After', String(retryAfter));
-      return res.status(429).json({
-        success: false,
-        code: 'RATE_LIMITED',
-        message: 'Too many requests. Please wait a moment and try again.',
-      });
+    try {
+      const { count } = await sharedState.add(key, 1, windowMs + 1000);
+      if (count > max) {
+        const retryAfter = Math.max(1, Math.ceil((resetAt - now) / 1000));
+        res.setHeader('Retry-After', String(retryAfter));
+        return res.status(429).json({
+          success: false,
+          code: 'RATE_LIMITED',
+          message: 'Too many requests. Please wait a moment and try again.',
+        });
+      }
+    } catch (err) {
+      console.error(`[RateLimit:${name}] Shared store error, allowing request:`, err.message);
     }
 
     return next();
   };
 }
-
-// Drop expired buckets so a long-running process does not grow forever.
-const sweep = setInterval(() => {
-  const now = Date.now();
-  for (const [key, bucket] of buckets) {
-    if (bucket.resetAt <= now) buckets.delete(key);
-  }
-}, 60 * 1000);
-if (sweep.unref) sweep.unref();
 
 module.exports = { rateLimit };

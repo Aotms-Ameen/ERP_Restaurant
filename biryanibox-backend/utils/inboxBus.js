@@ -6,25 +6,23 @@
  * from another operator — also announces itself here, and any browser holding
  * the stream open re-reads that conversation immediately.
  *
- * Kept in-process on purpose: the API runs as one Render instance, so a
- * module-level set of responses is the entire fan-out. A second instance would
- * need Redis or Postgres LISTEN/NOTIFY to reach the other one's listeners.
+ * In memory mode the fan-out is a module-level set of responses (one API
+ * process). With SHARED_STATE_DRIVER=postgres a publish also lands in the
+ * shared_events table and every instance's poller replays it to its own
+ * listeners, so an operator connected to instance A hears about a message that
+ * instance B received — within one poll tick (SHARED_EVENTS_POLL_MS).
  */
+const sharedState = require('./sharedState');
+
+const CHANNEL = 'inbox:change';
 const clients = new Set();
+let unsubscribeShared = null;
 
-/** Registers a response as a listener. The returned function removes it. */
-const subscribe = (res) => {
-  clients.add(res);
-  return () => clients.delete(res);
-};
-
-/**
- * Tells every open inbox that one conversation moved. A null id means "look at
- * the list" — used when the change is not tied to a single thread.
- */
-const publish = (conversationId = null) => {
+/** Writes an SSE `change` frame to every locally connected inbox. */
+const deliver = (payload) => {
   if (!clients.size) return;
-  const frame = `event: change\ndata: ${JSON.stringify({ conversation_id: conversationId || null })}\n\n`;
+  const conversationId = payload && payload.conversation_id ? payload.conversation_id : null;
+  const frame = `event: change\ndata: ${JSON.stringify({ conversation_id: conversationId })}\n\n`;
 
   for (const res of clients) {
     try {
@@ -37,6 +35,46 @@ const publish = (conversationId = null) => {
   }
 };
 
+/** Registers a response as a listener. The returned function removes it. */
+const subscribe = (res) => {
+  clients.add(res);
+  if (!unsubscribeShared) {
+    unsubscribeShared = sharedState.subscribe(CHANNEL, deliver);
+  }
+  return () => {
+    clients.delete(res);
+    // Stop polling the shared event log once this instance has no open inbox.
+    if (clients.size === 0 && unsubscribeShared) {
+      unsubscribeShared();
+      unsubscribeShared = null;
+    }
+  };
+};
+
+/**
+ * Tells every open inbox (on every instance) that one conversation moved. A
+ * null id means "look at the list" — used when the change is not tied to a
+ * single thread.
+ */
+const publish = (conversationId = null) => {
+  const payload = { conversation_id: conversationId || null };
+  sharedState.publish(CHANNEL, payload).catch((err) => {
+    console.error('[InboxBus] publish failed:', err.message);
+  });
+};
+
 const listeners = () => clients.size;
 
-module.exports = { subscribe, publish, listeners };
+/** Ends every open stream at shutdown so the load balancer can drain cleanly. */
+const closeAll = () => {
+  for (const res of [...clients]) {
+    try { res.end(); } catch { /* already gone */ }
+    clients.delete(res);
+  }
+  if (unsubscribeShared) {
+    unsubscribeShared();
+    unsubscribeShared = null;
+  }
+};
+
+module.exports = { subscribe, publish, listeners, closeAll };

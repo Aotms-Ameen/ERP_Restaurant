@@ -1982,3 +1982,28 @@ model WhatsAppTeamMember {
 
   @@map("whatsapp_team_members")
 }
+
+// Shared state for horizontal scaling (SHARED_STATE_DRIVER=postgres).
+// Short-lived counters and named leases; rows expire by expires_at and the
+// application ignores anything past it, so no cleanup job is required.
+model SharedState {
+  key        String
+  value      Json
+  expires_at DateTime @db.Timestamptz(6)
+
+  @@id([key])
+  @@index([expires_at])
+  @@map("shared_state")
+}
+
+// Append-only hint log for the inbox SSE bus across instances.
+model SharedEvent {
+  id         BigInt   @id @default(autoincrement())
+  channel    String
+  payload    Json     @default("{}")
+  created_at DateTime @default(now()) @db.Timestamptz(6)
+
+  @@index([channel, id])
+  @@index([created_at])
+  @@map("shared_events")
+}

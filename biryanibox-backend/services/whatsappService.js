@@ -1695,7 +1695,7 @@ const aiChat = async ({
   // Every limit is enforced before the provider is contacted: per-user,
   // per-session, per-minute throttling, daily cap and monthly budget.
   const cfg = aiUsage.limits();
-  const slot = aiUsage.reserve({ userKey, sessionKey });
+  const slot = await aiUsage.reserve({ userKey, sessionKey });
   if (!slot.allowed) {
     const wait = slot.retryAfterSeconds ? ` Retry in ${slot.retryAfterSeconds}s.` : '';
     return {

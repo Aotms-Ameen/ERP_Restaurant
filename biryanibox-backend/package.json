@@ -7,6 +7,7 @@
     "start": "node server.js",
     "dev": "node --watch server.js",
     "test": "node --test \"tests/*.test.js\"",
+    "loadtest": "node scripts/loadtest.js",
     "seed": "node utils/seed.js",
     "db:migrate": "prisma migrate dev",
     "db:deploy": "prisma migrate deploy",

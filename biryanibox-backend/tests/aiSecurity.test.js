@@ -112,17 +112,17 @@ test('per-user, per-session, daily and rate limits are enforced', async () => {
   }, async () => {
     aiUsage.resetUsageForTests();
 
-    assert.equal(aiUsage.reserve({ userKey: 'u1', sessionKey: 's1' }).allowed, true);
-    const sessionBlocked = aiUsage.reserve({ userKey: 'u1', sessionKey: 's1' });
+    assert.equal((await aiUsage.reserve({ userKey: 'u1', sessionKey: 's1' })).allowed, true);
+    const sessionBlocked = await aiUsage.reserve({ userKey: 'u1', sessionKey: 's1' });
     assert.equal(sessionBlocked.allowed, false);
     assert.equal(sessionBlocked.reason, 'session-limit');
 
-    assert.equal(aiUsage.reserve({ userKey: 'u1', sessionKey: 's2' }).allowed, true);
-    const userBlocked = aiUsage.reserve({ userKey: 'u1', sessionKey: 's3' });
+    assert.equal((await aiUsage.reserve({ userKey: 'u1', sessionKey: 's2' })).allowed, true);
+    const userBlocked = await aiUsage.reserve({ userKey: 'u1', sessionKey: 's3' });
     assert.equal(userBlocked.allowed, false);
     assert.equal(userBlocked.reason, 'user-limit');
 
-    assert.equal(aiUsage.reserve({ userKey: 'u2', sessionKey: 's4' }).allowed, true);
+    assert.equal((await aiUsage.reserve({ userKey: 'u2', sessionKey: 's4' })).allowed, true);
   });
 });
 
@@ -135,9 +135,9 @@ test('per-minute throttle and daily cap return retry guidance', async () => {
     AI_DAILY_REQUEST_LIMIT: 100,
   }, async () => {
     aiUsage.resetUsageForTests();
-    assert.equal(aiUsage.reserve({ userKey: 'throttled' }).allowed, true);
-    assert.equal(aiUsage.reserve({ userKey: 'throttled' }).allowed, true);
-    const blocked = aiUsage.reserve({ userKey: 'throttled' });
+    assert.equal((await aiUsage.reserve({ userKey: 'throttled' })).allowed, true);
+    assert.equal((await aiUsage.reserve({ userKey: 'throttled' })).allowed, true);
+    const blocked = await aiUsage.reserve({ userKey: 'throttled' });
     assert.equal(blocked.allowed, false);
     assert.equal(blocked.reason, 'rate-limit');
     assert.ok(blocked.retryAfterSeconds >= 1);
@@ -150,8 +150,8 @@ test('per-minute throttle and daily cap return retry guidance', async () => {
     AI_DAILY_REQUEST_LIMIT: 1,
   }, async () => {
     aiUsage.resetUsageForTests();
-    assert.equal(aiUsage.reserve({ userKey: 'd1' }).allowed, true);
-    const blocked = aiUsage.reserve({ userKey: 'd2' });
+    assert.equal((await aiUsage.reserve({ userKey: 'd1' })).allowed, true);
+    const blocked = await aiUsage.reserve({ userKey: 'd2' });
     assert.equal(blocked.allowed, false);
     assert.equal(blocked.reason, 'daily-limit');
   });
@@ -166,7 +166,7 @@ test('usage report tracks tokens, cost (configured pricing), provider/model and 
     AI_PRICE_OUTPUT_PER_1M_USD: 0.6,
   }, async () => {
     aiUsage.resetUsageForTests();
-    aiUsage.reserve({ userKey: 'cost-user' });
+    await aiUsage.reserve({ userKey: 'cost-user' });
     aiUsage.record({
       provider: 'OpenAI',
       model: 'gpt-4o-mini',

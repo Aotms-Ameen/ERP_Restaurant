@@ -9,9 +9,18 @@
 // per-million-token rates through environment variables; until they do, the
 // estimated cost stays at 0 and cost reports say pricing is not configured.
 //
-// Counters live in memory on the API process: they reset on restart and are
-// per Render instance. That is enough to stop runaway loops and answer "how
-// much did the assistant use today?" without a database migration.
+// Limit counters live in sharedState, so with SHARED_STATE_DRIVER=postgres
+// every API instance draws from the same daily / per-user / per-session /
+// per-minute budget and the same monthly spend cap. With the default memory
+// driver the counters are process-local, which is correct for a single
+// instance. The detailed usage report (tokens, successes, per-model breakdown)
+// is still kept per process; fleet-wide enforcement is what is shared.
+//
+// reserve() is async. A shared-store failure fails closed (the call is blocked
+// with reason "storage-unavailable") because the point of the limiter is to
+// protect provider spend.
+
+const sharedState = require('./sharedState');
 
 const num = (name, fallback, { min = 0, max = Number.MAX_SAFE_INTEGER } = {}) => {
   const raw = process.env[name];
@@ -54,12 +63,18 @@ const state = {
   days: new Map(),      // 'YYYY-MM-DD' -> counters
   users: new Map(),     // `${userKey}|${day}` -> count
   sessions: new Map(),  // `${sessionKey}|${day}` -> count
-  throttle: new Map(),  // userKey -> [timestamps in last minute]
   reasons: {},          // normalised failure/block reason -> count
 };
 
 const dayKey = (date = new Date()) => date.toISOString().slice(0, 10);
 const monthKey = (date = new Date()) => date.toISOString().slice(0, 7);
+
+/** TTL that carries a day-scoped counter past the next UTC midnight. */
+function endOfUtcDayTtl(now) {
+  const date = new Date(now);
+  const nextMidnight = Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate() + 1);
+  return Math.max(60 * 1000, nextMidnight - now + 60 * 1000);
+}
 
 function cloneCounters(counters) {
   return { ...counters, byModel: { ...counters.byModel } };
@@ -160,47 +175,73 @@ function block(reason, retryAfterSeconds = null) {
 /**
  * Checks every limit and, when allowed, reserves one request slot.
  * Call this immediately before the provider fetch; call record() when it ends.
+ *
+ * Shared counters are read first and incremented only when every check passes,
+ * so blocked attempts do not consume budget. Two requests racing on different
+ * instances can exceed a limit by at most one per racing instance.
  */
-function reserve({ userKey = 'anonymous', sessionKey = null } = {}) {
+async function reserve({ userKey = 'anonymous', sessionKey = null } = {}) {
   const cfg = limits();
   const now = Date.now();
   const day = dayKey(new Date(now));
   const month = monthKey(new Date(now));
+  const driver = sharedState.driverName();
   prune(now, day);
 
-  const today = dayBucket(day);
+  const dayCounterKey = `ai:day:${day}`;
+  const userCounterKey = `ai:user:${day}:${userKey}`;
+  const sessionCounterKey = sessionKey ? `ai:session:${day}:${sessionKey}` : null;
+  const minuteStart = Math.floor(now / 60000) * 60000;
+  const minuteCounterKey = `ai:minute:${userKey}:${minuteStart}`;
+  const costKey = `ai:month:${month}:cost_micros`;
 
-  if (cfg.monthlyBudgetUsd > 0 && monthSpend(month) >= cfg.monthlyBudgetUsd) {
-    return block('monthly-budget');
-  }
-  if (today.requests >= cfg.dailyRequestLimit) {
-    return block('daily-limit');
-  }
+  try {
+    const [dayRow, userRow, sessionRow, minuteRow, costRow] = await Promise.all([
+      sharedState.get(dayCounterKey),
+      sharedState.get(userCounterKey),
+      sessionCounterKey ? sharedState.get(sessionCounterKey) : Promise.resolve(null),
+      sharedState.get(minuteCounterKey),
+      driver === sharedState.POSTGRES ? sharedState.get(costKey) : Promise.resolve(null),
+    ]);
 
-  const userSlot = `${userKey}|${day}`;
-  if ((state.users.get(userSlot) || 0) >= cfg.maxRequestsPerUser) {
-    return block('user-limit');
-  }
+    const spend = driver === sharedState.POSTGRES
+      ? Number(costRow && costRow.count ? costRow.count : 0) / 1e6
+      : monthSpend(month);
 
-  if (sessionKey) {
-    const sessionSlot = `${sessionKey}|${day}`;
-    if ((state.sessions.get(sessionSlot) || 0) >= cfg.maxRequestsPerSession) {
+    if (cfg.monthlyBudgetUsd > 0 && spend >= cfg.monthlyBudgetUsd) {
+      return block('monthly-budget');
+    }
+    if (Number(dayRow && dayRow.count) >= cfg.dailyRequestLimit) {
+      return block('daily-limit');
+    }
+    if (Number(userRow && userRow.count) >= cfg.maxRequestsPerUser) {
+      return block('user-limit');
+    }
+    if (sessionCounterKey && Number(sessionRow && sessionRow.count) >= cfg.maxRequestsPerSession) {
       return block('session-limit');
     }
+    if (Number(minuteRow && minuteRow.count) >= cfg.maxRequestsPerMinute) {
+      const retryAfterMs = Math.max(1000, minuteStart + 60000 - now);
+      return block('rate-limit', Math.ceil(retryAfterMs / 1000));
+    }
+
+    // All checks passed — take the slots.
+    const dayTtl = endOfUtcDayTtl(now);
+    const writes = [
+      sharedState.add(dayCounterKey, 1, dayTtl),
+      sharedState.add(userCounterKey, 1, dayTtl),
+      sharedState.add(minuteCounterKey, 1, 2 * 60 * 1000),
+    ];
+    if (sessionCounterKey) writes.push(sharedState.add(sessionCounterKey, 1, dayTtl));
+    await Promise.all(writes);
+  } catch (err) {
+    console.error(`[AI] Usage store unavailable (${driver}):`, err.message);
+    return block('storage-unavailable');
   }
 
-  const windowStart = now - 60000;
-  const recent = (state.throttle.get(userKey) || []).filter((stamp) => stamp > windowStart);
-  if (recent.length >= cfg.maxRequestsPerMinute) {
-    state.throttle.set(userKey, recent);
-    const retryAfterMs = Math.max(1000, 60000 - (now - recent[0]));
-    return block('rate-limit', Math.ceil(retryAfterMs / 1000));
-  }
-
-  // All checks passed — take the slot.
-  recent.push(now);
-  state.throttle.set(userKey, recent);
-  state.users.set(userSlot, (state.users.get(userSlot) || 0) + 1);
+  // Mirror into the process-local report counters.
+  const today = dayBucket(day);
+  state.users.set(`${userKey}|${day}`, (state.users.get(`${userKey}|${day}`) || 0) + 1);
   if (sessionKey) {
     const sessionSlot = `${sessionKey}|${day}`;
     state.sessions.set(sessionSlot, (state.sessions.get(sessionSlot) || 0) + 1);
@@ -249,6 +290,15 @@ function record({
   }
 
   if (!ok) countReason(reason);
+
+  // The monthly budget check reads this key across instances; keep it in sync
+  // without making the caller wait. Priced at zero until rates are configured.
+  if (cost > 0 && sharedState.driverName() === sharedState.POSTGRES) {
+    const key = `ai:month:${monthKey()}:cost_micros`;
+    sharedState.add(key, Math.round(cost * 1e6), 40 * 24 * 60 * 60 * 1000).catch((err) => {
+      console.error('[AI] Could not persist monthly spend:', err.message);
+    });
+  }
 
   return { inputTokens: inTokens, outputTokens: outTokens, estimatedCostUsd: cost };
 }
@@ -328,10 +378,15 @@ function usageReport() {
   const month = monthKey(now);
   const today = state.days.get(day) || emptyCounters();
   const monthStats = aggregateMonth(month);
+  const driver = sharedState.driverName();
 
   return {
     generated_at: now.toISOString(),
     limits: cfg,
+    state_driver: driver,
+    // With postgres counters, limits are enforced fleet-wide but this report
+    // still shows the requests served by the answering instance.
+    report_scope: driver === sharedState.POSTGRES ? 'instance' : 'process',
     pricing_configured: cfg.priceInputPerMillionUsd > 0 || cfg.priceOutputPerMillionUsd > 0,
     budget_configured: cfg.monthlyBudgetUsd > 0,
     totals: cloneCounters(state.totals),
@@ -345,14 +400,16 @@ function usageReport() {
   };
 }
 
-/** Test helper: clear every in-memory counter. */
+/** Test helper: clear every in-memory counter and shared test state. */
 function resetUsageForTests() {
   state.totals = emptyCounters();
   state.days.clear();
   state.users.clear();
   state.sessions.clear();
-  state.throttle.clear();
   state.reasons = {};
+  if (sharedState.driverName() === sharedState.MEMORY) {
+    sharedState.resetMemoryForTests();
+  }
 }
 
 module.exports = {

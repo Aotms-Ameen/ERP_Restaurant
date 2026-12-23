@@ -136,14 +136,14 @@ body.bb-landing-body {
 }
 
 .bb-nav.is-dormant {
-  opacity: 0.22;
+  opacity: 1;
   background-color: transparent;
   backdrop-filter: none;
 }
 
 .bb-nav.is-dormant:hover,
 .bb-nav.is-dormant:focus-within {
-  opacity: 0.98;
+  opacity: 1;
   background-color: var(--bg-glass);
   backdrop-filter: blur(18px) saturate(140%);
   -webkit-backdrop-filter: blur(18px) saturate(140%);

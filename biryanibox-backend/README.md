@@ -119,6 +119,36 @@ running `test` twice cannot destroy the real prices. Restore before going to rea
 
 ---
 
+## AI Assistant Limits and Cost Monitoring
+
+Provider keys (`OPENAI_API_KEY` or `OPENROUTER_API_KEY`) are read only on the server and are
+never sent to the browser or written to logs. Every model call is throttled and bounded by the
+optional environment variables below (defaults shown):
+
+| Variable | Default | Meaning |
+|----------|---------|---------|
+| `AI_MAX_REQUESTS_PER_USER` | `40` | Model calls per user key per UTC day |
+| `AI_MAX_REQUESTS_PER_SESSION` | `12` | Model calls per conversation/session per UTC day |
+| `AI_MAX_REQUESTS_PER_MINUTE` | `10` | Per-user key throttle window |
+| `AI_MAX_INPUT_TOKENS` | `4000` | Prompt messages are trimmed to this estimated budget |
+| `AI_MAX_OUTPUT_TOKENS` | `500` | `max_tokens` ceiling per completion |
+| `AI_DAILY_REQUEST_LIMIT` | `500` | Global model calls per UTC day |
+| `AI_MONTHLY_BUDGET_USD` | `0` | Estimated monthly spend cap (`0` disables) |
+| `AI_REQUEST_TIMEOUT_MS` | `12000` | Per-attempt timeout (1000–60000) |
+| `AI_MAX_RETRIES` | `1` | Retries for transient errors (`0`–`3`) |
+| `AI_PRICE_INPUT_PER_1M_USD` | `0` | Provider's published input token rate |
+| `AI_PRICE_OUTPUT_PER_1M_USD` | `0` | Provider's published output token rate |
+
+Cost estimates stay at `0` until the two price variables are set from the provider's published
+rates. Counters are in memory on the API process and reset on restart; use
+`GET /api/whatsapp-automation/ai/usage` (owner/manager) for the current report. When a limit is
+reached or the provider fails, the assistant falls back to the stored knowledge base / extractive
+answer instead of failing the customer conversation. Suspicious prompt-injection or
+exfiltration attempts (including in replayed history) skip the model and are logged as
+`[Security]` events with only the category and channel.
+
+---
+
 ## Frontend Integration
 
 Add this to your frontend `.env`:

@@ -367,7 +367,7 @@ const Auth = () => {
   // ── CREATE ACCOUNT — inline email + OTP verification ──
   const suEmailClean = suEmail.trim();
   const suEmailValid = /^\S+@\S+\.\S+$/.test(suEmailClean);
-  const suPasswordOk = suPassword.length >= 6;
+  const suPasswordOk = suPassword.length >= 8;
   const suPasswordsMatch = suConfirm.length > 0 && suPassword === suConfirm && suPasswordOk;
   const suCanCreate = !!suName.trim() && suEmailVerified && suPasswordOk && suPasswordsMatch && agreedTerms && !suBusy && !suSendingOtp;
 
@@ -431,7 +431,7 @@ const Auth = () => {
     if (!suEmailClean) return setError('Email is required');
     if (!suEmailValid) return setError('Enter a valid email address');
     if (!suEmailVerified) return setError('Please verify your email with the OTP first');
-    if (!suPasswordOk) return setError('Password must be at least 6 characters');
+    if (!suPasswordOk) return setError('Password must be at least 8 characters');
     if (suPassword !== suConfirm) return setError('Passwords do not match');
     if (!agreedTerms) return setError('Please agree to the Terms & Conditions to create an account');
 
@@ -541,7 +541,7 @@ const Auth = () => {
     e.preventDefault();
     setError('');
     if (!fpOtp.trim()) return setError('Enter the OTP');
-    if (fpNew.length < 6) return setError('Password must be at least 6 characters');
+    if (fpNew.length < 8) return setError('Password must be at least 8 characters');
     if (fpNew !== fpConfirm) return setError('Passwords do not match');
 
     setBusy(true);
@@ -982,7 +982,7 @@ const Auth = () => {
                   type={suShowPass ? 'text' : 'password'}
                   value={suPassword}
                   onChange={(e) => setSuPassword(e.target.value)}
-                  placeholder="Minimum 6 characters"
+                  placeholder="Minimum 8 characters"
                   autoComplete="new-password"
                   className="w-full bg-gray-50 border border-gray-200 rounded-2xl pl-11 pr-11 py-3.5 text-sm text-gray-900 placeholder-gray-400 focus:bg-white focus:outline-none focus:border-amber-500 transition-all"
                 />
@@ -997,7 +997,7 @@ const Auth = () => {
                 </button>
               </div>
               {suPassword.length > 0 && !suPasswordOk && (
-                <p className="mt-1 text-[11px] font-semibold text-red-500">Password must be at least 6 characters</p>
+                <p className="mt-1 text-[11px] font-semibold text-red-500">Password must be at least 8 characters</p>
               )}
             </div>
 

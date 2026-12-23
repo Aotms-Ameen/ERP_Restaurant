@@ -3,7 +3,7 @@ const router = express.Router();
 const prisma = require('../config/prisma');
 // Phase 6.3 Batch B: loyalty_transactions moved to Postgres.
 const { protect, authorize } = require('../middleware/auth');
-const { hashPassword, matchPassword, resolveNameFields } = require('../services/userService');
+const { hashPassword, matchPassword, resolveNameFields, signToken } = require('../services/userService');
 const { withId, withIds } = require('../utils/serialize');
 const { notify } = require('../utils/notify');
 const supabaseMfa = require('../services/supabaseMfa');
@@ -23,6 +23,19 @@ const canManage = (requesterRole, targetRole) => {
 
 // Prisma rejects unknown keys (Mongoose silently dropped them) and will not cast
 // strings to Date/Int, so request bodies are whitelisted and coerced first.
+// Minimum password length for every password-setting endpoint (mirrored in the
+// frontend forms).
+const PASSWORD_MIN_LENGTH = 8;
+const passwordProblem = (value) => {
+  if (typeof value !== 'string' || value.length < PASSWORD_MIN_LENGTH) {
+    return `Password must be at least ${PASSWORD_MIN_LENGTH} characters`;
+  }
+  return null;
+};
+// Owners and managers may read other accounts; everyone else only their own.
+const canReadUser = (actor, targetId) =>
+  actor.id === targetId || ['owner', 'manager'].includes(actor.role);
+
 const USER_WRITABLE_FIELDS = [
   'name', 'first_name', 'last_name', 'email', 'phone', 'avatar_url',
   'dob', 'gender', 'address', 'city', 'state', 'pincode',
@@ -118,6 +131,8 @@ router.patch('/me/password', protect, async (req, res, next) => {
     const curPass = current_password || currentPassword;
     const newPass = new_password || newPassword;
     if (!curPass || !newPass) return res.status(400).json({ success: false, message: 'current_password and new_password are required' });
+    const pwErr = passwordProblem(newPass);
+    if (pwErr) return res.status(400).json({ success: false, message: pwErr });
 
     const user = await prisma.user.findUnique({ where: { id: req.user.id } });
     if (!user) return res.status(404).json({ success: false, message: 'User not found' });
@@ -125,11 +140,13 @@ router.patch('/me/password', protect, async (req, res, next) => {
     const match = await matchPassword(curPass, user.password_hash);
     if (!match) return res.status(401).json({ success: false, message: 'Current password is incorrect' });
 
-    await prisma.user.update({
+    // Changing the password revokes every other session; the fresh token in
+    // the response keeps this device signed in.
+    const updated = await prisma.user.update({
       where: { id: user.id },
-      data: { password_hash: await hashPassword(newPass) },
+      data: { password_hash: await hashPassword(newPass), token_version: { increment: 1 } },
     });
-    res.json({ success: true, message: 'Password updated successfully' });
+    res.json({ success: true, message: 'Password updated successfully', token: signToken(updated) });
   } catch (err) { next(err); }
 });
 
@@ -230,9 +247,13 @@ router.patch('/:id/approval', protect, authorize('owner'), async (req, res, next
   } catch (err) { next(err); }
 });
 
-// GET /api/users/:id
+// GET /api/users/:id — self or staff (owner/manager); other users' rows carry
+// personal and payroll data.
 router.get('/:id', protect, async (req, res, next) => {
   try {
+    if (!canReadUser(req.user, req.params.id)) {
+      return res.status(403).json({ success: false, message: 'Not authorized to view this user' });
+    }
     const user = await prisma.user.findUnique({ where: { id: req.params.id } });
     if (!user) return res.status(404).json({ success: false, message: 'User not found' });
     res.json({ success: true, data: selectSafeUser(user) });
@@ -253,7 +274,9 @@ router.post('/', protect, async (req, res, next) => {
       });
     }
 
-    const rawPassword = password || password_hash || 'BiryaniBox@123';
+    const rawPassword = password || password_hash;
+    const pwErr = passwordProblem(rawPassword);
+    if (pwErr) return res.status(400).json({ success: false, message: pwErr });
     const data = pickUserFields(rest);
     const nameFields = resolveNameFields(rest, {});
 
@@ -319,6 +342,9 @@ router.patch('/:id/status', protect, authorize('owner', 'manager'), async (req, 
       is_active,
       disabled_reason: is_active ? '' : (disabled_reason || 'Temporarily disabled'),
       disabled_at: is_active ? null : new Date(),
+      // Revoke existing sessions on deactivation so re-enabling the account
+      // does not silently restore tokens issued before it was disabled.
+      ...(is_active === false ? { token_version: { increment: 1 } } : {}),
     };
 
     const user = await prisma.user.update({
@@ -335,6 +361,14 @@ router.patch('/:id/password', protect, async (req, res, next) => {
     const { currentPassword, newPassword, current_password, new_password } = req.body;
     const curPass = currentPassword || current_password;
     const newPass = newPassword || new_password;
+    const pwErr = passwordProblem(newPass);
+    if (pwErr) return res.status(400).json({ success: false, message: pwErr });
+
+    // Only the owner may reset someone else's password; everyone else can only
+    // change their own (with the current password checked below).
+    if (req.user.id !== req.params.id && req.user.role !== 'owner') {
+      return res.status(403).json({ success: false, message: 'Not authorized to change this password' });
+    }
 
     const user = await prisma.user.findUnique({ where: { id: req.params.id } });
     if (!user) return res.status(404).json({ success: false, message: 'User not found' });
@@ -344,11 +378,15 @@ router.patch('/:id/password', protect, async (req, res, next) => {
       if (!match) return res.status(401).json({ success: false, message: 'Current password incorrect' });
     }
 
-    await prisma.user.update({
+    const updated = await prisma.user.update({
       where: { id: user.id },
-      data: { password_hash: await hashPassword(newPass) },
+      data: { password_hash: await hashPassword(newPass), token_version: { increment: 1 } },
     });
-    res.json({ success: true, message: 'Password updated' });
+    // Reset sessions for the target; when it is the caller's own password the
+    // response carries a fresh token so this device stays signed in.
+    const payload = { success: true, message: 'Password updated' };
+    if (req.user.id === user.id) payload.token = signToken(updated);
+    res.json(payload);
   } catch (err) { next(err); }
 });
 
@@ -382,7 +420,7 @@ router.post('/:id/mfa-reset', protect, authorize('owner'), async (req, res, next
 
     const updated = await prisma.user.update({
       where: { id: target.id },
-      data: { mfa_enabled: false },
+      data: { mfa_enabled: false, token_version: { increment: 1 } },
     });
 
     notify({
@@ -406,15 +444,21 @@ router.delete('/:id', protect, authorize('owner', 'manager'), async (req, res, n
     const target = await prisma.user.findUnique({ where: { id: req.params.id } });
     if (!target) return res.status(404).json({ success: false, message: 'User not found' });
     if (target.role === 'owner') return res.status(400).json({ success: false, message: 'Cannot delete owner account' });
+    if (!canManage(req.user.role, target.role)) {
+      return res.status(403).json({ success: false, message: `Not authorized to delete ${target.role}` });
+    }
 
     await prisma.user.delete({ where: { id: target.id } });
     res.json({ success: true, message: 'User deleted' });
   } catch (err) { next(err); }
 });
 
-// GET /api/users/:id/loyalty
+// GET /api/users/:id/loyalty — self or staff only
 router.get('/:id/loyalty', protect, async (req, res, next) => {
   try {
+    if (!canReadUser(req.user, req.params.id)) {
+      return res.status(403).json({ success: false, message: 'Not authorized to view this loyalty account' });
+    }
     const user = await prisma.user.findUnique({
       where: { id: req.params.id },
       select: { id: true, loyalty_points: true, name: true },

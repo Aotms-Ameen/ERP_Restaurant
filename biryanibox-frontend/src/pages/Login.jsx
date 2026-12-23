@@ -94,7 +94,7 @@ const Login = () => {
     setFpError('');
     if (!fpOtp.trim())   { setFpError('Enter the OTP'); return; }
     if (!fpNew.trim())   { setFpError('Enter a new password'); return; }
-    if (fpNew.length < 6){ setFpError('Password must be at least 6 characters'); return; }
+    if (fpNew.length < 8){ setFpError('Password must be at least 8 characters'); return; }
     if (fpNew !== fpConfirm) { setFpError('Passwords do not match'); return; }
     setFpBusy(true);
     try {

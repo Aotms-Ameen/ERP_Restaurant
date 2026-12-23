@@ -94,6 +94,10 @@ model User {
   reset_token  String?
   reset_expire DateTime?
 
+  // Bumped on logout / password change / MFA reset so previously issued JWTs
+  // stop working; resolveUser compares the token's `tv` claim with this value.
+  token_version Int @default(0)
+
   // Two-step login (authenticator app TOTP via Supabase Auth).
   // supabase_uid links this row to the matching auth.users record.
   supabase_uid String? @unique

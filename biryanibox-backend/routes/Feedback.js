@@ -3,7 +3,7 @@ const router  = express.Router();
 const { Resend } = require('resend');
 const prisma = require('../config/prisma');
 const { withId, foldRelations } = require('../utils/serialize');
-const { protect, authorize } = require('../middleware/auth');
+const { protect, optionalProtect, authorize } = require('../middleware/auth');
 
 const resend = new Resend(process.env.RESEND_API_KEY || 're_key_not_configured');
 
@@ -90,24 +90,30 @@ router.get('/', protect, authorize('owner', 'manager'), async (req, res, next) =
 });
 
 // POST /api/feedback — public: customer submits
-router.post('/', async (req, res, next) => {
+// optionalProtect links the row to the signed-in customer (ignoring any
+// customer_id in the body) and awards the feedback points server-side, once
+// per customer per day.
+router.post('/', optionalProtect, async (req, res, next) => {
   try {
     // Mongoose declared customer_email as { required, lowercase }; Prisma has no
     // setter for that, so both are enforced here rather than silently stored raw.
     const customerEmail = String(req.body.customer_email || '').trim().toLowerCase();
     const rating = Number(req.body.rating);
-    if (!req.body.rating || !Number.isFinite(rating) || rating < 1) {
-      return res.status(400).json({ success: false, message: 'Rating is required' });
+    if (!req.body.rating || !Number.isFinite(rating) || rating < 1 || rating > 5) {
+      return res.status(400).json({ success: false, message: 'Rating must be between 1 and 5' });
     }
     if (!customerEmail) {
       return res.status(400).json({ success: false, message: 'Customer email is required' });
     }
 
+    const actor = req.user || null;
+    const customerId = actor ? actor.id : await resolveRef(prisma.user, req.body.customer_id);
+
     // Prisma rejects unknown keys where Mongoose dropped them, so only the
     // fields a customer may set are copied — never the owner/manager tracking.
     const feedback = await prisma.feedback.create({
       data: {
-        customer_id:   await resolveRef(prisma.user, req.body.customer_id),
+        customer_id:   customerId,
         customer_name: req.body.customer_name || 'Anonymous',
         customer_email: customerEmail,
         mobile_number: req.body.mobile_number ?? null,
@@ -118,6 +124,27 @@ router.post('/', async (req, res, next) => {
         category:      normaliseCategory(req.body.category),
       },
     });
+
+    if (actor) {
+      try {
+        const since = new Date(Date.now() - 24 * 60 * 60 * 1000);
+        const already = await prisma.loyaltyTransaction.findFirst({
+          where: { user_id: actor.id, type: 'earn', description: 'Feedback submitted', created_at: { gte: since } },
+          select: { id: true },
+        });
+        if (!already) {
+          await prisma.$transaction([
+            prisma.user.update({ where: { id: actor.id }, data: { loyalty_points: { increment: 5 } } }),
+            prisma.loyaltyTransaction.create({
+              data: { user_id: actor.id, type: 'earn', points: 5, description: 'Feedback submitted' },
+            }),
+          ]);
+        }
+      } catch (pointsErr) {
+        console.error('[Feedback] points award failed:', pointsErr.message);
+      }
+    }
+
     res.status(201).json({ success: true, data: withId(feedback) });
   } catch (err) { next(err); }
 });

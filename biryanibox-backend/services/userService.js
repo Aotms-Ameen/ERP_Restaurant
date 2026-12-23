@@ -79,8 +79,9 @@ const REMEMBER_ME_EXPIRE = '30d';
 function signToken(user, remember = false) {
   return jwt.sign(
     // purpose marks this as a real access token so the short-lived two-step
-    // tokens (mfa_login / mfa_setup) can never pass protect.
-    { id: user.id || user._id, role: user.role, purpose: 'access' },
+    // tokens (mfa_login / mfa_setup) can never pass protect. `tv` carries the
+    // user's token_version so logout / password changes revoke older tokens.
+    { id: user.id || user._id, role: user.role, purpose: 'access', tv: user.token_version || 0 },
     process.env.JWT_SECRET,
     { expiresIn: remember ? REMEMBER_ME_EXPIRE : (process.env.JWT_EXPIRE || '7d') },
   );

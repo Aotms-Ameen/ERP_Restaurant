@@ -6240,7 +6240,7 @@ const StaffManagement = ({ currentUserRole, onViewProfile }) => {
                 {!editTarget && (
                   <div>
                     <label className="gl-label" htmlFor="staff-password">Password *</label>
-                    <PasswordField id="staff-password" value={form.password} onChange={sf('password')} placeholder="Min 6 characters" required />
+                    <PasswordField id="staff-password" value={form.password} onChange={sf('password')} placeholder="Min 8 characters" required />
                   </div>
                 )}
 
@@ -11565,8 +11565,8 @@ const MyProfilePanel = ({ user }) => {
     if (pwForm.new_password !== pwForm.confirm_password) {
       flash('New passwords do not match', 'error'); return;
     }
-    if (pwForm.new_password.length < 6) {
-      flash('Password must be at least 6 characters', 'error'); return;
+    if (pwForm.new_password.length < 8) {
+      flash('Password must be at least 8 characters', 'error'); return;
     }
     setSaving(true);
     try {

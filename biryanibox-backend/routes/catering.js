@@ -16,6 +16,22 @@ const sendEmail = async ({ to, subject, html }) => {
   catch (err) { console.error('[Email]', err.message); }
 };
 
+// Customer-supplied fields are interpolated into HTML emails, so escape them
+// before they reach an inbox.
+const escapeHtml = (value) => String(value ?? '')
+  .replace(/&/g, '&amp;')
+  .replace(/</g, '&lt;')
+  .replace(/>/g, '&gt;')
+  .replace(/"/g, '&quot;')
+  .replace(/'/g, '&#39;');
+
+const formatDate = (value) => {
+  const d = value instanceof Date ? value : new Date(value);
+  return d instanceof Date && !Number.isNaN(d.getTime())
+    ? d.toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' })
+    : '—';
+};
+
 // Only columns that exist on catering_orders. These routes (and the frontend)
 // also send contact_name / contact_email / guests / quotation_message, which
 // Mongoose dropped silently. Prisma rejects the whole statement, so filter.
@@ -58,7 +74,7 @@ router.get('/', protect, authorize('owner','manager'), async (req, res, next) =>
 // NOTE: the id segment is constrained to a 24-char ObjectId so that static
 // routes declared further down (e.g. GET /send-reminders) are not swallowed
 // by this catch-all — otherwise Express returns a CastError 500 instead.
-router.get('/:id([0-9a-fA-F]{24})', protect, async (req, res, next) => {
+router.get('/:id([0-9a-fA-F]{24})', protect, authorize('owner','manager'), async (req, res, next) => {
   try {
     const item = await prisma.cateringOrder.findUnique({ where: { id: req.params.id } });
     if (!item) return res.status(404).json({ success: false, message: 'Catering order not found' });
@@ -86,6 +102,10 @@ router.post('/', async (req, res, next) => {
     // Send acknowledgement email to customer
     const customerEmail = item.email || item.contact_email;
     if (customerEmail) {
+      const customerName  = escapeHtml(item.contact_name || item.customer_name || 'there');
+      const eventDateLabel = formatDate(item.event_date);
+      const guestLabel    = escapeHtml(item.guests || item.guest_count || 'TBD');
+      const typeLabel     = escapeHtml(item.event_type || 'Catering');
       await sendEmail({
         to: customerEmail,
         subject: 'Catering Request Received — Biryani Box',
@@ -93,14 +113,14 @@ router.post('/', async (req, res, next) => {
           <div style="font-family:sans-serif;max-width:520px;margin:auto;background:#111;padding:36px;border-radius:20px;color:#fff;">
             <h1 style="color:#f97316;margin-bottom:4px;">Biryani Box 🍛</h1>
             <p style="color:#888;font-size:13px;margin-bottom:28px;">Catering Request</p>
-            <h2 style="font-size:20px;margin-bottom:8px;">Hi ${item.contact_name || item.customer_name}!</h2>
+            <h2 style="font-size:20px;margin-bottom:8px;">Hi ${customerName}!</h2>
             <p style="color:#ccc;margin-bottom:20px;">We've received your catering request. Our team will prepare a detailed quotation and send it to you shortly.</p>
             <div style="background:#1a1a1a;border-radius:14px;padding:20px;margin-bottom:20px;">
               <p style="color:#888;font-size:12px;margin:0 0 12px;text-transform:uppercase;letter-spacing:0.1em;">Request Summary</p>
               <table style="width:100%;font-size:14px;">
-                <tr><td style="color:#888;padding:4px 0;">Event Date</td><td style="text-align:right;color:#fff;">${item.event_date}</td></tr>
-                <tr><td style="color:#888;padding:4px 0;">Guests</td><td style="text-align:right;color:#fff;">${item.guests || item.guest_count || 'TBD'}</td></tr>
-                <tr><td style="color:#888;padding:4px 0;">Type</td><td style="text-align:right;color:#fff;">${item.event_type || 'Catering'}</td></tr>
+                <tr><td style="color:#888;padding:4px 0;">Event Date</td><td style="text-align:right;color:#fff;">${eventDateLabel}</td></tr>
+                <tr><td style="color:#888;padding:4px 0;">Guests</td><td style="text-align:right;color:#fff;">${guestLabel}</td></tr>
+                <tr><td style="color:#888;padding:4px 0;">Type</td><td style="text-align:right;color:#fff;">${typeLabel}</td></tr>
                 <tr><td style="color:#888;padding:4px 0;">Status</td><td style="text-align:right;color:#f97316;font-weight:bold;">Pending Quotation</td></tr>
               </table>
             </div>
@@ -151,6 +171,9 @@ router.patch('/:id/status', protect, authorize('owner','manager'), async (req, r
     if (status === 'cancelled' && existing.status !== 'cancelled') {
       const customerEmail = item.email || item.contact_email;
       if (customerEmail) {
+        const customerName   = escapeHtml(item.contact_name || item.customer_name || 'Customer');
+        const eventDateLabel = formatDate(item.event_date);
+        const guestLabel     = escapeHtml(item.guests || item.guest_count || '—');
         await sendEmail({
           to: customerEmail,
           subject: '❌ Catering Request Cancelled — Biryani Box',
@@ -158,12 +181,12 @@ router.patch('/:id/status', protect, authorize('owner','manager'), async (req, r
             <div style="font-family:sans-serif;max-width:520px;margin:auto;background:#111;padding:36px;border-radius:20px;color:#fff;">
               <h1 style="color:#f97316;margin-bottom:4px;">Biryani Box 🍛</h1>
               <p style="color:#888;font-size:13px;margin-bottom:28px;">Catering Cancellation</p>
-              <h2 style="font-size:20px;margin-bottom:8px;">Dear ${item.contact_name || item.customer_name},</h2>
+              <h2 style="font-size:20px;margin-bottom:8px;">Dear ${customerName},</h2>
               <p style="color:#ccc;margin-bottom:20px;">We are truly sorry to inform you that your catering request has been <strong style="color:#ef4444;">cancelled</strong>.</p>
               <div style="background:#1a1a1a;border-radius:14px;padding:20px;margin-bottom:20px;">
                 <table style="width:100%;font-size:14px;">
-                  <tr><td style="color:#888;padding:4px 0;">Event Date</td><td style="text-align:right;color:#fff;">${item.event_date || '—'}</td></tr>
-                  <tr><td style="color:#888;padding:4px 0;">Guests</td><td style="text-align:right;color:#fff;">${item.guests || item.guest_count || '—'}</td></tr>
+                  <tr><td style="color:#888;padding:4px 0;">Event Date</td><td style="text-align:right;color:#fff;">${eventDateLabel}</td></tr>
+                  <tr><td style="color:#888;padding:4px 0;">Guests</td><td style="text-align:right;color:#fff;">${guestLabel}</td></tr>
                   <tr><td style="color:#888;padding:4px 0;">Status</td><td style="text-align:right;color:#ef4444;font-weight:bold;">❌ Cancelled</td></tr>
                 </table>
               </div>
@@ -182,12 +205,10 @@ router.patch('/:id/status', protect, authorize('owner','manager'), async (req, r
     // ── Completion greeting email to customer ─────────────────────────────
     if (status === 'completed' && existing.status !== 'completed') {
       const customerEmail = item.email || item.contact_email;
-      const customerName  = item.customer_name || item.contact_name || 'Valued Customer';
-      const guestCount    = item.guest_count || item.guests || '—';
-      const eventType     = item.event_type || 'Catering';
-      const eventDate     = item.event_date
-        ? new Date(item.event_date).toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' })
-        : '—';
+      const customerName  = escapeHtml(item.customer_name || item.contact_name || 'Valued Customer');
+      const guestCount    = escapeHtml(item.guest_count || item.guests || '—');
+      const eventType     = escapeHtml(item.event_type || 'Catering');
+      const eventDate     = formatDate(item.event_date);
 
       if (customerEmail) {
         await sendEmail({
@@ -244,6 +265,12 @@ router.patch('/:id/send-quotation', protect, authorize('owner','manager'), async
 
     const customerEmail = item.email || item.contact_email;
     if (customerEmail) {
+      const customerName   = escapeHtml(item.contact_name || item.customer_name || 'Customer');
+      const eventDateLabel = formatDate(item.event_date);
+      const guestLabel     = escapeHtml(item.guests || item.guest_count || 'TBD');
+      const typeLabel      = escapeHtml(item.event_type || 'Catering');
+      const quotePrice     = Number.isFinite(item.total_price) ? escapeHtml(item.total_price) : null;
+      const safeMessage    = quotation_message ? escapeHtml(quotation_message).replace(/\r?\n/g, '<br/>') : '';
       await sendEmail({
         to: customerEmail,
         subject: '📋 Your Catering Quotation — Biryani Box',
@@ -251,21 +278,21 @@ router.patch('/:id/send-quotation', protect, authorize('owner','manager'), async
           <div style="font-family:sans-serif;max-width:520px;margin:auto;background:#111;padding:36px;border-radius:20px;color:#fff;">
             <h1 style="color:#f97316;margin-bottom:4px;">Biryani Box 🍛</h1>
             <p style="color:#888;font-size:13px;margin-bottom:28px;">Catering Quotation</p>
-            <h2 style="font-size:20px;margin-bottom:8px;">Dear ${item.contact_name || item.customer_name},</h2>
+            <h2 style="font-size:20px;margin-bottom:8px;">Dear ${customerName},</h2>
             <p style="color:#ccc;margin-bottom:20px;">Thank you for choosing Biryani Box for your event! Here is our quotation for your catering request.</p>
             <div style="background:#1a1a1a;border-radius:14px;padding:20px;margin-bottom:20px;">
               <p style="color:#888;font-size:12px;margin:0 0 12px;text-transform:uppercase;letter-spacing:0.1em;">Event Details</p>
               <table style="width:100%;font-size:14px;">
-                <tr><td style="color:#888;padding:4px 0;">Event Date</td><td style="text-align:right;color:#fff;">${item.event_date}</td></tr>
-                <tr><td style="color:#888;padding:4px 0;">Guests</td><td style="text-align:right;color:#fff;">${item.guests || item.guest_count || 'TBD'}</td></tr>
-                <tr><td style="color:#888;padding:4px 0;">Event Type</td><td style="text-align:right;color:#fff;">${item.event_type || 'Catering'}</td></tr>
-                ${total_price ? `<tr><td style="color:#888;padding:4px 0;">Total Quote</td><td style="text-align:right;color:#f97316;font-weight:bold;font-size:18px;">₹${total_price}</td></tr>` : ''}
+                <tr><td style="color:#888;padding:4px 0;">Event Date</td><td style="text-align:right;color:#fff;">${eventDateLabel}</td></tr>
+                <tr><td style="color:#888;padding:4px 0;">Guests</td><td style="text-align:right;color:#fff;">${guestLabel}</td></tr>
+                <tr><td style="color:#888;padding:4px 0;">Event Type</td><td style="text-align:right;color:#fff;">${typeLabel}</td></tr>
+                ${quotePrice ? `<tr><td style="color:#888;padding:4px 0;">Total Quote</td><td style="text-align:right;color:#f97316;font-weight:bold;font-size:18px;">₹${quotePrice}</td></tr>` : ''}
               </table>
             </div>
-            ${quotation_message ? `
+            ${safeMessage ? `
             <div style="background:#1a1a1a;border-left:3px solid #f97316;border-radius:8px;padding:16px;margin-bottom:20px;">
               <p style="color:#888;font-size:11px;text-transform:uppercase;letter-spacing:0.1em;margin:0 0 8px;">Message from our team</p>
-              <p style="color:#ccc;font-size:14px;line-height:1.6;margin:0;">${quotation_message}</p>
+              <p style="color:#ccc;font-size:14px;line-height:1.6;margin:0;">${safeMessage}</p>
             </div>` : ''}
             <p style="color:#666;font-size:12px;">Please reply to this email or contact us to confirm your booking. We look forward to making your event special!</p>
             <p style="color:#444;font-size:12px;margin-top:20px;">Warm regards,<br/><strong style="color:#f97316;">The Biryani Box Team</strong></p>
@@ -332,6 +359,13 @@ router.get('/send-reminders', protect, authorize('owner', 'manager'), async (req
 
     let sentCount = 0;
     for (const event of events) {
+      // Escaped copies for the HTML reminder emails (the plain-text in-app
+      // notification keeps the raw values).
+      const eventTypeLabel = escapeHtml(event.event_type || 'Catering');
+      const guestLabel     = escapeHtml(event.guest_count || event.guests || 'TBD');
+      const customerLabel  = escapeHtml(event.customer_name || event.contact_name || '—');
+      const emailLabel     = escapeHtml(event.email || event.contact_email || '—');
+      const statusLabel    = escapeHtml(event.status || '');
       // Notify owner, manager AND chefs
       const staff = await prisma.user.findMany({
         where: { role: { in: ['owner', 'manager', 'chef'] }, is_active: true },
@@ -354,14 +388,14 @@ router.get('/send-reminders', protect, authorize('owner', 'manager'), async (req
           html: `
             <div style="font-family:sans-serif;max-width:520px;margin:auto;background:#111;padding:36px;border-radius:20px;color:#fff;">
               <h1 style="color:#f97316;">Biryani Box 🍛</h1>
-              <p>Hi <strong>${chef.name}</strong>,</p>
+              <p>Hi <strong>${escapeHtml(chef.name)}</strong>,</p>
               <p style="color:#ccc;">Just a heads-up — there's a <strong style="color:#f97316;">catering event tomorrow</strong> that needs your prep:</p>
               <div style="background:#1a1a1a;border-radius:14px;padding:20px;margin:20px 0;">
                 <table style="width:100%;font-size:14px;">
-                  <tr><td style="color:#888;padding:4px 0;">Event Type</td><td style="text-align:right;color:#fff;">${event.event_type || 'Catering'}</td></tr>
+                  <tr><td style="color:#888;padding:4px 0;">Event Type</td><td style="text-align:right;color:#fff;">${eventTypeLabel}</td></tr>
                   <tr><td style="color:#888;padding:4px 0;">Date</td><td style="text-align:right;color:#f97316;font-weight:bold;">${tomorrowStr}</td></tr>
-                  <tr><td style="color:#888;padding:4px 0;">Guests</td><td style="text-align:right;color:#fff;">${event.guest_count || event.guests || 'TBD'}</td></tr>
-                  <tr><td style="color:#888;padding:4px 0;">Customer</td><td style="text-align:right;color:#fff;">${event.customer_name || event.contact_name}</td></tr>
+                  <tr><td style="color:#888;padding:4px 0;">Guests</td><td style="text-align:right;color:#fff;">${guestLabel}</td></tr>
+                  <tr><td style="color:#888;padding:4px 0;">Customer</td><td style="text-align:right;color:#fff;">${customerLabel}</td></tr>
                 </table>
               </div>
               <p style="color:#666;font-size:12px;">Please coordinate with the manager for any special preparations.</p>
@@ -382,15 +416,15 @@ router.get('/send-reminders', protect, authorize('owner', 'manager'), async (req
           html: `
             <div style="font-family:sans-serif;max-width:520px;margin:auto;background:#111;padding:36px;border-radius:20px;color:#fff;">
               <h1 style="color:#f97316;">Biryani Box 🍛</h1>
-              <p>Hi <strong>${mgr.name}</strong>,</p>
+              <p>Hi <strong>${escapeHtml(mgr.name)}</strong>,</p>
               <p style="color:#ccc;">Reminder — catering event scheduled for <strong style="color:#f97316;">tomorrow (${tomorrowStr})</strong>:</p>
               <div style="background:#1a1a1a;border-radius:14px;padding:20px;margin:20px 0;">
                 <table style="width:100%;font-size:14px;">
-                  <tr><td style="color:#888;padding:4px 0;">Event Type</td><td style="text-align:right;color:#fff;">${event.event_type || 'Catering'}</td></tr>
-                  <tr><td style="color:#888;padding:4px 0;">Guests</td><td style="text-align:right;color:#fff;">${event.guest_count || event.guests || 'TBD'}</td></tr>
-                  <tr><td style="color:#888;padding:4px 0;">Contact</td><td style="text-align:right;color:#fff;">${event.customer_name || event.contact_name}</td></tr>
-                  <tr><td style="color:#888;padding:4px 0;">Email</td><td style="text-align:right;color:#fff;">${event.email || event.contact_email || '—'}</td></tr>
-                  <tr><td style="color:#888;padding:4px 0;">Status</td><td style="text-align:right;color:#f97316;font-weight:bold;">${event.status}</td></tr>
+                  <tr><td style="color:#888;padding:4px 0;">Event Type</td><td style="text-align:right;color:#fff;">${eventTypeLabel}</td></tr>
+                  <tr><td style="color:#888;padding:4px 0;">Guests</td><td style="text-align:right;color:#fff;">${guestLabel}</td></tr>
+                  <tr><td style="color:#888;padding:4px 0;">Contact</td><td style="text-align:right;color:#fff;">${customerLabel}</td></tr>
+                  <tr><td style="color:#888;padding:4px 0;">Email</td><td style="text-align:right;color:#fff;">${emailLabel}</td></tr>
+                  <tr><td style="color:#888;padding:4px 0;">Status</td><td style="text-align:right;color:#f97316;font-weight:bold;">${statusLabel}</td></tr>
                 </table>
               </div>
               <p style="color:#666;font-size:12px;">Biryani Box Management System</p>
@@ -409,13 +443,13 @@ router.get('/send-reminders', protect, authorize('owner', 'manager'), async (req
             <div style="font-family:sans-serif;max-width:520px;margin:auto;background:#111;padding:36px;border-radius:20px;color:#fff;">
               <h1 style="color:#f97316;">Biryani Box 🍛</h1>
               <p style="color:#888;font-size:13px;margin-bottom:28px;">Catering Reminder</p>
-              <h2 style="font-size:20px;">Your event is tomorrow, ${event.customer_name || event.contact_name}!</h2>
+              <h2 style="font-size:20px;">Your event is tomorrow, ${customerLabel}!</h2>
               <p style="color:#ccc;margin:16px 0;">This is a friendly reminder that your catering order is scheduled for <strong style="color:#f97316;">${tomorrowStr}</strong>.</p>
               <div style="background:#1a1a1a;border-radius:14px;padding:20px;margin:20px 0;">
                 <table style="width:100%;font-size:14px;">
-                  <tr><td style="color:#888;padding:4px 0;">Event Type</td><td style="text-align:right;color:#fff;">${event.event_type || 'Catering'}</td></tr>
-                  <tr><td style="color:#888;padding:4px 0;">Guests</td><td style="text-align:right;color:#fff;">${event.guest_count || event.guests || 'TBD'}</td></tr>
-                  <tr><td style="color:#888;padding:4px 0;">Status</td><td style="text-align:right;color:#f97316;font-weight:bold;">${event.status}</td></tr>
+                  <tr><td style="color:#888;padding:4px 0;">Event Type</td><td style="text-align:right;color:#fff;">${eventTypeLabel}</td></tr>
+                  <tr><td style="color:#888;padding:4px 0;">Guests</td><td style="text-align:right;color:#fff;">${guestLabel}</td></tr>
+                  <tr><td style="color:#888;padding:4px 0;">Status</td><td style="text-align:right;color:#f97316;font-weight:bold;">${statusLabel}</td></tr>
                 </table>
               </div>
               <p style="color:#666;font-size:12px;">If you have any last-minute changes, please contact us immediately. We look forward to serving you!</p>

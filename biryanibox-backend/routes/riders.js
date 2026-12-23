@@ -93,8 +93,8 @@ router.post('/register', async (req, res, next) => {
     if (!phoneRaw) return res.status(400).json({ success: false, message: 'Mobile number is required' });
     const phone = normalizePhone(phoneRaw);
     if (!phone) return res.status(400).json({ success: false, message: 'Enter a valid 10-digit Indian mobile number' });
-    if (typeof password !== 'string' || password.length < 6) {
-      return res.status(400).json({ success: false, message: 'Password must be at least 6 characters' });
+    if (typeof password !== 'string' || password.length < 8) {
+      return res.status(400).json({ success: false, message: 'Password must be at least 8 characters' });
     }
     if (!vehicleType) return res.status(400).json({ success: false, message: 'Vehicle type is required' });
     if (!vehicleReg) return res.status(400).json({ success: false, message: 'Vehicle registration number is required' });

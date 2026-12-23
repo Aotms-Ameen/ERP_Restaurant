@@ -18,6 +18,11 @@ const { notifyMany } = require('../utils/notify');
 const supabaseMfa = require('../services/supabaseMfa');
 const supabaseOtp = require('../services/supabaseOtp');
 const { isLocked, recordFailure, clearFailures } = require('../utils/otpAttempts');
+const loginAttempts = require('../utils/loginAttempts');
+
+// Minimum password length for every password-setting endpoint (and mirrored in
+// the frontend forms). 6 characters is trivially brute-forceable offline.
+const PASSWORD_MIN_LENGTH = 8;
 
 // ─── Roles ────────────────────────────────────────────────────────────────────
 // Roles the rest of the API actually authorizes (see middleware/auth.js and the
@@ -71,6 +76,21 @@ const otpDenied = (res, email) => {
   const result = recordFailure(email);
   if (result.blocked) return otpLocked(res, result.retryAfterSeconds);
   return res.status(400).json({ success: false, message: 'Invalid OTP' });
+};
+
+// Per-account password lockout: stops distributed guessing that slips past the
+// per-IP limiter.
+const loginLocked = (res, retryAfterSeconds) => res.status(429).json({
+  success: false,
+  code: 'LOGIN_TOO_MANY_ATTEMPTS',
+  message: `Too many failed sign-in attempts. Please try again in ${Math.max(1, Math.ceil(retryAfterSeconds / 60))} minute(s).`,
+  retry_after: retryAfterSeconds,
+});
+
+const loginDenied = (res, email) => {
+  const result = loginAttempts.recordFailure(email);
+  if (result.blocked) return loginLocked(res, result.retryAfterSeconds);
+  return res.status(401).json({ success: false, message: 'Invalid credentials' });
 };
 
 // Single shape for every endpoint that returns a session.
@@ -366,8 +386,8 @@ router.post('/verify-otp', async (req, res, next) => {
     if (!isValidEmail(normalizedEmail)) {
       return res.status(400).json({ success: false, message: 'Enter a valid email address' });
     }
-    if (typeof password !== 'string' || password.length < 6) {
-      return res.status(400).json({ success: false, message: 'Password must be at least 6 characters' });
+    if (typeof password !== 'string' || password.length < PASSWORD_MIN_LENGTH) {
+      return res.status(400).json({ success: false, message: `Password must be at least ${PASSWORD_MIN_LENGTH} characters` });
     }
 
     const lock = isLocked(normalizedEmail);
@@ -433,8 +453,8 @@ router.post('/register', async (req, res, next) => {
 
     const fullName = name || `${first_name || ''} ${last_name || ''}`.trim();
     if (!fullName) return res.status(400).json({ success: false, message: 'Name required' });
-    if (typeof password !== 'string' || password.length < 6) {
-      return res.status(400).json({ success: false, message: 'Password must be at least 6 characters' });
+    if (typeof password !== 'string' || password.length < PASSWORD_MIN_LENGTH) {
+      return res.status(400).json({ success: false, message: `Password must be at least ${PASSWORD_MIN_LENGTH} characters` });
     }
 
     const normalizedEmail = normalizeEmail(email);
@@ -665,8 +685,8 @@ router.post('/register-request', async (req, res, next) => {
     if (!isValidEmail(normalizedEmail)) {
       return res.status(400).json({ success: false, message: 'Enter a valid email address' });
     }
-    if (typeof password !== 'string' || password.length < 6) {
-      return res.status(400).json({ success: false, message: 'Password must be at least 6 characters' });
+    if (typeof password !== 'string' || password.length < PASSWORD_MIN_LENGTH) {
+      return res.status(400).json({ success: false, message: `Password must be at least ${PASSWORD_MIN_LENGTH} characters` });
     }
     if (confirm_password !== undefined && password !== confirm_password) {
       return res.status(400).json({ success: false, message: 'Passwords do not match' });
@@ -744,7 +764,7 @@ const clearMfaFailures = (userId) => mfaFailures.delete(userId);
 
 const signMfaToken = (user, extra = {}) =>
   jwt.sign(
-    { id: user.id, purpose: 'mfa_login', ...extra },
+    { id: user.id, purpose: 'mfa_login', tv: user.token_version || 0, ...extra },
     process.env.JWT_SECRET,
     { expiresIn: MFA_LOGIN_TTL, jwtid: crypto.randomUUID() },
   );
@@ -802,7 +822,7 @@ async function twoStepLoginGate(user, remember = false) {
       success: true,
       mfa_setup_required: true,
       setup_token: jwt.sign(
-        { id: user.id, purpose: 'mfa_setup', remember_me: remember === true },
+        { id: user.id, purpose: 'mfa_setup', tv: user.token_version || 0, remember_me: remember === true },
         process.env.JWT_SECRET,
         { expiresIn: MFA_SETUP_TTL, jwtid: crypto.randomUUID() },
       ),
@@ -826,6 +846,9 @@ const mfaActorAuth = async (req, res, next) => {
     }
     const user = await prisma.user.findUnique({ where: { id: decoded.id } });
     if (!user) return res.status(401).json({ success: false, message: 'Not authorized' });
+    if ((decoded.tv || 0) !== (user.token_version || 0)) {
+      return res.status(401).json({ success: false, message: 'Token invalid or expired' });
+    }
     if (!user.is_active) return res.status(403).json({ success: false, message: 'Account deactivated' });
     if (user.is_approved === false) return res.status(403).json({ success: false, message: 'Your account is awaiting owner approval.' });
     req.mfaUser = user;
@@ -1042,11 +1065,17 @@ router.post('/mfa/disable', protect, async (req, res, next) => {
         return sendMfaError(res, err);
       }
     }
-    await prisma.user.update({ where: { id: user.id }, data: { mfa_enabled: false } });
+    const updated = await prisma.user.update({
+      where: { id: user.id },
+      data: { mfa_enabled: false, token_version: { increment: 1 } },
+    });
     const forced = supabaseMfa.roleRequiresMfa(user.role);
     res.json({
       success: true,
       mfa_enabled: false,
+      // Driving the authenticator off revokes every existing session, so hand
+      // the caller a fresh token for this one.
+      token: signToken(updated),
       message: forced
         ? 'Two-step login turned off. Your role requires it, so you will be asked to set it up again at next sign-in.'
         : 'Two-step login turned off.',
@@ -1065,14 +1094,18 @@ router.post('/login', async (req, res, next) => {
       return res.status(400).json({ success: false, message: 'Email and password required' });
     }
 
+    const lock = loginAttempts.isLocked(normalizedEmail);
+    if (lock.blocked) return loginLocked(res, lock.retryAfterSeconds);
+
     const user = await prisma.user.findUnique({ where: { email: normalizedEmail } });
     if (!user || !user.password_hash) {
-      return res.status(401).json({ success: false, message: 'Invalid credentials' });
+      return loginDenied(res, normalizedEmail);
     }
 
     // A malformed/garbage hash makes bcrypt throw — treat it as a failed login.
     const isMatch = await matchPassword(password, user.password_hash);
-    if (!isMatch) return res.status(401).json({ success: false, message: 'Invalid credentials' });
+    if (!isMatch) return loginDenied(res, normalizedEmail);
+    loginAttempts.clearFailures(normalizedEmail);
 
     // Accounts that never finished the OTP step used to keep the literal "TEMP"
     // as the password; that must never produce a session.
@@ -1199,8 +1232,16 @@ router.post('/google', async (req, res, next) => {
 });
 
 // ─── POST /api/auth/logout ────────────────────────────────────────────────────
-router.post('/logout', protect, (req, res) => {
-  res.json({ success: true, message: 'Logged out successfully' });
+// Bumps token_version so the token that just signed out — and any other device
+// holding an older token — is rejected from here on.
+router.post('/logout', protect, async (req, res, next) => {
+  try {
+    await prisma.user.update({
+      where: { id: req.user.id },
+      data: { token_version: { increment: 1 } },
+    });
+    res.json({ success: true, message: 'Logged out successfully' });
+  } catch (err) { next(err); }
 });
 
 // ─── GET /api/auth/me ─────────────────────────────────────────────────────────
@@ -1278,8 +1319,8 @@ router.post('/reset-password', async (req, res, next) => {
   try {
     const { token, password } = req.body;
     if (!token) return res.status(400).json({ success: false, message: 'Reset token required' });
-    if (typeof password !== 'string' || password.length < 6) {
-      return res.status(400).json({ success: false, message: 'Password must be at least 6 characters' });
+    if (typeof password !== 'string' || password.length < PASSWORD_MIN_LENGTH) {
+      return res.status(400).json({ success: false, message: `Password must be at least ${PASSWORD_MIN_LENGTH} characters` });
     }
 
     const hashed = crypto.createHash('sha256').update(String(token)).digest('hex');
@@ -1298,6 +1339,8 @@ router.post('/reset-password', async (req, res, next) => {
         is_verified:   true,
         reset_token:   null,
         reset_expire:  null,
+        // Revoke sessions issued before this reset.
+        token_version: { increment: 1 },
       },
     });
 
@@ -1347,8 +1390,8 @@ router.post('/reset-password-otp', async (req, res, next) => {
     if (!normalizedEmail || !otp || !new_password) {
       return res.status(400).json({ success: false, message: 'Email, OTP and new password are required' });
     }
-    if (typeof new_password !== 'string' || new_password.length < 6) {
-      return res.status(400).json({ success: false, message: 'Password must be at least 6 characters' });
+    if (typeof new_password !== 'string' || new_password.length < PASSWORD_MIN_LENGTH) {
+      return res.status(400).json({ success: false, message: `Password must be at least ${PASSWORD_MIN_LENGTH} characters` });
     }
 
     const lock = isLocked(normalizedEmail);
@@ -1375,6 +1418,8 @@ router.post('/reset-password-otp', async (req, res, next) => {
         is_verified:   true,
         otp_code:      null,
         otp_expires:   null,
+        // Revoke sessions issued before this reset.
+        token_version: { increment: 1 },
       },
     });
 

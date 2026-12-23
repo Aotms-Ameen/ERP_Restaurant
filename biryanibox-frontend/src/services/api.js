@@ -16,6 +16,14 @@ const safeLS = {
 
 const getToken = () => safeLS.get('bb_token');
 
+// Endpoints that rotate the session (password change, MFA disable) bump the
+// account's token version and answer with a fresh JWT; persist it so the caller
+// is not signed out by the revocation.
+const persistToken = (res) => {
+  if (res && typeof res.token === 'string' && res.token) safeLS.set('bb_token', res.token);
+  return res;
+};
+
 const headers = (extra = {}, isFormData = false) => ({
   // For FormData the browser must own Content-Type so it can append the multipart
   // boundary — setting it by hand makes the upload unparseable.
@@ -171,7 +179,7 @@ export const authAPI = {
     ...(token ? { headers: { Authorization: `Bearer ${token}` } } : {}),
   }),
   mfaStatus:         ()              => request('/auth/mfa/status'),
-  mfaDisable:        (body = {})     => request('/auth/mfa/disable',         { method: 'POST', body: JSON.stringify(body) }),
+  mfaDisable:        (body = {})     => request('/auth/mfa/disable',         { method: 'POST', body: JSON.stringify(body) }).then(persistToken),
 };
 
 // ── MENU ──────────────────────────────────────────────────────────
@@ -258,11 +266,11 @@ export const usersAPI = {
   create:          (body)        => request('/users',              { method: 'POST',  body: JSON.stringify(body) }),
   update:          (id, body)    => request(`/users/${id}`,        { method: 'PUT',   body: JSON.stringify(body) }),
   updateMe:        (body)        => request('/users/me',           { method: 'PATCH', body: JSON.stringify(body) }),
-  changeMyPassword:(body)        => request('/users/me/password',  { method: 'PATCH', body: JSON.stringify(body) }),
+  changeMyPassword:(body)        => request('/users/me/password',  { method: 'PATCH', body: JSON.stringify(body) }).then(persistToken),
   toggleStatus:    (id, is_active, disabled_reason) =>
     request(`/users/${id}/status`, { method: 'PATCH', body: JSON.stringify({ is_active, disabled_reason }) }),
   delete:          (id)          => request(`/users/${id}`,        { method: 'DELETE' }),
-  changePassword:  (id, body)    => request(`/users/${id}/password`,  { method: 'PATCH', body: JSON.stringify(body) }),
+  changePassword:  (id, body)    => request(`/users/${id}/password`,  { method: 'PATCH', body: JSON.stringify(body) }).then(persistToken),
   getLoyalty:      (id)          => request(`/users/${id}/loyalty`),
   updateLoyalty:   (id, body)    => request(`/users/${id}/loyalty`,   { method: 'PATCH', body: JSON.stringify(body) }),
   getCustomers:    (params = '') => request(`/users?role=customer${params}`),

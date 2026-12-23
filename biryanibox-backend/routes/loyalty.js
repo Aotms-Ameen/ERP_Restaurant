@@ -16,6 +16,11 @@ const POINTS_RULES = {
   referral:      50,   // refer a friend
 };
 
+// Staff-only mutations; customers can only read their own summary/ledger.
+const STAFF = ['owner', 'manager'];
+const canReadAccount = (actor, userId) =>
+  actor.id === userId || STAFF.includes(actor.role);
+
 // ── GET /api/loyalty/rules ────────────────────────────────────────────────
 router.get('/rules', (req, res) => {
   res.json({ success: true, data: POINTS_RULES });
@@ -44,9 +49,12 @@ router.get('/rewards', protect, async (req, res, next) => {
   }
 });
 
-// ── GET /api/loyalty/:userId ──────────────────────────────────────────────
+// ── GET /api/loyalty/:userId — self or staff only ─────────────────────────
 router.get('/:userId', protect, async (req, res, next) => {
   try {
+    if (!canReadAccount(req.user, req.params.userId)) {
+      return res.status(403).json({ success: false, message: 'Not authorized to view this loyalty account' });
+    }
     const user = await prisma.user.findUnique({
       where: { id: req.params.userId },
       select: { id: true, name: true, loyalty_points: true, email: true },
@@ -70,9 +78,12 @@ router.get('/:userId', protect, async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
-// ── GET /api/loyalty/:userId/transactions ─────────────────────────────────
+// ── GET /api/loyalty/:userId/transactions — self or staff only ────────────
 router.get('/:userId/transactions', protect, async (req, res, next) => {
   try {
+    if (!canReadAccount(req.user, req.params.userId)) {
+      return res.status(403).json({ success: false, message: 'Not authorized to view this loyalty account' });
+    }
     const txns = foldRelations(
       await prisma.loyaltyTransaction.findMany({
         where: { user_id: req.params.userId },
@@ -93,17 +104,24 @@ const safeOrderId = async (value) => {
   return found ? found.id : null;
 };
 
-// ── POST /api/loyalty/earn  — award points based on rule ─────────────────
-router.post('/earn', protect, async (req, res, next) => {
+// ── POST /api/loyalty/earn — award points (staff only) ────────────────────
+// Order and rating points are awarded automatically by the order routes, and
+// feedback points by POST /api/feedback. Exposing this to customers let anyone
+// mint points for any account from the request body.
+router.post('/earn', protect, authorize(...STAFF), async (req, res, next) => {
   try {
-    const { user_id, order_id, rule, order_total, description } = req.body;
+    const { user_id, order_id, rule, order_total, description, points } = req.body;
     // rule: 'order_placed' | 'order_above_500' | 'feedback' | 'referral' | 'custom'
     let pts = 0;
     if (rule === 'order_placed')    pts = POINTS_RULES.order_placed;
     else if (rule === 'order_above_500') pts = POINTS_RULES.order_above_500;
     else if (rule === 'feedback')   pts = POINTS_RULES.feedback;
     else if (rule === 'referral')   pts = POINTS_RULES.referral;
-    else pts = req.body.points || 0;
+    else pts = Number(points) || 0;
+
+    if (!Number.isFinite(pts) || pts <= 0 || pts > 10000) {
+      return res.status(400).json({ success: false, message: 'Points must be a positive number up to 10000' });
+    }
 
     // Auto-award extra 25 pts if order > 500
     let extraPts = 0;
@@ -112,88 +130,114 @@ router.post('/earn', protect, async (req, res, next) => {
     }
 
     const totalPts = pts + extraPts;
-    // updateMany, not update: the old findByIdAndUpdate silently did nothing for
-    // an unknown id, while update would turn that into a P2025 500.
-    await prisma.user.updateMany({
-      where: { id: user_id },
-      data: { loyalty_points: { increment: totalPts } },
-    });
 
-    // The ledger row has a real FK, so a Mongo-era user_id would fail the insert.
-    if (!user_id || !(await prisma.user.findUnique({ where: { id: String(user_id) }, select: { id: true } }))) {
-      return res.status(404).json({ success: false, message: 'User not found' });
-    }
+    const target = await prisma.user.findUnique({ where: { id: String(user_id || '') }, select: { id: true } });
+    if (!target) return res.status(404).json({ success: false, message: 'User not found' });
 
     const orderRef = await safeOrderId(order_id);
-    const txns = [];
-    const txn = await prisma.loyaltyTransaction.create({
-      data: {
-        user_id: String(user_id), order_id: orderRef, type: 'earn', points: pts,
-        description: description || `Points for ${rule}`,
-      },
-    });
-    txns.push(txn);
-
-    if (extraPts > 0) {
-      const bonusTxn = await prisma.loyaltyTransaction.create({
-        data: {
-          user_id: String(user_id), order_id: orderRef, type: 'earn', points: extraPts,
-          description: 'Bonus: order above ₹500',
-        },
+    const txns = await prisma.$transaction(async (tx) => {
+      await tx.user.update({
+        where: { id: target.id },
+        data: { loyalty_points: { increment: totalPts } },
       });
-      txns.push(bonusTxn);
-    }
+      const created = [];
+      created.push(await tx.loyaltyTransaction.create({
+        data: {
+          user_id: target.id, order_id: orderRef, type: 'earn', points: pts,
+          description: description || `Points for ${rule}`,
+        },
+      }));
+      if (extraPts > 0) {
+        created.push(await tx.loyaltyTransaction.create({
+          data: {
+            user_id: target.id, order_id: orderRef, type: 'earn', points: extraPts,
+            description: 'Bonus: order above ₹500',
+          },
+        }));
+      }
+      return created;
+    });
 
     res.status(201).json({ success: true, data: withIds(txns), total_points_earned: totalPts });
   } catch (err) { next(err); }
 });
 
-// ── POST /api/loyalty/redeem ──────────────────────────────────────────────
-router.post('/redeem', protect, async (req, res, next) => {
+// ── POST /api/loyalty/redeem — staff only, atomic balance guard ────────────
+router.post('/redeem', protect, authorize(...STAFF), async (req, res, next) => {
   try {
     const { user_id, order_id, points, description } = req.body;
-    const user = await prisma.user.findUnique({ where: { id: user_id } });
+    const amount = Number(points);
+    if (!Number.isInteger(amount) || amount <= 0) {
+      return res.status(400).json({ success: false, message: 'Points must be a positive whole number' });
+    }
+
+    const user = await prisma.user.findUnique({ where: { id: String(user_id || '') } });
     if (!user) return res.status(404).json({ success: false, message: 'User not found' });
-    if (user.loyalty_points < points)
+    if (user.loyalty_points < amount)
       return res.status(400).json({ success: false, message: 'Insufficient loyalty points' });
-    await prisma.user.update({
-      where: { id: user_id },
-      data: { loyalty_points: { decrement: points } },
+
+    const orderRef = await safeOrderId(order_id);
+    const txn = await prisma.$transaction(async (tx) => {
+      // Guarded decrement: two concurrent redeems cannot take the balance below 0.
+      const claimed = await tx.user.updateMany({
+        where: { id: user.id, loyalty_points: { gte: amount } },
+        data: { loyalty_points: { decrement: amount } },
+      });
+      if (claimed.count === 0) throw Object.assign(new Error('Insufficient loyalty points'), { statusCode: 400 });
+      return tx.loyaltyTransaction.create({
+        data: {
+          user_id: user.id, order_id: orderRef, type: 'redeem', points: -amount,
+          description: description || 'Points redeemed',
+        },
+      });
     });
-    const txn = await prisma.loyaltyTransaction.create({
-      data: {
-        user_id: String(user_id), order_id: await safeOrderId(order_id), type: 'redeem', points: -points,
-        description: description || 'Points redeemed',
-      },
-    });
+
     res.status(201).json({ success: true, data: withId(txn) });
-  } catch (err) { next(err); }
+  } catch (err) {
+    if (err?.statusCode === 400) {
+      return res.status(400).json({ success: false, message: err.message });
+    }
+    next(err);
+  }
 });
 
-// ── POST /api/loyalty/referral ────────────────────────────────────────────
-router.post('/referral', protect, async (req, res, next) => {
+// ── POST /api/loyalty/referral — staff only, one bonus per referred customer ─
+router.post('/referral', protect, authorize(...STAFF), async (req, res, next) => {
   try {
     const { referrer_id, referred_email } = req.body;
-    // Mongoose ran its `lowercase` setter on query values too, so the lookup was
-    // case-insensitive in practice; do that explicitly now.
     const email = String(referred_email || '').toLowerCase().trim();
+    if (!email) return res.status(400).json({ success: false, message: 'Referred email is required' });
+
+    const referrer = await prisma.user.findUnique({ where: { id: String(referrer_id || '') }, select: { id: true, email: true } });
+    if (!referrer) return res.status(404).json({ success: false, message: 'Referrer not found' });
+
     const referred = await prisma.user.findFirst({ where: { email, role: 'customer' } });
     if (!referred) return res.status(404).json({ success: false, message: 'Referred user not found' });
-    const pts = POINTS_RULES.referral;
-    // updateMany first (no-op for an unknown id), then verify before the ledger
-    // insert, which would otherwise fail the user_id foreign key.
-    await prisma.user.updateMany({
-      where: { id: referrer_id },
-      data: { loyalty_points: { increment: pts } },
-    });
-    if (!referrer_id || !(await prisma.user.findUnique({ where: { id: String(referrer_id) }, select: { id: true } }))) {
-      return res.status(404).json({ success: false, message: 'Referrer not found' });
+    if (referrer.id === referred.id || (referrer.email || '').toLowerCase() === email) {
+      return res.status(400).json({ success: false, message: 'A customer cannot refer themselves' });
     }
-    const txn = await prisma.loyaltyTransaction.create({
-      data: {
-        user_id: String(referrer_id), type: 'earn', points: pts,
-        description: `Referral bonus — referred ${referred_email}`,
-      },
+
+    const description = `Referral bonus — referred ${email}`;
+    const already = await prisma.loyaltyTransaction.findFirst({
+      where: { type: 'earn', description },
+      select: { id: true },
+    });
+    if (already) {
+      return res.status(409).json({ success: false, message: 'A referral bonus was already awarded for this customer' });
+    }
+
+    const pts = POINTS_RULES.referral;
+    const txn = await prisma.$transaction(async (tx) => {
+      await tx.user.update({
+        where: { id: referrer.id },
+        data: { loyalty_points: { increment: pts } },
+      });
+      return tx.loyaltyTransaction.create({
+        data: {
+          user_id: referrer.id, type: 'earn', points: pts,
+          description,
+        },
+      });
     });
     res.status(201).json({ success: true, data: withId(txn), points_earned: pts });
   } catch (err) { next(err); }

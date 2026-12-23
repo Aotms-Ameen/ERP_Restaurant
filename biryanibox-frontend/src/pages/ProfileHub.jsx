@@ -579,7 +579,7 @@ const ProfileHub = () => {
         customer_phone: fbForm.mobile || user.phone || '',
         category:      fbForm.category,
       });
-      try { await loyaltyAPI.earn({ user_id: user.id, rule: 'feedback', description: 'Feedback submitted' }); } catch {}
+      // Feedback points are awarded server-side by POST /api/feedback.
       setFbDone(true);
       setFbForm({ name: '', mobile: '', review: '', suggestions: '', rating: 0, category: 'General' });
     } catch (err) {
@@ -609,8 +609,8 @@ const ProfileHub = () => {
       setProfileMsg('Passwords do not match');
       return;
     }
-    if (passForm.new_password.length < 6) {
-      setProfileMsg('Password must be at least 6 characters');
+    if (passForm.new_password.length < 8) {
+      setProfileMsg('Password must be at least 8 characters');
       return;
     }
     setProfileSaving(true);
@@ -648,7 +648,7 @@ const ProfileHub = () => {
     setFpError('');
     if (!fpOtp.trim())    { setFpError('Enter the OTP from your email'); return; }
     if (!fpNewPass.trim()){ setFpError('Enter a new password'); return; }
-    if (fpNewPass.length < 6) { setFpError('Password must be at least 6 characters'); return; }
+    if (fpNewPass.length < 8) { setFpError('Password must be at least 8 characters'); return; }
     if (fpNewPass !== fpConfirm) { setFpError('Passwords do not match'); return; }
     setFpMode('resetting');
     try {

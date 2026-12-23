@@ -15,7 +15,18 @@ const resolveUser = async (token) => {
     throw new Error('Not an access token');
   }
   const user = await prisma.user.findUnique({ where: { id: decoded.id } });
-  return user ? publicUser(user) : null;
+  if (!user) return null;
+  // Revocation check: logout, password resets and authenticator resets bump
+  // token_version, so tokens minted before that no longer match. Tokens issued
+  // before the claim existed carry no `tv` and count as version 0.
+  if ((decoded.tv || 0) !== (user.token_version || 0)) {
+    throw new Error('Token revoked');
+  }
+  // Deactivated accounts must lose access immediately, even with a valid JWT.
+  if (!user.is_active) {
+    throw new Error('Account deactivated');
+  }
+  return publicUser(user);
 };
 
 const extractToken = (req) => {

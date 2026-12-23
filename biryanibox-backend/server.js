@@ -13,6 +13,15 @@ const prisma = require('./config/prisma');
 
 const app = express();
 
+// User-supplied strings embedded in HTML emails must be escaped so a customer
+// cannot inject markup into staff inboxes.
+const escapeHtml = (value) => String(value ?? '')
+  .replace(/&/g, '&amp;')
+  .replace(/</g, '&lt;')
+  .replace(/>/g, '&gt;')
+  .replace(/"/g, '&quot;')
+  .replace(/'/g, '&#39;');
+
 app.disable('x-powered-by');
 // Cloudflare and Render both proxy the app: without trusting one hop every
 // request would share the proxy's address and a single rate-limit bucket.
@@ -63,8 +72,8 @@ app.use('/api/payments/webhook', express.raw({ type: 'application/json', limit: 
 // route keeps its raw body for the same reason.
 app.use('/api/whatsapp-automation/webhook', express.raw({ type: 'application/json', limit: '5mb' }));
 
-app.use(express.json({ limit: '10mb' }));
-app.use(express.urlencoded({ extended: true }));
+app.use(express.json({ limit: '2mb' }));
+app.use(express.urlencoded({ extended: true, limit: '1mb' }));
 
 // ── Rate limits (audit A-02) ──────────────────────────────────────────────────
 // Only mutating requests are counted, so reads (health, menu, polling) are
@@ -82,6 +91,10 @@ app.use('/api/leads',         rateLimit({ name: 'leads',       windowMs: AUTH_WI
 app.use('/api/reviews',       rateLimit({ name: 'reviews',     windowMs: AUTH_WINDOW, max: 20 }));
 app.use('/api/catering',      rateLimit({ name: 'catering',    windowMs: AUTH_WINDOW, max: 30 }));
 app.use('/api/reservations',  rateLimit({ name: 'reservations', windowMs: AUTH_WINDOW, max: 60 }));
+app.use('/api/gift-cards',    rateLimit({ name: 'gift-cards',  windowMs: AUTH_WINDOW, max: 120 }));
+app.use('/api/loyalty',       rateLimit({ name: 'loyalty',     windowMs: AUTH_WINDOW, max: 120 }));
+app.use('/api/riders',        rateLimit({ name: 'riders',      windowMs: AUTH_WINDOW, max: 60 }));
+app.use('/api/users',         rateLimit({ name: 'users',       windowMs: AUTH_WINDOW, max: 120 }));
 
 // Routes
 app.use('/api/auth',          require('./routes/auth'));
@@ -279,6 +292,18 @@ function startCateringReminderJob() {
         const clientPhone = event.phone || '—';
         const venue       = event.venue || '—';
         const menuItems   = (event.menu_items || []).join(', ') || '—';
+        // HTML-escaped copies for the staff alert email; the raw values stay in
+        // plain-text notifications and the email subject.
+        const safe = {
+          eventType:   escapeHtml(eventType),
+          guestCount:  escapeHtml(guestCount),
+          clientName:  escapeHtml(clientName),
+          clientEmail: escapeHtml(clientEmail),
+          clientPhone: escapeHtml(clientPhone),
+          venue:       escapeHtml(venue),
+          menuItems:   escapeHtml(menuItems),
+          status:      escapeHtml(String(event.status || '').toUpperCase()),
+        };
 
         const staffHtml = `
           <div style="font-family:sans-serif;max-width:520px;margin:auto;background:#111;padding:36px;border-radius:20px;color:#fff;">
@@ -291,25 +316,25 @@ function startCateringReminderJob() {
             <div style="background:#1a1a1a;border-radius:14px;padding:20px;margin-bottom:16px;">
               <p style="color:#888;font-size:11px;margin:0 0 12px;text-transform:uppercase;letter-spacing:0.1em;">Event Details</p>
               <table style="width:100%;font-size:14px;">
-                <tr><td style="color:#888;padding:4px 0;">Event Type</td><td style="text-align:right;color:#fff;">${eventType}</td></tr>
+                <tr><td style="color:#888;padding:4px 0;">Event Type</td><td style="text-align:right;color:#fff;">${safe.eventType}</td></tr>
                 <tr><td style="color:#888;padding:4px 0;">Date</td><td style="text-align:right;color:#f97316;font-weight:bold;">${dateLabel}</td></tr>
-                <tr><td style="color:#888;padding:4px 0;">Guests</td><td style="text-align:right;color:#fff;font-weight:bold;">${guestCount}</td></tr>
-                <tr><td style="color:#888;padding:4px 0;">Venue</td><td style="text-align:right;color:#fff;">${venue}</td></tr>
-                <tr><td style="color:#888;padding:4px 0;">Status</td><td style="text-align:right;color:#22c55e;font-weight:bold;">${event.status.toUpperCase()}</td></tr>
+                <tr><td style="color:#888;padding:4px 0;">Guests</td><td style="text-align:right;color:#fff;font-weight:bold;">${safe.guestCount}</td></tr>
+                <tr><td style="color:#888;padding:4px 0;">Venue</td><td style="text-align:right;color:#fff;">${safe.venue}</td></tr>
+                <tr><td style="color:#888;padding:4px 0;">Status</td><td style="text-align:right;color:#22c55e;font-weight:bold;">${safe.status}</td></tr>
               </table>
             </div>
             <div style="background:#1a1a1a;border-radius:14px;padding:20px;margin-bottom:16px;">
               <p style="color:#888;font-size:11px;margin:0 0 12px;text-transform:uppercase;letter-spacing:0.1em;">Client Contact</p>
               <table style="width:100%;font-size:14px;">
-                <tr><td style="color:#888;padding:4px 0;">Name</td><td style="text-align:right;color:#fff;">${clientName}</td></tr>
-                <tr><td style="color:#888;padding:4px 0;">Email</td><td style="text-align:right;color:#fff;">${clientEmail}</td></tr>
-                <tr><td style="color:#888;padding:4px 0;">Phone</td><td style="text-align:right;color:#fff;">${clientPhone}</td></tr>
+                <tr><td style="color:#888;padding:4px 0;">Name</td><td style="text-align:right;color:#fff;">${safe.clientName}</td></tr>
+                <tr><td style="color:#888;padding:4px 0;">Email</td><td style="text-align:right;color:#fff;">${safe.clientEmail}</td></tr>
+                <tr><td style="color:#888;padding:4px 0;">Phone</td><td style="text-align:right;color:#fff;">${safe.clientPhone}</td></tr>
               </table>
             </div>
             ${menuItems !== '—' ? `
             <div style="background:#1a1a1a;border-radius:14px;padding:16px;margin-bottom:16px;">
               <p style="color:#888;font-size:11px;margin:0 0 8px;text-transform:uppercase;letter-spacing:0.1em;">Menu Items</p>
-              <p style="color:#ccc;font-size:13px;line-height:1.6;margin:0;">${menuItems}</p>
+              <p style="color:#ccc;font-size:13px;line-height:1.6;margin:0;">${safe.menuItems}</p>
             </div>` : ''}
             <p style="color:#444;font-size:12px;margin-top:20px;">Please ensure all preparations are complete.<br/><strong style="color:#f97316;">Biryani Box System</strong></p>
           </div>

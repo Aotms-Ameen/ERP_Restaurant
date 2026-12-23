@@ -163,6 +163,8 @@ const GiftCardItem = ({ card, copyCode, copied, onRefresh }) => {
 const GiftCards = () => {
   const { user }     = useAuth();
   const navigate     = useNavigate();
+  // Issuance is staff-only on the backend (unpaid cards cannot be self-served).
+  const isStaff      = !!user && ['owner', 'manager'].includes(user.role);
 
   // Purchase flow
   const [step,    setStep]    = useState(1);
@@ -200,6 +202,7 @@ const GiftCards = () => {
   useAutoRefresh(loadCards, 30000);
 
   const handlePurchase = async () => {
+    if (!isStaff) { setError('Gift cards can only be issued by the Biryani Box team.'); return; }
     if (!form.sender_name.trim())    { setError('Your name is required'); return; }
     if (!form.sender_email.trim())   { setError('Your email is required'); return; }
     if (!form.receiver_email.trim()) { setError('Receiver email is required'); return; }
@@ -345,6 +348,19 @@ const GiftCards = () => {
 
         {/* ── BUY FLOW ── */}
         {viewTab === 'buy' && (
+          !isStaff ? (
+            <div className="text-center py-16 bg-secondary/40 border border-white/10 rounded-3xl px-6">
+              <Gift size={40} className="mx-auto mb-4 text-white/20" />
+              <p className="text-white/70 font-bold mb-2">Gift cards are issued by the Biryani Box team</p>
+              <p className="text-white/40 text-xs max-w-md mx-auto mb-6">
+                Ask at the restaurant or contact us to purchase a gift card. Once issued, the code is emailed to the recipient and the card appears under Received Cards.
+              </p>
+              <button onClick={() => setViewTab('mine')}
+                className="px-8 py-3 bg-primary text-white font-black text-xs uppercase tracking-widest rounded-full">
+                View Received Cards
+              </button>
+            </div>
+          ) : (
           <div className="grid lg:grid-cols-2 gap-16 items-start">
             {/* Card preview */}
             <motion.div initial={{ opacity: 0, x: -30 }} animate={{ opacity: 1, x: 0 }}>
@@ -401,7 +417,7 @@ const GiftCards = () => {
                     </div>
                     <div className="mb-6">
                       <label htmlFor="gc-amount" className="text-[10px] font-black uppercase tracking-widest text-white/40 mb-2 block">Custom amount (₹)</label>
-                      <input type="number" min="10" max="100000" id="gc-amount" name="amount" value={amount}
+                      <input type="number" min="10" max="50000" id="gc-amount" name="amount" value={amount}
                         onChange={e => setAmount(Number(e.target.value))}
                         className="w-full bg-white/5 border border-white/10 rounded-2xl px-5 py-3 text-sm text-white focus:outline-none focus:border-primary/50" />
                     </div>
@@ -539,6 +555,7 @@ const GiftCards = () => {
               </AnimatePresence>
             </div>
           </div>
+          )
         )}
       </div>
       <Footer />

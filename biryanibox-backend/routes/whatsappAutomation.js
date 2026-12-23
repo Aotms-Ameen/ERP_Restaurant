@@ -1205,7 +1205,13 @@ router.post('/ai/test', ...admin, async (req, res, next) => {
     if (!question) return res.status(400).json({ success: false, message: 'Ask a question first' });
 
     const settings = await ensureSettings();
-    const answer = await wa.aiReply({ question, settings, businessName: RESTAURANT_NAME });
+    const answer = await wa.aiReply({
+      question,
+      settings,
+      businessName: RESTAURANT_NAME,
+      userKey: `staff:${req.user?._id || req.user?.id || 'dashboard'}`,
+      sessionKey: 'ai-test',
+    });
     res.json({
       success: true,
       data: {
@@ -1387,11 +1393,22 @@ router.get('/ai/sources/:id/download', ...admin, async (req, res, next) => {
 /** The playground: an answer with citations, sent nowhere. */
 router.post('/ai/ask', ...admin, async (req, res, next) => {
   try {
-    res.json({ success: true, data: await aiAgent.ask({ question: req.body?.question }) });
+    res.json({
+      success: true,
+      data: await aiAgent.ask({
+        question: req.body?.question,
+        actor: req.user?._id || req.user?.id || 'dashboard',
+      }),
+    });
   } catch (err) {
     if (assistantFailure(res, err)) return;
     next(err);
   }
+});
+
+/** Usage and estimated cost for the assistant's model calls (no prompts or PII). */
+router.get('/ai/usage', ...admin, async (req, res) => {
+  res.json({ success: true, data: aiAgent.aiUsageReport() });
 });
 
 /** The activity table: newest first, a page at a time. */
@@ -2907,6 +2924,8 @@ router.post('/inbox/:id/ai-reply', ...admin, async (req, res, next) => {
       settings,
       history: history.reverse(),
       businessName: RESTAURANT_NAME,
+      userKey: `staff:${req.user?._id || req.user?.id || 'dashboard'}`,
+      sessionKey: `wa-conversation:${conversation.id}`,
     });
 
     const result = await sendReply({ conversationId: conversation.id, text: answer.text, type: 'ai' });

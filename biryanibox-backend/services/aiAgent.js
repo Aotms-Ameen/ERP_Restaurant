@@ -14,11 +14,13 @@
 //   * Indexing is synchronous. The standalone product queues it; a restaurant
 //     corpus is small enough that a note is searchable before the response
 //     returns, and a status the screen polls still ends in READY or FAILED.
+const crypto = require('crypto');
 const prisma = require('../config/prisma');
 const wa = require('./whatsappService');
 const knowledge = require('./aiKnowledge');
 const answer = require('./aiAnswer');
 const extract = require('./aiExtract');
+const aiUsage = require('../utils/aiUsage');
 const {
   putWhatsAppObject,
   signWhatsAppObject,
@@ -574,7 +576,25 @@ const citationsOf = (used) =>
   }));
 
 /** The model, when a key is configured; the extractive answer stands without it. */
-const chatterOf = () => (wa.aiConfigured() ? (request) => wa.aiChat(request) : null);
+const chatterOf = (scope = {}) => (wa.aiConfigured()
+  ? (request) => wa.aiChat({
+    ...request,
+    userKey: scope.userKey || 'staff',
+    sessionKey: scope.sessionKey || null,
+  })
+  : null);
+
+/** Stable, non-reversible scope keys so raw phone numbers never sit in counters. */
+const scopeKey = (value) => crypto
+  .createHash('sha256')
+  .update(String(value || 'unknown'))
+  .digest('hex')
+  .slice(0, 16);
+
+const whatsappScope = (conversationId, contactPhone) => ({
+  userKey: `wa-user:${scopeKey(contactPhone || conversationId || 'unknown')}`,
+  sessionKey: conversationId ? `wa-conversation:${scopeKey(conversationId)}` : null,
+});
 
 /** Earlier turns, oldest first, as chat roles. */
 const chatHistory = (history) => (Array.isArray(history) ? history : [])
@@ -648,7 +668,7 @@ async function runs({ kind, status, limit, cursor }) {
  * It works whether or not the assistant is switched on — trying the material
  * before going live is the point of the tab.
  */
-async function ask({ question }) {
+async function ask({ question, actor = null }) {
   const text = String(question || '').trim().slice(0, 2000);
   if (!text) throw new AssistantError('Ask a question first.');
 
@@ -660,7 +680,7 @@ async function ask({ question }) {
     agent: agentOf(config),
     question: text,
     chunks,
-    chatter: chatterOf(),
+    chatter: chatterOf({ userKey: `staff:${actor || 'playground'}` }),
   });
 
   const latency = Date.now() - started;
@@ -697,7 +717,7 @@ async function ask({ question }) {
 }
 
 /** The old assistant, from the knowledge block, when this one has nothing to say. */
-async function legacy({ question, history, businessName }) {
+async function legacy({ question, history, businessName, scope = null }) {
   let settings = null;
   try {
     settings = await prisma.whatsAppSettings.findUnique({ where: { id: 'settings' } });
@@ -705,7 +725,14 @@ async function legacy({ question, history, businessName }) {
     // A missing settings table is not this path's problem; the fallback copes.
   }
 
-  const reply = await wa.aiReply({ question, settings: settings || {}, history, businessName });
+  const reply = await wa.aiReply({
+    question,
+    settings: settings || {},
+    history,
+    businessName,
+    userKey: scope?.userKey || 'whatsapp',
+    sessionKey: scope?.sessionKey || null,
+  });
   return reply?.text ? { text: reply.text, via: 'legacy' } : null;
 }
 
@@ -726,6 +753,7 @@ async function reply({ question, history = [], businessName, conversationId = nu
   const text = String(question || '').trim();
   if (!text) return null;
 
+  const scope = whatsappScope(conversationId, contactPhone);
   let config;
   let ready = 0;
 
@@ -734,11 +762,11 @@ async function reply({ question, history = [], businessName, conversationId = nu
     ready = await prisma.whatsAppAssistantSource.count({ where: { status: 'READY' } });
   } catch (err) {
     if (!isMissingTable(err)) throw err;
-    return legacy({ question: text, history, businessName });
+    return legacy({ question: text, history, businessName, scope });
   }
 
   if (!config.is_active) {
-    return ready === 0 ? legacy({ question: text, history, businessName }) : null;
+    return ready === 0 ? legacy({ question: text, history, businessName, scope }) : null;
   }
 
   if (!answers(config.reply_mode, config.allowed_numbers, contactPhone)) {
@@ -771,7 +799,7 @@ async function reply({ question, history = [], businessName, conversationId = nu
     question: text,
     chunks,
     history: chatHistory(history),
-    chatter: chatterOf(),
+    chatter: chatterOf(scope),
   });
 
   const latency = Date.now() - started;
@@ -864,4 +892,5 @@ module.exports = {
   ask,
   reply,
   runs,
+  aiUsageReport: aiUsage.usageReport,
 };

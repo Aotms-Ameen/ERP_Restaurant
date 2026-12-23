@@ -11,6 +11,10 @@ import QrAccessSection from '../components/landing/QrAccessSection';
 import ContactSection from '../components/landing/ContactSection';
 import LandingFooter from '../components/landing/LandingFooter';
 import OrderModeChooser from '../components/landing/OrderModeChooser';
+import Reservations from './Reservations';
+import GiftCards from './GiftCards';
+import Games from './Games';
+import Catering from './Catering';
 import { tablesAPI } from '../services/api';
 import {
   ORDER_MODE_LABELS,
@@ -591,12 +595,31 @@ export default function Home() {
           onExploreMenu={() => scrollToSection('menu')}
         />
 
-        <IngredientsSection />
-        <CraftSection onOrderNow={() => scrollToSection('menu')} />
         <MenuSection
           orderSummary={menuOrderSummary}
           onChangeOrderMode={() => setChooserOpen(true)}
         />
+
+        <section id="reservations" className="bb-embed bb-embed-section">
+          <Reservations embedded />
+        </section>
+
+        <CraftSection onOrderNow={() => scrollToSection('menu')} />
+
+        <IngredientsSection />
+
+        <section id="gift-cards" className="bb-embed bb-embed-section is-alt">
+          <GiftCards embedded />
+        </section>
+
+        <section id="games" className="bb-embed bb-embed-section">
+          <Games embedded />
+        </section>
+
+        <section id="catering" className="bb-embed bb-embed-section is-alt">
+          <Catering embedded />
+        </section>
+
         <QrAccessSection />
         <ContactSection />
       </main>

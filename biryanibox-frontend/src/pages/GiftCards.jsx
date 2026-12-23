@@ -160,7 +160,7 @@ const GiftCardItem = ({ card, copyCode, copied, onRefresh }) => {
   );
 };
 
-const GiftCards = () => {
+const GiftCards = ({ embedded = false }) => {
   const { user }     = useAuth();
   const navigate     = useNavigate();
   // Issuance is staff-only on the backend (unpaid cards cannot be self-served).
@@ -239,8 +239,8 @@ const GiftCards = () => {
       : 'bg-white/10 text-white/40 border-white/20';
 
   return (
-    <div className="light-page min-h-screen pt-32 pb-20 relative overflow-hidden">
-      <Navbar />
+    <div className={embedded ? 'light-page relative overflow-hidden' : 'light-page min-h-screen pt-32 pb-20 relative overflow-hidden'}>
+      {!embedded && <Navbar />}
       <div className="absolute top-0 left-0 w-[800px] h-[800px] bg-primary/5 blur-[150px] rounded-full -translate-x-1/2 -translate-y-1/2 pointer-events-none" />
       <div className="container max-w-5xl mx-auto relative z-10 px-6">
 
@@ -558,7 +558,7 @@ const GiftCards = () => {
           )
         )}
       </div>
-      <Footer />
+      {!embedded && <Footer />}
     </div>
   );
 };

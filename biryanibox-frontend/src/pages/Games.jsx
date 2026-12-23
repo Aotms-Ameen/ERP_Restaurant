@@ -570,7 +570,7 @@ const GAMES = [
   { id: 'quiz',      name: 'Biryani Quiz', icon: HelpCircle, hint: 'Five questions on dum and spice.' },
 ];
 
-const Games = () => {
+const Games = ({ embedded = false }) => {
   const navigate = useNavigate();
   const [game, setGame] = useState('tictactoe');
   const [scores, setScores] = useState(loadScores);
@@ -644,14 +644,25 @@ const Games = () => {
 
   const activeMeta = GAMES.find((g) => g.id === game) || GAMES[0];
 
-  return (
-    <div className="light-page min-h-screen">
-      <Navbar />
+  // Inside the single-page landing the hero is the home section, so "Back to
+  // Menu" scrolls up to the menu instead of leaving the page.
+  const goToMenu = () => {
+    if (embedded) {
+      window.dispatchEvent(new CustomEvent('bb_menu_reset'));
+      document.getElementById('menu')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    } else {
+      navigate('/');
+    }
+  };
 
-      <section className="relative overflow-hidden pb-10 pt-36 sm:pt-40">
+  return (
+    <div className={embedded ? 'light-page relative' : 'light-page min-h-screen'}>
+      {!embedded && <Navbar />}
+
+      <section className={embedded ? 'relative overflow-hidden pb-10' : 'relative overflow-hidden pb-10 pt-36 sm:pt-40'}>
         <div className="pointer-events-none absolute right-0 top-0 h-[520px] w-[520px] -translate-y-1/2 translate-x-1/3 rounded-full bg-primary/10 blur-[160px]" />
         <div className="container relative z-10">
-          <button onClick={() => navigate('/')}
+          <button onClick={goToMenu}
             className="mb-8 flex items-center gap-2 text-[10px] font-black uppercase tracking-widest text-white/50 transition-colors hover:text-primary">
             <ArrowLeft size={14} /> Back to Menu
           </button>
@@ -767,7 +778,7 @@ const Games = () => {
         </div>
       </section>
 
-      <Footer />
+      {!embedded && <Footer />}
     </div>
   );
 };

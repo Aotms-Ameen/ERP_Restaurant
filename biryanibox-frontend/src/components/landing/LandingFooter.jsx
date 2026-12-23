@@ -36,15 +36,18 @@ export default function LandingFooter({ onScrollToSection }) {
             <a href="#craft" onClick={(e) => handleSection(e, 'craft')}>
               Our Craft
             </a>
-            <button type="button" onClick={() => navigate('/reservations')}>
+            <a href="#reservations" onClick={(e) => handleSection(e, 'reservations')}>
               Reservations
-            </button>
-            <button type="button" onClick={() => navigate('/gift-cards')}>
+            </a>
+            <a href="#gift-cards" onClick={(e) => handleSection(e, 'gift-cards')}>
               Gift Cards
-            </button>
-            <button type="button" onClick={() => navigate('/catering')}>
+            </a>
+            <a href="#games" onClick={(e) => handleSection(e, 'games')}>
+              Games
+            </a>
+            <a href="#catering" onClick={(e) => handleSection(e, 'catering')}>
               Catering
-            </button>
+            </a>
             <a href="#qr-access" onClick={(e) => handleSection(e, 'qr-access')}>
               Scan QR
             </a>

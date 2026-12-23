@@ -123,7 +123,7 @@ const Flash = ({ msg }) => msg.text ? (
   </MotionDiv>
 ) : null;
 
-const Reservations = () => {
+const Reservations = ({ embedded = false }) => {
   const { user } = useAuth();
   const [myReservations, setMyReservations] = useState([]);
   const [loadingList,    setLoadingList]    = useState(false);
@@ -230,12 +230,12 @@ const Reservations = () => {
   const today = new Date().toISOString().split('T')[0];
 
   return (
-    <div className="light-page min-h-screen">
-      <Navbar/>
-      <div className="pt-32 pb-20 container max-w-4xl mx-auto px-6">
+    <div className={embedded ? 'light-page relative' : 'light-page min-h-screen'}>
+      {!embedded && <Navbar/>}
+      <div className={embedded ? 'container max-w-4xl mx-auto px-6' : 'pt-32 pb-20 container max-w-4xl mx-auto px-6'}>
 
         {/* Header */}
-        <MotionDiv initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} className="mb-10 mt-32">
+        <MotionDiv initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} className={embedded ? 'mb-10' : 'mb-10 mt-32'}>
           <span className="text-primary font-black uppercase tracking-[0.4em] text-[10px] mb-3 block">Reserve a Table</span>
           <h1 className="text-5xl md:text-6xl font-black font-heading mb-4">
             Book Your <span className="text-primary">Experience.</span>
@@ -416,7 +416,7 @@ const Reservations = () => {
           </MotionDiv>
         )}
       </div>
-      <Footer />
+      {!embedded && <Footer />}
 
       {/* Cancel Confirmation Popup */}
       <AnimatePresence>

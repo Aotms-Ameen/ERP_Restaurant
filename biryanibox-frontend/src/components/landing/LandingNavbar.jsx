@@ -29,7 +29,7 @@ export default function LandingNavbar({ onScrollToSection, forceVisible = false,
 
   useEffect(() => {
     const onResize = () => {
-      if (window.innerWidth > 1024) {
+      if (window.innerWidth >= 1280) {
         setMobileMenuOpen(false);
       }
     };
@@ -113,32 +113,40 @@ export default function LandingNavbar({ onScrollToSection, forceVisible = false,
         </a>
 
         <nav className="bb-nav-links" aria-label="Primary Navigation">
+          <a href="#top" onClick={(e) => handleSection(e, 'top')}>
+            Home
+          </a>
+          <span className="bb-nav-dot" aria-hidden="true">·</span>
           <a href="#menu" onClick={(e) => handleSection(e, 'menu')}>
             Menu
           </a>
           <span className="bb-nav-dot" aria-hidden="true">·</span>
-          <a href="#ingredients" onClick={(e) => handleSection(e, 'ingredients')}>
-            Ingredients
+          <a href="#reservations" onClick={(e) => handleSection(e, 'reservations')}>
+            Reservations
           </a>
           <span className="bb-nav-dot" aria-hidden="true">·</span>
           <a href="#craft" onClick={(e) => handleSection(e, 'craft')}>
             Our Craft
           </a>
           <span className="bb-nav-dot" aria-hidden="true">·</span>
-          <button type="button" className="bb-nav-link-btn" onClick={() => handleRoute('/reservations')}>
-            Reservations
-          </button>
+          <a href="#ingredients" onClick={(e) => handleSection(e, 'ingredients')}>
+            Ingredients
+          </a>
           <span className="bb-nav-dot" aria-hidden="true">·</span>
-          <button type="button" className="bb-nav-link-btn" onClick={() => handleRoute('/gift-cards')}>
+          <a href="#gift-cards" onClick={(e) => handleSection(e, 'gift-cards')}>
             Gift Cards
-          </button>
+          </a>
           <span className="bb-nav-dot" aria-hidden="true">·</span>
-          <button type="button" className="bb-nav-link-btn" onClick={() => handleRoute('/catering')}>
+          <a href="#games" onClick={(e) => handleSection(e, 'games')}>
+            Games
+          </a>
+          <span className="bb-nav-dot" aria-hidden="true">·</span>
+          <a href="#catering" onClick={(e) => handleSection(e, 'catering')}>
             Catering
-          </button>
+          </a>
           <span className="bb-nav-dot" aria-hidden="true">·</span>
           <a href="#contact" onClick={(e) => handleSection(e, 'contact')}>
-            Contact
+            Contact Us
           </a>
         </nav>
 
@@ -231,29 +239,32 @@ export default function LandingNavbar({ onScrollToSection, forceVisible = false,
 
       {mobileMenuOpen && (
         <nav className="bb-mobile-drawer" aria-label="Mobile Navigation">
+          <a href="#top" onClick={(e) => handleSection(e, 'top')}>
+            Home
+          </a>
           <a href="#menu" onClick={(e) => handleSection(e, 'menu')}>
             Menu
           </a>
-          <a href="#ingredients" onClick={(e) => handleSection(e, 'ingredients')}>
-            Ingredients
+          <a href="#reservations" onClick={(e) => handleSection(e, 'reservations')}>
+            Reservations
           </a>
           <a href="#craft" onClick={(e) => handleSection(e, 'craft')}>
             Our Craft
           </a>
-          <button type="button" onClick={() => handleRoute('/reservations')}>
-            Reservations
-          </button>
-          <button type="button" onClick={() => handleRoute('/gift-cards')}>
+          <a href="#ingredients" onClick={(e) => handleSection(e, 'ingredients')}>
+            Ingredients
+          </a>
+          <a href="#gift-cards" onClick={(e) => handleSection(e, 'gift-cards')}>
             Gift Cards
-          </button>
-          <button type="button" onClick={() => handleRoute('/catering')}>
+          </a>
+          <a href="#games" onClick={(e) => handleSection(e, 'games')}>
+            Games
+          </a>
+          <a href="#catering" onClick={(e) => handleSection(e, 'catering')}>
             Catering
-          </button>
-          <a href="#qr-access" onClick={(e) => handleSection(e, 'qr-access')}>
-            Scan QR
           </a>
           <a href="#contact" onClick={(e) => handleSection(e, 'contact')}>
-            Contact
+            Contact Us
           </a>
           {user ? (
             <>

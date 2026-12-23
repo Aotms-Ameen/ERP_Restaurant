@@ -62,7 +62,7 @@ const useAutoRefresh = (callback, intervalMs = 30000) => {
   }, [intervalMs]);
 };
 
-const Catering = () => {
+const Catering = ({ embedded = false }) => {
   const { cateringOrders, addCateringOrder } = useDemoData();
 
   // Menu items from API
@@ -185,12 +185,12 @@ const Catering = () => {
   };
 
   return (
-    <div className="light-page min-h-screen pt-24 pb-20 relative overflow-hidden">
-      <Navbar />
+    <div className={embedded ? 'light-page relative overflow-hidden' : 'light-page min-h-screen pt-24 pb-20 relative overflow-hidden'}>
+      {!embedded && <Navbar />}
       <div className="absolute top-0 right-0 w-[1000px] h-[1000px] bg-primary/5 blur-[200px] rounded-full translate-x-1/2 -translate-y-1/2" />
       <div className="absolute bottom-0 left-0 w-[600px] h-[600px] bg-primary/5 blur-[150px] rounded-full -translate-x-1/2 translate-y-1/2" />
 
-      <div className="container relative z-10 px-6 max-w-7xl mx-auto mt-20">
+      <div className={`container relative z-10 px-6 max-w-7xl mx-auto${embedded ? '' : ' mt-20'}`}>
 
         {/* Hero */}
         <div className="text-center mb-16">
@@ -474,7 +474,7 @@ const Catering = () => {
         </div>
 
       </div>
-      <Footer />
+      {!embedded && <Footer />}
     </div>
   );
 };

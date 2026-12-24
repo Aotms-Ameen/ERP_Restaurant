@@ -113,7 +113,7 @@
   font-size: 15px;
   font-weight: 700;
   letter-spacing: 0.16em;
-  color: rgba(255, 232, 198, 0.72);
+  color: #f7e4c0;
 }
 
 .rl-preloader-caption {
@@ -152,7 +152,7 @@
   margin-bottom: 44px;
 }
 
-.bb-app .rl-table-title,
+.bb-app h2.rl-table-title,
 .rl-table-title {
   font-family: 'Barlow Condensed', sans-serif;
   font-weight: 800;
@@ -168,12 +168,12 @@
   color: #c21d2d;
 }
 
-.bb-app .rl-table-sub,
+.bb-app p.rl-table-sub,
 .rl-table-sub {
   max-width: 520px;
   margin: 0 auto;
   font-size: 14.5px;
-  color: rgba(44, 16, 18, 0.68);
+  color: #4f2026;
 }
 
 .rl-order-chip {
@@ -318,7 +318,7 @@
   margin-top: 14px;
   font-size: 12px;
   font-weight: 600;
-  color: rgba(74, 24, 18, 0.65);
+  color: #5c282e;
   text-align: center;
 }
 
@@ -485,7 +485,7 @@
   gap: 8px;
 }
 
-.bb-app .rl-dish-meta-top h3,
+.bb-app .rl-table-section .rl-dish-meta-top h3,
 .rl-dish-meta-top h3 {
   font-family: 'Barlow Condensed', sans-serif;
   font-size: 20px;
@@ -505,10 +505,10 @@
   white-space: nowrap;
 }
 
-.bb-app .rl-dish-meta p,
+.bb-app .rl-table-section .rl-dish-meta p,
 .rl-dish-meta p {
   font-size: 12px;
-  color: rgba(44, 16, 18, 0.66);
+  color: #4e2228;
   margin: 3px 0 8px;
   display: -webkit-box;
   -webkit-line-clamp: 2;
@@ -592,10 +592,10 @@
 .rl-dish-empty {
   padding: 40px 20px;
   text-align: center;
-  color: rgba(44, 16, 18, 0.6);
+  color: #4e2228;
   background: #fff;
   border-radius: 16px;
-  border: 1px dashed rgba(74, 6, 18, 0.2);
+  border: 1px dashed rgba(74, 6, 18, 0.28);
 }
 
 /* Right Receipt Summary Card */
@@ -681,10 +681,10 @@
   color: #4a0612;
 }
 
-.bb-app .rl-receipt-empty,
+.bb-app p.rl-receipt-empty,
 .rl-receipt-empty {
   font-size: 12.5px;
-  color: rgba(44, 16, 18, 0.58);
+  color: #54252b;
   padding: 18px 0;
   text-align: center;
 }
@@ -744,7 +744,7 @@
   border-top: 1px dashed rgba(74, 6, 18, 0.16);
 }
 
-.bb-app .rl-cat-strip-label,
+.bb-app p.rl-cat-strip-label,
 .rl-cat-strip-label {
   text-align: center;
   font-size: 11px;
@@ -827,7 +827,7 @@
 .rl-cat-count {
   font-size: 10px;
   font-weight: 700;
-  color: rgba(44, 16, 18, 0.5);
+  color: #6b2b30;
   margin-top: -4px;
 }
 
@@ -892,7 +892,7 @@
   margin-bottom: 12px;
 }
 
-.bb-app .rl-craft-headline,
+.bb-app .rl-craft-section h2.rl-craft-headline,
 .rl-craft-headline {
   font-family: 'Barlow Condensed', sans-serif;
   font-size: clamp(40px, 5.2vw, 68px);
@@ -907,7 +907,7 @@
   color: #f2c438;
 }
 
-.bb-app .rl-craft-quote,
+.bb-app .rl-craft-section p.rl-craft-quote,
 .rl-craft-quote {
   font-family: 'Playfair Display', Georgia, serif;
   font-style: italic;
@@ -968,7 +968,7 @@
   margin-bottom: 8px;
 }
 
-.bb-app .rl-craft-pillar h3,
+.bb-app .rl-craft-section .rl-craft-pillar h3,
 .rl-craft-pillar h3 {
   font-family: 'Barlow Condensed', sans-serif;
   font-size: 20px;
@@ -979,7 +979,7 @@
   margin: 0 0 6px;
 }
 
-.bb-app .rl-craft-pillar p,
+.bb-app .rl-craft-section .rl-craft-pillar p,
 .rl-craft-pillar p {
   font-size: 13px;
   line-height: 1.5;
@@ -987,17 +987,130 @@
   margin: 0;
 }
 
-/* ── 4. REEL-THEMED EMBEDDED SECTIONS (RESERVATIONS / CATERING / ETC) ── */
+/* ── 4. REEL-THEMED EMBEDDED SECTIONS (RESERVATIONS / GIFT CARDS / GAMES / CATERING)
+   Overrides cart-light.css dark-ink tokens so text stays bright & high-contrast
+   on the deep maroon/espresso reel backgrounds. Standalone routes stay untouched! ── */
 .rl-embed-dark {
   background: linear-gradient(180deg, #1d0609 0%, #2d070c 100%) !important;
-  border-top: 1px solid rgba(242, 196, 56, 0.14);
-  border-bottom: 1px solid rgba(242, 196, 56, 0.14);
+  border-top: 1px solid rgba(242, 196, 56, 0.2);
+  border-bottom: 1px solid rgba(242, 196, 56, 0.2);
+  color: #fff7ec;
 }
 
 .rl-embed-maroon {
   background: linear-gradient(180deg, #43060f 0%, #2a040a 100%) !important;
-  border-top: 1px solid rgba(242, 196, 56, 0.14);
-  border-bottom: 1px solid rgba(242, 196, 56, 0.14);
+  border-top: 1px solid rgba(242, 196, 56, 0.2);
+  border-bottom: 1px solid rgba(242, 196, 56, 0.2);
+  color: #fff7ec;
+}
+
+:is(.rl-embed-dark, .rl-embed-maroon) :is(.light-page, .cart-page) {
+  background-color: transparent !important;
+  color: #fff7ec !important;
+}
+
+/* Surfaces inside dark/maroon embeds */
+:is(.rl-embed-dark, .rl-embed-maroon) :is(.bg-secondary, .bg-secondary\/40, .bg-secondary\/30, .bg-secondary\/20, .bg-secondary\/60, .bg-bg-main, .bg-bg-main\/70, .bg-\[\#1a1a1a\], .bg-\[\#252525\]) {
+  background-color: rgba(36, 4, 10, 0.72) !important;
+  border-color: rgba(242, 196, 56, 0.24) !important;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.28) !important;
+}
+
+:is(.rl-embed-dark, .rl-embed-maroon) :is(.bg-white\/5, .bg-white\/10, .bg-black\/20) {
+  background-color: rgba(255, 240, 224, 0.08) !important;
+}
+
+:is(.rl-embed-dark, .rl-embed-maroon) .bg-white\/20 {
+  background-color: rgba(255, 240, 224, 0.16) !important;
+}
+
+:is(.rl-embed-dark, .rl-embed-maroon) :is(.border-white\/5, .border-white\/10, .border-white\/20, .border-white\/30) {
+  border-color: rgba(255, 232, 198, 0.24) !important;
+}
+
+/* Crisp readable light inks (replaces cart-light.css dark brown ink!) */
+:is(.rl-embed-dark, .rl-embed-maroon) :is(h1, h2, h3, h4, h5, h6, strong, .text-white, .hover\:text-white:hover) {
+  color: #fff7ec !important;
+}
+
+:is(.rl-embed-dark, .rl-embed-maroon) :is(.text-white\/80, .text-white\/70) {
+  color: #f4e2c8 !important;
+}
+
+:is(.rl-embed-dark, .rl-embed-maroon) :is(.text-white\/60, .text-white\/50, .text-white\/40, .text-white\/30) {
+  color: #e2c69e !important;
+}
+
+:is(.rl-embed-dark, .rl-embed-maroon) :is(.text-text-muted, .text-text-muted\/60, label) {
+  color: #edd7b6 !important;
+}
+
+:is(.rl-embed-dark, .rl-embed-maroon) :is(.text-primary, .text-primary\/60, .hover\:text-primary:hover) {
+  color: #f2c438 !important;
+}
+
+/* Status accents bright & legible on maroon */
+:is(.rl-embed-dark, .rl-embed-maroon) .text-green-400,
+:is(.rl-embed-dark, .rl-embed-maroon) .text-green-300 { color: #4ade80 !important; }
+:is(.rl-embed-dark, .rl-embed-maroon) .text-yellow-400,
+:is(.rl-embed-dark, .rl-embed-maroon) .text-amber-400,
+:is(.rl-embed-dark, .rl-embed-maroon) .text-amber-300 { color: #facc15 !important; }
+:is(.rl-embed-dark, .rl-embed-maroon) .text-red-400 { color: #fb7185 !important; }
+:is(.rl-embed-dark, .rl-embed-maroon) .text-blue-400,
+:is(.rl-embed-dark, .rl-embed-maroon) .text-blue-300 { color: #7dd3fc !important; }
+
+/* Form fields, selects & placeholders */
+:is(.rl-embed-dark, .rl-embed-maroon) :is(input, select, textarea) {
+  color: #fff7ec !important;
+  background-color: rgba(24, 2, 6, 0.65) !important;
+  border-color: rgba(242, 196, 56, 0.28) !important;
+}
+
+:is(.rl-embed-dark, .rl-embed-maroon) :is(input, textarea)::placeholder {
+  color: rgba(240, 214, 178, 0.72) !important;
+}
+
+:is(.rl-embed-dark, .rl-embed-maroon) select option {
+  background-color: #2d070c;
+  color: #fff7ec;
+}
+
+/* Gold primary buttons carry dark maroon ink */
+:is(.rl-embed-dark, .rl-embed-maroon) :is(.bg-primary, .btn-primary) {
+  background-color: #f2c438 !important;
+  color: #2c070c !important;
+}
+
+:is(.rl-embed-dark, .rl-embed-maroon) :is(.bg-primary, .btn-primary) :is(span, strong, svg, p) {
+  color: #2c070c !important;
+}
+
+/* Soft gold card tints (e.g. Catering packages) stay rich & readable on maroon */
+:is(.rl-embed-dark, .rl-embed-maroon) :is(.bg-primary\/5, .bg-primary\/10, .bg-primary\/20) {
+  background-color: rgba(242, 196, 56, 0.14) !important;
+}
+
+:is(.rl-embed-dark, .rl-embed-maroon) :is(.border-primary, .border-primary\/20, .border-primary\/30, .border-primary\/40) {
+  border-color: rgba(242, 196, 56, 0.45) !important;
+}
+
+/* Light card override if a child component explicitly paints bg-white */
+:is(.rl-embed-dark, .rl-embed-maroon) .bg-white {
+  background-color: #fffaf3 !important;
+  color: #2c070c !important;
+}
+
+:is(.rl-embed-dark, .rl-embed-maroon) .bg-white :is(h1, h2, h3, h4, p, span, strong) {
+  color: #2c070c !important;
+}
+
+/* Preserve readable maroon text on buttons/cards inside light-page sections below */
+.bb-embed-section:not(.rl-embed-dark):not(.rl-embed-maroon) :is(h1, h2, h3, h4) {
+  color: #2c070c;
+}
+
+.bb-app a:not(.tw-nav *):not(.rl-footer *):not(.rl-embed-dark *):not(.rl-embed-maroon *) {
+  color: inherit;
 }
 
 /* ── 5. MARQUEE BANDS (SOLID & GIANT OUTLINED) ── */
@@ -1080,7 +1193,7 @@
   margin: 0 auto 48px;
 }
 
-.bb-app .rl-editorial-title,
+.bb-app h2.rl-editorial-title,
 .rl-editorial-title {
   font-family: 'Barlow Condensed', sans-serif;
   font-size: clamp(48px, 6.8vw, 92px);
@@ -1095,7 +1208,7 @@
   color: #2c070c;
 }
 
-.bb-app .rl-editorial-sub,
+.bb-app p.rl-editorial-sub,
 .rl-editorial-sub {
   font-size: 15px;
   color: rgba(44, 16, 18, 0.7);
@@ -1146,11 +1259,11 @@
   font-weight: 700;
   letter-spacing: 0.14em;
   text-transform: uppercase;
-  color: rgba(74, 24, 18, 0.56);
+  color: #6b2d22;
   text-align: right;
 }
 
-.bb-app .rl-layer-card h3,
+.bb-app .rl-editorial-section .rl-layer-card h3,
 .rl-layer-card h3 {
   font-family: 'Barlow Condensed', sans-serif;
   font-size: 24px;
@@ -1161,7 +1274,7 @@
   line-height: 1.06;
 }
 
-.bb-app .rl-layer-card p,
+.bb-app .rl-editorial-section .rl-layer-card p,
 .rl-layer-card p {
   font-size: 13px;
   line-height: 1.55;
@@ -1198,7 +1311,7 @@
   color: #f2c438;
 }
 
-.bb-app .rl-mood-title,
+.bb-app .rl-mood-panel h2.rl-mood-title,
 .rl-mood-title {
   font-family: 'Barlow Condensed', sans-serif;
   font-size: clamp(38px, 5vw, 62px);
@@ -1270,7 +1383,7 @@
   margin-bottom: 8px;
 }
 
-.bb-app .rl-mood-card-body h3,
+.bb-app .rl-mood-panel .rl-mood-card-body h3,
 .rl-mood-card-body h3 {
   font-family: 'Barlow Condensed', sans-serif;
   font-size: 24px;
@@ -1281,7 +1394,7 @@
   margin: 0 0 6px;
 }
 
-.bb-app .rl-mood-card-body p,
+.bb-app .rl-mood-panel .rl-mood-card-body p,
 .rl-mood-card-body p {
   font-size: 12px;
   line-height: 1.4;
@@ -1465,7 +1578,7 @@
   margin-bottom: 10px;
 }
 
-.bb-app .rl-footer-headline,
+.bb-app .rl-footer h2.rl-footer-headline,
 .rl-footer-headline {
   font-family: 'Barlow Condensed', sans-serif;
   font-size: clamp(40px, 5.2vw, 66px);
@@ -1480,7 +1593,7 @@
   color: #f2c438;
 }
 
-.bb-app .rl-footer-tagline,
+.bb-app .rl-footer p.rl-footer-tagline,
 .rl-footer-tagline {
   max-width: 520px;
   font-size: 14px;
@@ -1575,9 +1688,9 @@
   flex-wrap: wrap;
   gap: 12px;
   padding-top: 22px;
-  border-top: 1px solid rgba(255, 240, 224, 0.14);
+  border-top: 1px solid rgba(255, 240, 224, 0.2);
   font-size: 12px;
-  color: rgba(255, 240, 224, 0.68);
+  color: #f4dfc2;
 }
 
 /* ── RESPONSIVE ── */
@@ -1907,7 +2020,7 @@
   font-size: 9px;
   font-weight: 800;
   letter-spacing: 0.24em;
-  color: rgba(74, 24, 18, 0.5);
+  color: #6e3528;
 }
 
 .rl-book-items {
@@ -1945,7 +2058,7 @@
 .rl-book-item-info span {
   display: block;
   font-size: 10.5px;
-  color: rgba(44, 16, 18, 0.65);
+  color: #4f2326;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1993,7 +2106,7 @@
   font-size: 9.5px;
   font-weight: 700;
   letter-spacing: 0.2em;
-  color: rgba(74, 24, 18, 0.45);
+  color: #6b3328;
 }
 
 .rl-book-page.is-blank {
@@ -2021,7 +2134,7 @@
 .rl-book-ornament p {
   margin-top: 12px;
   font-size: 12px;
-  color: rgba(44, 16, 18, 0.65);
+  color: #4f2326;
   max-width: 240px;
 }
 
@@ -2104,7 +2217,7 @@
   color: #c21d2d;
 }
 
-.bb-app .rl-delicious-static,
+.bb-app h2.rl-delicious-static,
 .rl-delicious-static {
   font-family: 'Barlow Condensed', sans-serif;
   font-size: clamp(50px, 7.6vw, 98px);
@@ -2252,7 +2365,7 @@
   margin-bottom: 10px;
 }
 
-.bb-app .rl-special-title,
+.bb-app .rl-special-card h2.rl-special-title,
 .rl-special-title {
   font-family: 'Barlow Condensed', sans-serif;
   font-size: clamp(40px, 5vw, 66px);
@@ -2263,7 +2376,7 @@
   margin: 0 0 12px;
 }
 
-.bb-app .rl-special-desc,
+.bb-app .rl-special-card p.rl-special-desc,
 .rl-special-desc {
   max-width: 440px;
   font-size: 14px;

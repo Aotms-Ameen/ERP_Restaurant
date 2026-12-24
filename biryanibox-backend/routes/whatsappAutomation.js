@@ -25,6 +25,7 @@ const botFlow = require('../services/botFlow');
 const botFlowService = require('../services/whatsappBotFlow');
 const aiAgent = require('../services/aiAgent');
 const orderBooking = require('../services/orderBooking');
+const reviewAutomation = require('../services/reviewAutomation');
 const templateLibrary = require('../services/whatsappTemplateLibrary');
 const templateMedia = require('../services/whatsappTemplateMedia');
 const templateSend = require('../services/whatsappTemplateSend');
@@ -699,6 +700,14 @@ router.post('/webhook', async (req, res) => {
           } catch (err) {
             // Bookkeeping must never cost the inbox a delivery it already stored.
             console.error('[WhatsApp] Campaign receipt could not be applied:', err.message);
+          }
+
+          // Review-request messages carry their own delivery status; mirror the
+          // receipt onto the automation tracking row the dashboard reads.
+          try {
+            await reviewAutomation.markDeliveryByMetaId(status.id, next, status.errors?.[0]?.title || null);
+          } catch (err) {
+            console.error('[WhatsApp] Review receipt could not be applied:', err.message);
           }
         }
 

@@ -518,7 +518,7 @@ const findApprovedOrderTemplate = async (account, namesOverride = null) => {
 };
 
 /** Positional tokens in the order the published order template uses them. */
-const TEMPLATE_POSITIONAL = ['name', 'order_number', 'details', 'total', 'eta', 'order_type'];
+const TEMPLATE_POSITIONAL = ['name', 'order_number', 'details', 'total', 'eta', 'order_type', 'review_link'];
 
 /** Named tokens, so a template written with words still receives the right value. */
 const TEMPLATE_NAMED = {
@@ -543,6 +543,12 @@ const TEMPLATE_NAMED = {
   estimated_time: 'eta',
   order_type: 'order_type',
   type: 'order_type',
+  // Review-request templates carry the public feedback link either as a named
+  // token or through `details` ({{3}}), depending on how they were written.
+  review_link: 'review_link',
+  feedback_link: 'review_link',
+  feedback_url: 'review_link',
+  url: 'review_link',
 };
 
 /** One value for one token; never blank, because Meta refuses an empty parameter. */
@@ -2326,6 +2332,9 @@ module.exports = {
   addItemsMenuUrl,
   pricedLines,
   withCountry,
+  resolveOrderContact,
+  upsertContact,
+  sendByApprovedTemplate,
   WINDOW_MS,
   DUPLICATE_MS,
 };

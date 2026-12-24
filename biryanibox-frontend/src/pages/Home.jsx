@@ -9,6 +9,7 @@ import CraftSection from '../components/landing/CraftSection';
 import MenuSection from '../components/landing/MenuSection';
 import QrAccessSection from '../components/landing/QrAccessSection';
 import ContactSection from '../components/landing/ContactSection';
+import ReviewsSection from '../components/landing/ReviewsSection';
 import LandingFooter from '../components/landing/LandingFooter';
 import OrderModeChooser from '../components/landing/OrderModeChooser';
 import Reservations from './Reservations';
@@ -621,6 +622,7 @@ export default function Home() {
         </section>
 
         <QrAccessSection />
+        <ReviewsSection />
         <ContactSection />
       </main>
 

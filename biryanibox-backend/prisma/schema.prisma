@@ -122,6 +122,12 @@ model User {
   deviceTokens  DeviceToken[]
   reviews       Review[]
 
+  // Customer review management + WhatsApp review automation.
+  reviewRequests             ReviewRequest[]   @relation("ReviewRequestCustomer")
+  customerReviews            CustomerReview[]  @relation("CustomerReviewCustomer")
+  assignedCustomerReviews    CustomerReview[]  @relation("CustomerReviewAssignedStaff")
+  approvedCustomerReviews    CustomerReview[]  @relation("CustomerReviewApprovedBy")
+
   // Rider mobile app (Step 3): profile extras, status history, issues, cash handovers.
   riderProfile           RiderProfile?
   deliveryStatusHistory  DeliveryStatusHistory[] @relation("DeliveryHistoryRider")
@@ -308,6 +314,8 @@ model Order {
   giftCardsRedeemed    GiftCard[]
   couponsUsed          Coupon[]
   rewardLedger         RewardLedger?
+  reviewRequest        ReviewRequest?
+  customerReview       CustomerReview?
 
   @@index([customer_id])
   @@index([status])
@@ -859,6 +867,119 @@ model Feedback {
   @@index([created_at])
   @@index([category])
   @@map("feedbacks")
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Customer review management + WhatsApp review automation.
+//
+// A completed order gets exactly one ReviewRequest row: `order_id` is unique,
+// which is the idempotency key that stops a second WhatsApp review request even
+// if the status endpoint is retried or the completion transition fires twice.
+// The one-time feedback token on that row is the only way the public feedback
+// page can resolve an order; it is never the order id.
+//
+// The submitted feedback lives in CustomerReview, separate from the legacy
+// menu-item `reviews` and the internal `feedbacks` rows. `public_display` is
+// false until staff explicitly approve the testimonial for the landing page.
+// ─────────────────────────────────────────────────────────────────────────────
+
+model ReviewRequest {
+  id String @id @default(dbgenerated("substr(replace(gen_random_uuid()::text, '-', ''), 1, 24)"))
+
+  order_id        String @unique
+  order_number    String?
+  customer_id     String?
+  customer_name   String? @db.VarChar(120)
+  whatsapp_number String? @db.VarChar(20)
+  // dine-in | takeaway | delivery
+  order_type      String? @db.VarChar(20)
+  message_type    String  @default("review_request") @db.VarChar(30)
+
+  feedback_token String  @unique @db.VarChar(64)
+  feedback_url   String?
+
+  // Meta's wamid, matched by the delivery/read receipt webhook.
+  meta_message_id     String?
+  // The inbox row written by botFlowService (when sent free-form).
+  whatsapp_message_id String?
+  // pending | sending | sent | failed | skipped
+  sending_status  String    @default("pending") @db.VarChar(20)
+  // pending | sent | delivered | read | failed
+  delivery_status String    @default("pending") @db.VarChar(20)
+  attempt_count   Int       @default(0)
+  max_attempts    Int       @default(3)
+  last_attempt_at DateTime?
+  next_retry_at   DateTime?
+  sent_at         DateTime?
+  delivered_at    DateTime?
+  error_details   String?
+  // Stamped when the customer submits through this token — the one-time guard.
+  feedback_received_at DateTime?
+
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  order    Order           @relation(fields: [order_id], references: [id], onDelete: Cascade)
+  customer User?           @relation("ReviewRequestCustomer", fields: [customer_id], references: [id], onDelete: SetNull)
+  review   CustomerReview?
+
+  @@index([sending_status, next_retry_at])
+  @@index([meta_message_id])
+  @@index([created_at])
+  @@map("review_requests")
+}
+
+model CustomerReview {
+  id String @id @default(dbgenerated("substr(replace(gen_random_uuid()::text, '-', ''), 1, 24)"))
+
+  customer_id     String?
+  // Null for a general review started from the landing page's Write a Review.
+  order_id        String? @unique
+  request_id      String? @unique
+  customer_name   String? @db.VarChar(120)
+  whatsapp_number String? @db.VarChar(20)
+  // dine-in | takeaway | delivery | general
+  order_type      String? @db.VarChar(20)
+  rating          Int
+  feedback_text   String?
+  feedback_token  String? @unique @db.VarChar(64)
+  submitted_at    DateTime @default(now())
+
+  // positive (4-5) | attention (1-3)
+  sentiment String @default("positive") @db.VarChar(20)
+  // new | reviewed | resolved | closed
+  feedback_status String @default("new") @db.VarChar(20)
+  // none | open | in_progress | resolved — the complaint follow-up task
+  resolution_status String  @default("none") @db.VarChar(20)
+  resolution_notes  String?
+  resolved_at       DateTime?
+  follow_up_required Boolean @default(false)
+
+  // Explicit staff approval is the only path to public testimonial display.
+  public_display Boolean   @default(false)
+  approved_at    DateTime?
+  approved_by    String?
+
+  assigned_staff_id String?
+  internal_notes    String?
+
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  order          Order?         @relation(fields: [order_id], references: [id], onDelete: SetNull)
+  request        ReviewRequest? @relation(fields: [request_id], references: [id], onDelete: SetNull)
+  customer       User?          @relation("CustomerReviewCustomer", fields: [customer_id], references: [id], onDelete: SetNull)
+  assignedStaff  User?          @relation("CustomerReviewAssignedStaff", fields: [assigned_staff_id], references: [id], onDelete: SetNull)
+  approvedByUser User?          @relation("CustomerReviewApprovedBy", fields: [approved_by], references: [id], onDelete: SetNull)
+
+  @@index([submitted_at])
+  @@index([rating])
+  @@index([order_type])
+  @@index([feedback_status])
+  @@index([public_display])
+  @@index([sentiment])
+  @@index([assigned_staff_id])
+  @@map("customer_reviews")
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

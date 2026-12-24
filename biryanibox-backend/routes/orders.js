@@ -12,6 +12,7 @@ const { protect, optionalProtect, authorize, requireCheckIn } = require('../midd
 const { normalizeSpiceWord, cleanInstructions } = require('../utils/spice');
 const { releaseTableAfterPayment, findActiveTableOrder } = require('../utils/tableSession');
 const orderBooking = require('../services/orderBooking');
+const reviewAutomation = require('../services/reviewAutomation');
 const {
   ensureDeliveryRecord, notifyRidersNewDelivery, closeDeliveryForCancelledOrder,
 } = require('../services/deliveryRecord');
@@ -2176,6 +2177,19 @@ router.patch('/:id/status', protect, requireCheckIn, async (req, res, next) => {
         })
         .catch((err) => {
           console.error('[Orders] The thank-you message was not sent:', err?.message || err);
+        });
+
+      // Review request: one idempotent WhatsApp message with the unique
+      // feedback link. Delivery orders are triggered from routes/deliveries.js
+      // when the rider marks them delivered.
+      reviewAutomation.triggerReviewRequest(updated)
+        .then((res) => {
+          if (res && res.sent === false && !['already-sent', 'busy'].includes(res.reason)) {
+            console.warn('[Orders] Review request not sent:', res.reason || 'unknown', res.error || '');
+          }
+        })
+        .catch((err) => {
+          console.error('[Orders] The review request was not sent:', err?.message || err);
         });
     }
 

@@ -7,6 +7,7 @@ const { withId, withIds, foldRelations } = require('../utils/serialize');
 const { notify, notifyMany } = require('../utils/notify');
 const { protect, optionalProtect, authorize } = require('../middleware/auth');
 const orderBooking = require('../services/orderBooking');
+const reviewAutomation = require('../services/reviewAutomation');
 const { recordStatusChange } = require('../services/deliveryHistory');
 const {
   supabase,
@@ -2417,6 +2418,14 @@ router.patch('/:id/status', protect, authorize('delivery', 'manager', 'owner', '
         } else if (fullOrder && status === 'delivered') {
           orderBooking.sendThankYouToCustomer({ order: fullOrder })
             .catch((err) => console.error('[Deliveries] The delivery thank-you WhatsApp was not sent:', err?.message || err));
+          // Delivery completion: the one trigger for the review request.
+          reviewAutomation.triggerReviewRequest(fullOrder)
+            .then((res) => {
+              if (res && res.sent === false && !['already-sent', 'busy'].includes(res.reason)) {
+                console.warn('[Deliveries] Review request not sent:', res.reason || 'unknown', res.error || '');
+              }
+            })
+            .catch((err) => console.error('[Deliveries] The review request was not sent:', err?.message || err));
         }
       } catch (err) {
         console.error('[Deliveries] Could not load the order for the WhatsApp update:', err?.message || err);

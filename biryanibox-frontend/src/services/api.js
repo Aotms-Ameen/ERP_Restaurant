@@ -877,3 +877,44 @@ export const whatsappAutomationAPI = {
     remove:     (id) => waDel(`/team/${id}`),
   },
 };
+
+// ── REVIEW MANAGEMENT (public feedback page + owner dashboard) ────
+// Query strings are built from defined values only so an empty filter never
+// turns into `?rating=` and filters the list to nothing.
+const rmQuery = (params = {}) => {
+  const qs = new URLSearchParams();
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value === undefined || value === null) return;
+    const text = String(value).trim();
+    if (text) qs.set(key, text);
+  });
+  const query = qs.toString();
+  return query ? `?${query}` : '';
+};
+
+export const reviewManagementAPI = {
+  publicSummary: () => request('/review-management/public/summary'),
+  publicRequest: (token) => request(`/review-management/public/request/${encodeURIComponent(token)}`),
+  submitFeedback: (body) => request('/review-management/public/submit', { method: 'POST', body: JSON.stringify(body) }),
+  stats: () => request('/review-management/stats'),
+  reviews: (params = {}) => request(`/review-management/reviews${rmQuery(params)}`),
+  automation: (params = {}) => request(`/review-management/automation${rmQuery(params)}`),
+  staff: () => request('/review-management/staff'),
+  setStatus: (id, feedback_status) => request(`/review-management/reviews/${id}/status`, {
+    method: 'PATCH', body: JSON.stringify({ feedback_status }),
+  }),
+  assign: (id, staff_id) => request(`/review-management/reviews/${id}/assign`, {
+    method: 'PATCH', body: JSON.stringify({ staff_id }),
+  }),
+  notes: (id, internal_notes) => request(`/review-management/reviews/${id}/notes`, {
+    method: 'PATCH', body: JSON.stringify({ internal_notes }),
+  }),
+  resolution: (id, resolution_status, resolution_notes) => request(`/review-management/reviews/${id}/resolution`, {
+    method: 'PATCH', body: JSON.stringify({ resolution_status, resolution_notes }),
+  }),
+  approvePublic: (id, approved) => request(`/review-management/reviews/${id}/public`, {
+    method: 'PATCH', body: JSON.stringify({ approved }),
+  }),
+  retryRequest: (id) => request(`/review-management/requests/${id}/retry`, { method: 'POST' }),
+  exportBlob: (params = {}) => requestBlob(`/review-management/export${rmQuery(params)}`),
+};

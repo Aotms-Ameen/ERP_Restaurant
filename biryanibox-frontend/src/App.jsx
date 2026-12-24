@@ -10,6 +10,7 @@ import GiftCards         from './pages/GiftCards';
 import Catering          from './pages/Catering';
 import Reservations      from './pages/Reservations';
 import Contact           from './pages/Contact';
+import FeedbackPage      from './pages/FeedbackPage';
 import PrivacyPolicy     from './pages/PrivacyPolicy';
 import Terms             from './pages/Terms';
 import NotFound          from './pages/NotFound';
@@ -68,6 +69,8 @@ function App() {
           <Route path="/catering"     element={<Catering />} />
           <Route path="/reservations" element={<Reservations />} />
           <Route path="/contact"      element={<Contact />} />
+          <Route path="/feedback"     element={<FeedbackPage />} />
+          <Route path="/feedback/:token" element={<FeedbackPage />} />
           <Route path="/privacy-policy" element={<PrivacyPolicy />} />
           <Route path="/privacy"      element={<Navigate to="/privacy-policy" replace />} />
           <Route path="/terms"        element={<Terms />} />

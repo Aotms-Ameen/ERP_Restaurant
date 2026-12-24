@@ -93,6 +93,7 @@ app.use('/api/feedback',      rateLimit({ name: 'feedback',    windowMs: AUTH_WI
 app.use('/api/support',       rateLimit({ name: 'support',     windowMs: AUTH_WINDOW, max: 20 }));
 app.use('/api/leads',         rateLimit({ name: 'leads',       windowMs: AUTH_WINDOW, max: 30 }));
 app.use('/api/reviews',       rateLimit({ name: 'reviews',     windowMs: AUTH_WINDOW, max: 20 }));
+app.use('/api/review-management', rateLimit({ name: 'review-management', windowMs: AUTH_WINDOW, max: 120 }));
 app.use('/api/catering',      rateLimit({ name: 'catering',    windowMs: AUTH_WINDOW, max: 30 }));
 app.use('/api/reservations',  rateLimit({ name: 'reservations', windowMs: AUTH_WINDOW, max: 60 }));
 app.use('/api/gift-cards',    rateLimit({ name: 'gift-cards',  windowMs: AUTH_WINDOW, max: 120 }));
@@ -124,6 +125,7 @@ app.use('/api/chefs',         require('./routes/chefs'));
 app.use('/api/kitchen',       require('./routes/kitchen'));
 app.use('/api/loyalty',       require('./routes/loyalty'));
 app.use('/api/reviews',       require('./routes/reviews'));
+app.use('/api/review-management', require('./routes/reviewManagement'));
 app.use('/api/contact',       require('./routes/contact'));
 app.use('/api/dashboard',     require('./routes/dashboard'));
 app.use('/api/shifts',        require('./routes/shifts'));
@@ -220,10 +222,37 @@ app.listen(PORT, () => {
   startCateringReminderJob();
   // Start the WhatsApp delivery-receipt repair sweep
   startWhatsAppReceiptJob();
+  // Start the review-request retry sweep (WhatsApp thank-you + feedback link)
+  startReviewRetryJob();
   // Start the campaign runner: resumes interrupted sends and drains scheduled
   // campaigns. Nothing waits on it — the send route answers 202.
   require('./services/whatsappCampaignRunner').start();
 });
+
+// ── Background job: review-request retries ────────────────────────────────────
+// Failed WhatsApp review sends (Meta refusal, API blip) are retried with
+// exponential backoff; the service itself enforces idempotency and the attempt
+// budget, so running the sweep every couple of minutes is safe.
+function startReviewRetryJob() {
+  const reviewAutomation = require('./services/reviewAutomation');
+
+  const tick = async () => {
+    try {
+      const results = await reviewAutomation.retryPendingReviewRequests();
+      if (results.length > 0) {
+        const sent = results.filter((r) => r.sent).length;
+        console.log(`[ReviewJob] retried ${results.length} review request(s), sent ${sent}`);
+      }
+    } catch (err) {
+      console.error('[ReviewJob] Error:', err.message);
+    }
+  };
+
+  setInterval(tick, 2 * 60 * 1000);
+  // Run once shortly after startup so a restart picks up pending sends.
+  setTimeout(tick, 20000);
+  console.log('[ReviewJob] review-request retry sweep started (runs every 2 min)');
+}
 
 // ── Background job: WhatsApp delivery receipts ────────────────────────────────
 // Meta sends each status callback once and never replays it, so a message that

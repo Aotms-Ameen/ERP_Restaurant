@@ -34,6 +34,7 @@ import '../styles/glass-system.css';
 // the POS terminal or the WhatsApp automation bundle.
 const POS = lazy(() => import('../components/POS'));
 const WhatsAppAutomation = lazy(() => import('../components/whatsapp/WhatsAppAutomation'));
+const ReviewManagement = lazy(() => import('../components/ReviewManagement'));
 
 const ModuleFallback = () => (
   <div className="gl-row" style={{ justifyContent: 'center', padding: 48, gap: 10 }}>
@@ -172,6 +173,7 @@ const Sidebar = React.memo(({ activeTab, setActiveTab, waSub, onWaSub, user, rol
     { id: 'customers',     label: 'Customers',        icon: Users,           section: 'Partners', roles: ['owner'] },
     { id: 'finance',       label: 'Finance Center',   icon: DollarSign,      section: 'Business', roles: ['owner', 'manager'] },
     { id: 'feedback',      label: 'Feedback Box',     icon: MessageSquare,   section: 'Business', roles: ['owner', 'manager'] },
+    { id: 'review_management', label: 'Review Management', icon: Star, section: 'Business', roles: ['owner', 'manager'] },
     { id: 'automation',    label: 'WhatsApp Automation', icon: MessageCircle, section: 'Automation', roles: ['owner', 'manager'] },
     { id: 'waiter_bonus',  label: 'My Bonus',         icon: Award,           section: 'Account',  roles: ['waiter'] },
     { id: 'staff',         label: 'My Profile',       icon: User,            section: 'Account',  roles: ['owner', 'manager', 'waiter', 'chef'] },
@@ -11980,6 +11982,7 @@ const navigate = useNavigate();
     overview: 'Command Hub', pos: 'Order Booking', orders: 'Orders',
     kitchen: 'My Kitchen', menu: 'Menu Master', tables: 'Table Status',
     reservations: 'Reservations', catering: 'Catering Orders', feedback: 'Feedback Box',
+    review_management: 'Review Management',
     announcements: 'Announcements', leaves: 'Leave Module', shifts: 'Shift Logs',
     staffmgmt: 'Staff Management', finance: 'Finance Center', riders: 'Riders Hub', waste_chef: 'Waste Log',
     customers: 'Customers',
@@ -12227,6 +12230,15 @@ const navigate = useNavigate();
             {activeTab === 'feedback' && isAdmin && (
               <MotionDiv key="feedback" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
                 <FeedbackBox userRole={user.role} />
+              </MotionDiv>
+            )}
+
+            {/* REVIEW MANAGEMENT — customer feedback + WhatsApp review automation */}
+            {activeTab === 'review_management' && isAdmin && (
+              <MotionDiv key="review_management" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
+                <Suspense fallback={<ModuleFallback />}>
+                  <ReviewManagement />
+                </Suspense>
               </MotionDiv>
             )}
 

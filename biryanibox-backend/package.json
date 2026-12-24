@@ -11,6 +11,7 @@
     "db:deploy": "prisma migrate deploy",
     "db:generate": "prisma generate",
     "db:studio": "prisma studio",
+    "test": "node --test \"tests/*.test.js\"",
     "postinstall": "prisma generate || exit 0"
   },
   "dependencies": {

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 const MotionDiv = motion.div;
 import { useCart, useAuth } from '../context/useContextHooks';
@@ -7,10 +7,11 @@ import { checkoutAPI, loyaltyAPI, deliveryPricingAPI, paymentsAPI } from '../ser
 import { getOrderType } from '../components/Navbar';
 import {
   CreditCard, MapPin, CheckCircle, ChevronLeft,
-  Home, ShieldCheck, Printer, Truck, Ticket, Tag, X, Flame, MessageSquare,
+  Home, ShieldCheck, Printer, Truck, Ticket, Tag, X, Flame, MessageSquare, Send,
 } from 'lucide-react';
 import { SPICE_LEVELS, SpiceMeter } from '../components/SpiceMeter';
 import { openRazorpayCheckout } from '../utils/razorpay';
+import SuccessCheck from '../components/micro/SuccessCheck';
 import '../styles/cart-light.css';
 
 // The navbar toggle emits 'dinein' | 'delivery', but the order record (and every
@@ -70,6 +71,13 @@ const Checkout = () => {
   const [error,           setError]           = useState('');
   const [orderNumber,     setOrderNumber]     = useState('');
   const [earnedPoints,    setEarnedPoints]    = useState(0);
+  // Place-order micro-interaction: idle -> launching (plane) -> placed (check)
+  const [orderFx,         setOrderFx]         = useState('idle');
+  const fxTimersRef = useRef([]);
+
+  useEffect(() => () => {
+    fxTimersRef.current.forEach((t) => window.clearTimeout(t));
+  }, []);
 
   // Online payment — settled after the order row exists
   const [orderId,         setOrderId]         = useState(null);
@@ -243,23 +251,42 @@ const Checkout = () => {
       setOrderNumber(createdNum);
       setOrderId(createdId);
       setEarnedPoints(res.data?.loyalty_points_earned || 0);
-      clearCart();
-      setStep(2);
+
+      // Backend confirmed the order — play the launch animation on the button
+      // before swapping to the success screen.
+      setOrderFx('launching');
+      fxTimersRef.current.push(window.setTimeout(() => setOrderFx('placed'), 620));
+      const fxDone = new Promise((resolve) => {
+        fxTimersRef.current.push(window.setTimeout(resolve, 980));
+      });
 
       if (paymentMethod === 'cash') {
         // Nothing to collect online — cash is settled at the counter or on delivery.
+        await fxDone;
+        setStep(2);
+        clearCart();
         setTimeout(() => navigate('/'), 5000);
       } else if (orderType === 'delivery' || orderType === 'pickup') {
         // Take away / delivery paid by Card/UPI is only placed after payment
-        // succeeds — stay on the success screen so a dismissed payment can be
-        // retried; if it is never paid, the order is not placed.
-        await payForOrder({ orderId: createdId, orderNumber: createdNum });
+        // succeeds — start the gateway right away and swap screens once the
+        // place-order animation has played, so a dismissed payment can be
+        // retried from the success screen.
+        const payPromise = payForOrder({ orderId: createdId, orderNumber: createdNum });
+        await fxDone;
+        setStep(2);
+        clearCart();
+        await payPromise;
       } else {
         // The order is already confirmed; the gateway payment happens on top of it.
-        await payForOrder({ orderId: createdId, orderNumber: createdNum });
+        const payPromise = payForOrder({ orderId: createdId, orderNumber: createdNum });
+        await fxDone;
+        setStep(2);
+        clearCart();
+        await payPromise;
         setTimeout(() => navigate('/'), 5000);
       }
     } catch (err) {
+      setOrderFx('idle');
       if (err?.code && String(err.code).startsWith('COUPON_')) setAppliedCoupon(null);
       setError(err.message || 'Something went wrong. Please try again.');
     } finally {
@@ -547,12 +574,33 @@ const Checkout = () => {
                   <button
                     onClick={() => document.getElementById('checkoutSubmit').click()}
                     disabled={loading}
-                    className="btn-primary w-full py-5 flex items-center justify-center gap-3 text-[13px] shadow-xl shadow-primary/20 disabled:opacity-60">
-                    {loading
+                    aria-live="polite"
+                    className={`btn-primary micro-order-btn w-full py-5 flex items-center justify-center gap-3 text-[13px] shadow-xl shadow-primary/20 disabled:opacity-60${orderFx === 'placed' ? ' is-placed' : ''}`}>
+                    {orderFx === 'placed' ? (
+                      <>
+                        <span>Order Placed</span>
+                        <SuccessCheck
+                          size={22}
+                          variant="success"
+                          ring={false}
+                          strokeWidth={5.2}
+                          className="micro-order-check-abs"
+                          label="Order placed successfully"
+                        />
+                      </>
+                    ) : loading
                       ? 'Processing…'
                       : (orderType !== 'dine-in' && (paymentMethod === 'card' || paymentMethod === 'upi')
                           ? 'Proceed to Payment'
                           : 'Place Order')}
+                    {orderFx !== 'idle' && (
+                      <span className="micro-plane-wrap" aria-hidden="true">
+                        <Send size={16} />
+                        <span className="micro-trail" />
+                        <span className="micro-trail" />
+                        <span className="micro-trail" />
+                      </span>
+                    )}
                   </button>
                 </div>
               </div>
@@ -561,7 +609,23 @@ const Checkout = () => {
             <MotionDiv key="success" initial={{ opacity: 0, scale: 0.9 }} animate={{ opacity: 1, scale: 1 }}
               className="py-28 text-center space-y-8">
               <div className="relative inline-block">
-                <CheckCircle size={96} className="text-primary mx-auto relative z-10" />
+                {payment?.status === 'paid' ? (
+                  <SuccessCheck
+                    size={96}
+                    variant="success"
+                    className="mx-auto relative z-10"
+                    label="Payment successful"
+                  />
+                ) : payment?.status === 'failed' ? (
+                  <SuccessCheck
+                    size={96}
+                    variant="fail"
+                    className="mx-auto relative z-10"
+                    label="Payment failed"
+                  />
+                ) : (
+                  <CheckCircle size={96} className="text-primary mx-auto relative z-10" />
+                )}
                 <div className="absolute inset-x-0 bottom-0 top-0 bg-primary/20 blur-[60px] rounded-full animate-pulse" />
               </div>
               <div>
@@ -595,13 +659,13 @@ const Checkout = () => {
                 {/* Online payment — a prepaid take away / delivery order is only
                     placed once this succeeds; the banner allows a retry. */}
                 {payment && (payment.status === 'paid' ? (
-                  <div className="flex items-center gap-2 rounded-xl border border-green-500/30 bg-green-500/10 px-5 py-3 text-xs font-black text-green-400">
-                    <CheckCircle size={15} />
+                  <div className="flex items-center gap-2 rounded-xl border border-green-500/30 bg-green-500/10 px-5 py-3 text-xs font-black text-green-400 micro-fade-up">
+                    <CheckCircle size={15} className="micro-icon-pop" />
                     Paid ₹{Number(payment.amount || 0).toFixed(2)}{payment.method ? ` · ${String(payment.method).toUpperCase()}` : ''}
                   </div>
                 ) : (
-                  <div className="w-full max-w-sm rounded-2xl border border-yellow-500/30 bg-yellow-500/10 p-4 text-left space-y-2.5">
-                    <p className="flex items-center gap-2 text-[10px] font-black uppercase tracking-widest text-yellow-400">
+                  <div className={`w-full max-w-sm rounded-2xl border p-4 text-left space-y-2.5 ${payment.status === 'failed' ? 'border-red-500/30 bg-red-500/10 micro-shake' : 'border-yellow-500/30 bg-yellow-500/10'}`}>
+                    <p className={`flex items-center gap-2 text-[10px] font-black uppercase tracking-widest ${payment.status === 'failed' ? 'text-red-400' : 'text-yellow-400'}`}>
                       <CreditCard size={14} /> Payment pending{payment.amount ? ` · ₹${Number(payment.amount).toFixed(2)}` : ''}
                       {payment.mode === 'test' && (
                         <span className="ml-auto shrink-0 whitespace-nowrap rounded-full border border-yellow-500/30 bg-yellow-500/10 px-2 py-0.5 text-[9px] tracking-widest">Test mode</span>

@@ -8,7 +8,7 @@ import {
   Tag, CheckCircle, XCircle, Gift, Copy, TrendingUp, Loader, Package,
   MapPin, RefreshCw, Clock, ChefHat, Star, Utensils, CheckSquare, CreditCard,
   UtensilsCrossed, Truck, ChevronsDown, ChevronDown, ChevronUp,
-  User, Phone, Mail, X, FileText,
+  User, Phone, Mail, X, FileText, Check, Send,
 } from 'lucide-react';
 
 import { resolveMenuImage, getLocalMenuImage } from '../utils/menuImage';
@@ -16,6 +16,7 @@ import OrderCountdown from '../components/OrderCountdown';
 import CancelWindow from '../components/CancelWindow';
 import { openRazorpayCheckout } from '../utils/razorpay';
 import { rupees } from '../utils/orderBooking';
+import SuccessCheck from '../components/micro/SuccessCheck';
 import {
   PAYMENT_LABELS,
   getSavedLandingTable,
@@ -435,10 +436,15 @@ const LiveOrderTracker = ({ orderId, orderNumber, placedItems, grandTotal, newCo
                     return (
                       <div key={idx} className="flex flex-col items-center gap-1.5 z-10">
                         <motion.div animate={active ? { scale: [1, 1.15, 1] } : {}} transition={{ repeat: Infinity, duration: 2 }}
-                          className={`w-8 h-8 rounded-full flex items-center justify-center border-2 transition-all ${done ? 'bg-primary border-primary' : active ? 'bg-primary border-primary shadow-lg shadow-primary/40' : 'bg-secondary border-white/20'}`}>
+                          className={`relative w-8 h-8 rounded-full flex items-center justify-center border-2 transition-all micro-step-circle ${done ? 'bg-primary border-primary' : active ? 'bg-primary border-primary shadow-lg shadow-primary/40 micro-step-active-ring' : 'bg-secondary border-white/20'}`}>
                           <Icon size={13} className={done || active ? 'text-white' : 'text-text-muted'} />
+                          {done && (
+                            <span className="absolute -top-1 -right-1 w-3 h-3 rounded-full bg-primary flex items-center justify-center micro-step-done-icon" aria-hidden="true">
+                              <Check size={8} strokeWidth={3} className="text-white" />
+                            </span>
+                          )}
                         </motion.div>
-                        <span className={`hidden text-center text-[8px] font-black uppercase tracking-wider sm:block ${active ? 'text-primary' : done ? 'text-white/50' : 'text-text-muted'}`}>
+                        <span className={`hidden text-center text-[8px] font-black uppercase tracking-wider sm:block micro-step-label ${active ? 'text-primary' : done ? 'text-white/50' : 'text-text-muted'}`}>
                           {step.label}
                         </span>
                       </div>
@@ -447,7 +453,7 @@ const LiveOrderTracker = ({ orderId, orderNumber, placedItems, grandTotal, newCo
                 </div>
 
                 {/* Six labels never fit on a phone — name the current step instead */}
-                <p className="-mt-2 text-center text-[9px] font-black uppercase tracking-widest text-primary sm:hidden">
+                <p key={steps[currentStep]?.label} className="micro-fade-up -mt-2 text-center text-[9px] font-black uppercase tracking-widest text-primary sm:hidden">
                   {steps[currentStep]?.label}
                 </p>
 
@@ -498,7 +504,7 @@ const LiveOrderTracker = ({ orderId, orderNumber, placedItems, grandTotal, newCo
 
                 {/* Pickup/Delivery status message */}
                 {order && ot === 'pickup' && order.status && pickupStatusMsg[order.status] && (
-                  <div className="bg-primary/10 border border-primary/20 rounded-xl p-3 text-xs text-primary font-bold text-center">
+                  <div key={order.status} className="micro-fade-up bg-primary/10 border border-primary/20 rounded-xl p-3 text-xs text-primary font-bold text-center">
                     {pickupStatusMsg[order.status]}
                   </div>
                 )}
@@ -516,10 +522,10 @@ const LiveOrderTracker = ({ orderId, orderNumber, placedItems, grandTotal, newCo
 
                 {/* Payment status — completed opens the bill, pending goes to payment (not for dine-in) */}
                 {order && !isCancelled && trackPayment && (
-                  <div className={`rounded-xl border px-3 py-2.5 space-y-2 ${paymentDone ? 'bg-green-500/10 border-green-500/30' : 'bg-yellow-500/10 border-yellow-500/30'}`}>
+                  <div key={paymentDone ? 'paid' : 'pending'} className={`micro-fade-up rounded-xl border px-3 py-2.5 space-y-2 ${paymentDone ? 'bg-green-500/10 border-green-500/30' : 'bg-yellow-500/10 border-yellow-500/30'}`}>
                     <div className="flex items-center justify-between gap-2 flex-wrap">
                       <span className={`flex items-center gap-1.5 text-[10px] font-black uppercase tracking-widest ${paymentDone ? 'text-green-400' : 'text-yellow-400'}`}>
-                        <CreditCard size={12} /> Payment Status: {paymentDone ? 'Completed' : 'Incomplete'}
+                        <CreditCard size={12} className={paymentDone ? 'micro-icon-pop' : ''} /> Payment Status: {paymentDone ? 'Completed' : 'Incomplete'}
                       </span>
                       {paymentDone ? (
                         <button onClick={() => setShowBill(true)}
@@ -533,7 +539,7 @@ const LiveOrderTracker = ({ orderId, orderNumber, placedItems, grandTotal, newCo
                         </button>
                       )}
                     </div>
-                    {payError && <p className="text-[10px] font-bold text-red-400">{payError}</p>}
+                    {payError && <p className="text-[10px] font-bold text-red-400 micro-shake">{payError}</p>}
                   </div>
                 )}
 
@@ -615,10 +621,15 @@ const LiveOrderTracker = ({ orderId, orderNumber, placedItems, grandTotal, newCo
               return (
                 <div key={idx} className="flex flex-col items-center gap-2 z-10">
                   <motion.div animate={active ? { scale: [1, 1.15, 1] } : {}} transition={{ repeat: Infinity, duration: 2 }}
-                    className={`w-10 h-10 rounded-full flex items-center justify-center border-2 transition-all ${done ? 'bg-primary border-primary' : active ? 'bg-primary border-primary shadow-lg shadow-primary/40' : 'bg-secondary border-white/20'}`}>
+                    className={`relative w-10 h-10 rounded-full flex items-center justify-center border-2 transition-all micro-step-circle ${done ? 'bg-primary border-primary' : active ? 'bg-primary border-primary shadow-lg shadow-primary/40 micro-step-active-ring' : 'bg-secondary border-white/20'}`}>
                     <Icon size={16} className={done || active ? 'text-white' : 'text-text-muted'} />
+                    {done && (
+                      <span className="absolute -top-1 -right-1 w-3.5 h-3.5 rounded-full bg-primary flex items-center justify-center micro-step-done-icon" aria-hidden="true">
+                        <Check size={9} strokeWidth={3} className="text-white" />
+                      </span>
+                    )}
                   </motion.div>
-                  <span className={`hidden text-center text-[9px] font-black uppercase tracking-widest sm:block ${active ? 'text-primary' : done ? 'text-white/60' : 'text-text-muted'}`}>
+                  <span className={`hidden text-center text-[9px] font-black uppercase tracking-widest sm:block micro-step-label ${active ? 'text-primary' : done ? 'text-white/60' : 'text-text-muted'}`}>
                     {step.label}
                   </span>
                 </div>
@@ -627,7 +638,7 @@ const LiveOrderTracker = ({ orderId, orderNumber, placedItems, grandTotal, newCo
           </div>
 
           {/* Six labels never fit on a phone — name the current step instead */}
-          <p className="mt-3 text-center text-[10px] font-black uppercase tracking-widest text-primary sm:hidden">
+          <p key={steps[currentStep]?.label} className="micro-fade-up mt-3 text-center text-[10px] font-black uppercase tracking-widest text-primary sm:hidden">
             {steps[currentStep]?.label}
           </p>
         </div>
@@ -640,7 +651,7 @@ const LiveOrderTracker = ({ orderId, orderNumber, placedItems, grandTotal, newCo
 
         {/* Pickup status message (full page) */}
         {order && ot === 'pickup' && order.status && pickupStatusMsg[order.status] && (
-          <div className="bg-primary/10 border border-primary/30 rounded-2xl p-4 text-sm text-primary font-black text-center">
+          <div key={order.status} className="micro-fade-up bg-primary/10 border border-primary/30 rounded-2xl p-4 text-sm text-primary font-black text-center">
             {pickupStatusMsg[order.status]}
           </div>
         )}
@@ -739,11 +750,11 @@ const LiveOrderTracker = ({ orderId, orderNumber, placedItems, grandTotal, newCo
 
         {/* Payment status — completed opens the bill, pending goes to payment (not for dine-in) */}
         {order && !isCancelled && trackPayment && (
-          <div className={`rounded-3xl border p-5 space-y-3 ${paymentDone ? 'bg-green-500/10 border-green-500/30' : 'bg-yellow-500/10 border-yellow-500/30'}`}>
+          <div key={paymentDone ? 'paid' : 'pending'} className={`micro-fade-up rounded-3xl border p-5 space-y-3 ${paymentDone ? 'bg-green-500/10 border-green-500/30' : 'bg-yellow-500/10 border-yellow-500/30'}`}>
             <div className="flex items-center justify-between gap-3">
               <div className="flex items-center gap-2.5">
                 <div className={`w-9 h-9 rounded-xl flex items-center justify-center ${paymentDone ? 'bg-green-500/20' : 'bg-yellow-500/20'}`}>
-                  <CreditCard size={16} className={paymentDone ? 'text-green-400' : 'text-yellow-400'} />
+                  <CreditCard size={16} className={paymentDone ? 'text-green-400 micro-icon-pop' : 'text-yellow-400'} />
                 </div>
                 <div>
                   <p className="text-[10px] font-black uppercase tracking-widest text-text-muted">Payment Status</p>
@@ -760,7 +771,7 @@ const LiveOrderTracker = ({ orderId, orderNumber, placedItems, grandTotal, newCo
             </div>
 
             {payError && (
-              <p className="rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-[11px] font-bold text-red-400">{payError}</p>
+              <p className="micro-shake rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-[11px] font-bold text-red-400">{payError}</p>
             )}
 
             {paymentDone ? (
@@ -808,9 +819,11 @@ const OrderSuccessBanner = ({ orderNum, orderType = 'dinein', knockBell = true, 
   <motion.div initial={{ opacity: 0, y: -20 }} animate={{ opacity: 1, y: 0 }}
     className={`rounded-3xl p-8 text-center space-y-4 border ${awaitingPayment ? 'bg-amber-500/10 border-amber-500/30' : 'bg-green-500/10 border-green-500/30'}`}>
     <motion.div initial={{ scale: 0 }} animate={{ scale: 1 }} transition={{ type: 'spring', delay: 0.2 }}>
-      {awaitingPayment
-        ? <CreditCard size={56} className="mx-auto text-amber-400" />
-        : <CheckCircle size={56} className="mx-auto text-green-400" />}
+      {payment?.status === 'failed'
+        ? <SuccessCheck size={56} variant="fail" label="Payment failed" />
+        : awaitingPayment
+          ? <CreditCard size={56} className="mx-auto text-amber-400" />
+          : <SuccessCheck size={56} variant="success" label="Order placed successfully" />}
     </motion.div>
     {awaitingPayment ? (
       <>
@@ -845,13 +858,13 @@ const OrderSuccessBanner = ({ orderNum, orderType = 'dinein', knockBell = true, 
     {/* Online payment — the order is already with the kitchen, so this panel
         stays useful whether the modal was completed or dismissed. */}
     {payment && (payment.status === 'paid' ? (
-      <div className="flex items-center justify-center gap-2 rounded-xl border border-green-500/30 bg-green-500/10 px-4 py-3 text-xs font-black text-green-400">
-        <CheckCircle size={15} />
+      <div className="flex items-center justify-center gap-2 rounded-xl border border-green-500/30 bg-green-500/10 px-4 py-3 text-xs font-black text-green-400 micro-fade-up">
+        <CheckCircle size={15} className="micro-icon-pop" />
         Paid ₹{Number(payment.amount || 0).toFixed(2)}{payment.method ? ` · ${String(payment.method).toUpperCase()}` : ''}
       </div>
     ) : (
-      <div className="rounded-2xl border border-yellow-500/30 bg-yellow-500/10 p-4 text-left space-y-2.5">
-        <p className="flex items-center gap-2 text-[10px] font-black uppercase tracking-widest text-yellow-400">
+      <div className={`rounded-2xl border p-4 text-left space-y-2.5 ${payment.status === 'failed' ? 'border-red-500/30 bg-red-500/10 micro-shake' : 'border-yellow-500/30 bg-yellow-500/10'}`}>
+        <p className={`flex items-center gap-2 text-[10px] font-black uppercase tracking-widest ${payment.status === 'failed' ? 'text-red-400' : 'text-yellow-400'}`}>
           <CreditCard size={14} /> Payment pending{payment.amount ? ` · ₹${Number(payment.amount).toFixed(2)}` : ''}
           {payment.mode === 'test' && (
             <span className="ml-auto shrink-0 whitespace-nowrap rounded-full border border-yellow-500/30 bg-yellow-500/10 px-2 py-0.5 text-[9px] tracking-widest">Test mode</span>
@@ -902,6 +915,12 @@ const Cart = () => {
   const [couponInput,   setCouponInput]   = useState('');
   const [couponError,   setCouponError]   = useState('');
   const [placing,       setPlacing]       = useState(false);
+    // Place-order micro-interaction: idle -> launching (plane) -> placed (check)
+    const [orderFx,       setOrderFx]       = useState('idle');
+    const fxTimersRef = useRef([]);
+    useEffect(() => () => {
+      fxTimersRef.current.forEach((t) => window.clearTimeout(t));
+    }, []);
   const [newCoupon,     setNewCoupon]     = useState(null);
   // A scanned table QR pins the order to dine-in; a plain visit uses the choice
   // made when entering the menu (Take away by default).
@@ -1594,14 +1613,15 @@ const Cart = () => {
         placedAt: Date.now(),
       });
       setCancelledSeed(null);
-      clearCart();
-      // The add-on is done — stop merging future carts into that same bill.
-      if (activeAddToOrder) { clearAddToOrder(); setAddToOrder(null); }
-      // The table session survives the order — the guest stays seated at the same
-      // table, and only that table's cart was cleared.
 
-      // Show success banner first, then allow tracking
-      setShowSuccess(true);
+      // Backend confirmed the order. Play the paper-plane launch on the Place
+      // Order button, then swap to the success banner — the cart is only
+      // cleared once the banner takes over so the button stays on screen.
+      setOrderFx('launching');
+      fxTimersRef.current.push(window.setTimeout(() => setOrderFx('placed'), 620));
+      const fxDone = new Promise((resolve) => {
+        fxTimersRef.current.push(window.setTimeout(resolve, 980));
+      });
 
       // Card / UPI opens the gateway right away. Cash (at the counter or on
       // delivery) has nothing to collect online. A takeaway or delivery order
@@ -1609,10 +1629,20 @@ const Cart = () => {
       // and only then does it reach the kitchen — if the payment is not
       // completed, the order is not placed. An add-on rides on the existing
       // order's bill, so nothing is charged here.
-      if (orderId && needsPayment && !wasAddOn && paymentMethod && paymentMethod !== 'cash') {
-        await runPayment(orderId, { orderNumber: orderNum, contact, method: paymentMethod });
-      }
+      const payPromise = (orderId && needsPayment && !wasAddOn && paymentMethod && paymentMethod !== 'cash')
+        ? runPayment(orderId, { orderNumber: orderNum, contact, method: paymentMethod })
+        : null;
+
+      await fxDone;
+      clearCart();
+      // The add-on is done — stop merging future carts into that same bill.
+      if (activeAddToOrder) { clearAddToOrder(); setAddToOrder(null); }
+      // The table session survives the order — the guest stays seated at the same
+      // table, and only that table's cart was cleared.
+      setShowSuccess(true);
+      if (payPromise) await payPromise;
     } catch (err) {
+      setOrderFx('idle');
       // The menu changed underneath a persisted cart. Drop the dead lines and ask
       // the customer to confirm, rather than failing identically on every retry.
       const staleIds = err?.data?.stale_item_ids;
@@ -1654,7 +1684,7 @@ const Cart = () => {
   const handleNewOrder = () => {
     clearActiveOrder();
     setPlacedOrderId(null); setPlacedOrderNum(''); setPlacedItemsSnap([]); setPlacedTotal(0);
-    setNewCoupon(null); setShowTracker(false); setShowSuccess(false);
+    setNewCoupon(null); setShowTracker(false); setShowSuccess(false); setOrderFx('idle');
     setPlacedOrderType('dinein'); setPlacedKnockBell(true); setPickupExtraItems('');
     setPlacedPaymentMethod(''); setPlacedAwaitingPayment(false);
     setPlacedCreatedAt(null); setPlacedEtaMinutes(null); setPlacedDistanceKm(null);
@@ -2425,14 +2455,25 @@ const Cart = () => {
               <button
                 onClick={openContactForm}
                 disabled={placing || dineInLocating || cart.length === 0 || (orderMode === 'dinein' && !selectedTable) || (orderMode === 'delivery' && !deliveryAddr.trim())}
-                className="relative w-full py-5 rounded-2xl font-black text-sm uppercase tracking-widest overflow-hidden group disabled:opacity-60 disabled:cursor-not-allowed transition-all"
+                aria-live="polite"
+                className={`relative w-full py-5 rounded-2xl font-black text-sm uppercase tracking-widest micro-order-btn group disabled:opacity-60 disabled:cursor-not-allowed transition-all${orderFx === 'placed' ? ' is-placed' : ''}`}
                 style={{ background: 'linear-gradient(135deg, #f59e0b 0%, #d97706 100%)', boxShadow: '0 4px 24px rgba(245,158,11,0.35)' }}
               >
                 {/* Shine effect */}
                 <span className="absolute inset-0 opacity-0 group-hover:opacity-100 transition-opacity duration-300"
                   style={{ background: 'linear-gradient(135deg, rgba(255,255,255,0.15) 0%, transparent 60%)' }} />
                 <span className="relative flex items-center justify-center gap-3 text-white">
-                  {placing || dineInLocating ? (
+                  {orderFx === 'placed' ? (
+                    <>
+                      <SuccessCheck size={24} variant="success" ring={false} strokeWidth={5.2} label="Order placed successfully" />
+                      <span>Order Placed</span>
+                    </>
+                  ) : orderFx === 'launching' ? (
+                    <>
+                      <Loader size={18} className="animate-spin" />
+                      <span>Placing Order...</span>
+                    </>
+                  ) : placing || dineInLocating ? (
                     <>
                       <Loader size={18} className="animate-spin" />
                       <span>{dineInLocating ? 'Checking your location...' : 'Placing Order...'}</span>
@@ -2447,6 +2488,14 @@ const Cart = () => {
                     </>
                   )}
                 </span>
+                {orderFx !== 'idle' && (
+                  <span className="micro-plane-wrap text-white" aria-hidden="true">
+                    <Send size={16} />
+                    <span className="micro-trail" />
+                    <span className="micro-trail" />
+                    <span className="micro-trail" />
+                  </span>
+                )}
               </button>
             </div>
           )}

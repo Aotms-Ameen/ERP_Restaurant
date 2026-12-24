@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import {
   Package, ChefHat, Utensils, Truck, Home, MapPin, Phone,
-  RefreshCw, Clock, CreditCard, CheckCircle, AlertCircle, Navigation,
+  RefreshCw, Clock, CreditCard, CheckCircle, AlertCircle, Navigation, Check,
 } from 'lucide-react';
 import { ordersAPI } from '../services/api';
 import '../styles/cart-light.css';
@@ -213,18 +213,31 @@ const TrackOrder = () => {
                         return (
                           <React.Fragment key={step.key}>
                             <div className="flex min-w-0 flex-col items-center gap-2">
-                              <div className={`w-9 h-9 rounded-full border-2 flex items-center justify-center transition-all
-                                ${active ? 'bg-primary border-primary shadow-lg shadow-primary/30'
+                              <div className={`relative w-9 h-9 rounded-full border-2 flex items-center justify-center transition-all micro-step-circle
+                                ${active ? 'bg-primary border-primary shadow-lg shadow-primary/30 micro-step-active-ring'
                                   : done ? 'bg-primary/20 border-primary/50' : 'bg-white/5 border-white/10'}`}>
                                 <Icon size={14} className={active ? 'text-white' : done ? 'text-primary' : 'text-white/25'} />
+                                {done && (
+                                  <span
+                                    className="absolute -top-1 -right-1 w-3.5 h-3.5 rounded-full bg-primary flex items-center justify-center micro-step-done-icon"
+                                    aria-hidden="true"
+                                  >
+                                    <Check size={9} strokeWidth={3} className="text-white" />
+                                  </span>
+                                )}
                               </div>
-                              <span className={`text-[8px] font-black uppercase tracking-wide text-center leading-tight
+                              <span className={`text-[8px] font-black uppercase tracking-wide text-center leading-tight micro-step-label
                                 ${active ? 'text-primary' : done ? 'text-white/60' : 'text-white/25'}`}>
                                 {step.label}
                               </span>
                             </div>
                             {i < STEPS.length - 1 && (
-                              <div className={`flex-1 h-0.5 mb-5 mx-1 ${done ? 'bg-primary/40' : 'bg-white/10'}`} />
+                              <div className={`relative flex-1 h-0.5 mb-5 mx-1 overflow-hidden rounded-full ${done ? 'bg-primary/15' : 'bg-white/10'}`}>
+                                <span
+                                  className={`micro-timeline-fill absolute inset-0 bg-primary/50 ${done ? 'scale-x-100' : 'scale-x-0'}`}
+                                  aria-hidden="true"
+                                />
+                              </div>
                             )}
                           </React.Fragment>
                         );
@@ -233,9 +246,12 @@ const TrackOrder = () => {
                   </div>
 
                   <div className="px-5 pb-5">
-                    <div className={`rounded-2xl border px-4 py-3 text-center text-sm font-bold
+                    <div
+                      key={`${order.status}-${stepIdx}`}
+                      className={`micro-fade-up rounded-2xl border px-4 py-3 text-center text-sm font-bold
                       ${stepIdx >= 4 ? 'bg-green-500/10 border-green-500/30 text-green-500'
-                        : 'bg-primary/10 border-primary/25 text-primary'}`}>
+                        : 'bg-primary/10 border-primary/25 text-primary'}`}
+                    >
                       {statusCopy(order)}
                     </div>
                   </div>

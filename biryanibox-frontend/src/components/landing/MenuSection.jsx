@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { ArrowRight, Check, Minus, Plus, Search, ShoppingBag } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowRight, Heart, Minus, Plus, Search, ShoppingBag } from 'lucide-react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useCart, useOrders } from '../../context/useContextHooks';
 import {
@@ -7,11 +7,39 @@ import {
   getLocalMenuImage,
   resolveMenuImage,
 } from '../../utils/menuImage';
+import { flyToCart } from '../micro/flyToCart';
+import useFavorite from '../micro/useFavorite';
 
 const formatINR = (amount) => {
   const num = Number(amount || 0);
   return `₹${Number.isInteger(num) ? num : num.toFixed(2)}`;
 };
+
+function FavoriteHeart({ id, name }) {
+  const [fav, toggle] = useFavorite(id);
+  const [unfaving, setUnfaving] = useState(false);
+
+  return (
+    <button
+      type="button"
+      className={`bb-fav-btn${fav ? ' is-fav' : ''}${unfaving ? ' is-unfav' : ''}`}
+      aria-label={fav ? `Remove ${name} from favourites` : `Add ${name} to favourites`}
+      aria-pressed={fav}
+      onClick={(e) => {
+        e.stopPropagation();
+        if (fav) {
+          toggle(e);
+          setUnfaving(true);
+          window.setTimeout(() => setUnfaving(false), 300);
+        } else {
+          toggle(e);
+        }
+      }}
+    >
+      <Heart size={16} strokeWidth={1.8} fill={fav ? 'currentColor' : 'none'} aria-hidden="true" />
+    </button>
+  );
+}
 
 export default function MenuSection({ orderSummary, onChangeOrderMode } = {}) {
   const { menu } = useOrders();
@@ -25,6 +53,8 @@ export default function MenuSection({ orderSummary, onChangeOrderMode } = {}) {
   const [searchQuery, setSearchQuery] = useState('');
   const [dietFilter, setDietFilter] = useState('all'); // 'all' | 'veg' | 'non-veg'
   const [recentlyAdded, setRecentlyAdded] = useState(null);
+  const addLocksRef = useRef({});
+  const addedTimersRef = useRef({});
 
   const activeCategory = searchParams.get('category') || 'All';
 
@@ -109,8 +139,14 @@ export default function MenuSection({ orderSummary, onChangeOrderMode } = {}) {
     [cart]
   );
 
-  const handleAdd = (item) => {
+  const handleAdd = (item, sourceEl) => {
     const id = item._id || item.id;
+    // Guard against rapid double-clicks adding the same line twice.
+    const now = Date.now();
+    if (now - (addLocksRef.current[id] || 0) < 320) return;
+    addLocksRef.current[id] = now;
+    const prevQty = cartQtyMap[id] || 0;
+
     addToCart({
       id,
       _id: id,
@@ -120,11 +156,20 @@ export default function MenuSection({ orderSummary, onChangeOrderMode } = {}) {
       image: item.image,
       image_url: item.image_url,
     });
-    setRecentlyAdded(id);
-    setTimeout(() => {
-      setRecentlyAdded((prev) => (prev === id ? null : prev));
+
+    // Fly the dish towards the navbar cart pill; falls back to a badge bump.
+    flyToCart(sourceEl || null, null, { image: resolveMenuImage(item) });
+
+    setRecentlyAdded({ id, fromZero: prevQty === 0 });
+    window.clearTimeout(addedTimersRef.current[id]);
+    addedTimersRef.current[id] = window.setTimeout(() => {
+      setRecentlyAdded((prev) => (prev && prev.id === id ? null : prev));
     }, 1100);
   };
+
+  useEffect(() => () => {
+    Object.values(addedTimersRef.current).forEach((t) => window.clearTimeout(t));
+  }, []);
 
   return (
     <section id="menu" className="bb-section bb-menu">
@@ -220,7 +265,9 @@ export default function MenuSection({ orderSummary, onChangeOrderMode } = {}) {
             visibleItems.map((item) => {
               const id = item._id || item.id;
               const qtyInCart = cartQtyMap[id] || 0;
-              const isJustAdded = recentlyAdded === id;
+              // First add from zero shows a brief green "Added ✓" confirmation,
+              // then falls through to the regular quantity stepper.
+              const showAddedConfirm = recentlyAdded?.id === id && recentlyAdded?.fromZero && qtyInCart > 0;
               const isVeg = Boolean(item.is_veg ?? item.isVeg ?? false);
               const isAvailable =
                 (item.is_available ?? item.available ?? true) &&
@@ -255,6 +302,7 @@ export default function MenuSection({ orderSummary, onChangeOrderMode } = {}) {
                     >
                       <span className="bb-diet-dot" />
                     </span>
+                    <FavoriteHeart id={id} name={item.name} />
                   </div>
 
                   <div className="bb-menu-body">
@@ -267,7 +315,7 @@ export default function MenuSection({ orderSummary, onChangeOrderMode } = {}) {
                     <p className="bb-menu-desc">{desc}</p>
 
                     <div className="bb-menu-footer">
-                      {qtyInCart > 0 ? (
+                      {qtyInCart > 0 && !showAddedConfirm ? (
                         <div className="bb-card-qty-bar">
                           <div className="bb-card-stepper">
                             <button
@@ -277,11 +325,11 @@ export default function MenuSection({ orderSummary, onChangeOrderMode } = {}) {
                             >
                               <Minus size={14} />
                             </button>
-                            <span>{qtyInCart}</span>
+                            <span key={qtyInCart} className="micro-num">{qtyInCart}</span>
                             <button
                               type="button"
                               disabled={!isAvailable}
-                              onClick={() => handleAdd(item)}
+                              onClick={(e) => handleAdd(item, e.currentTarget)}
                               aria-label={`Add one more ${item.name}`}
                             >
                               <Plus size={14} />
@@ -299,16 +347,14 @@ export default function MenuSection({ orderSummary, onChangeOrderMode } = {}) {
                         <button
                           type="button"
                           disabled={!isAvailable}
-                          className={`bb-btn-add-cart ${isJustAdded ? 'is-added' : ''}`}
-                          onClick={() => handleAdd(item)}
+                          aria-live={showAddedConfirm ? 'polite' : undefined}
+                          className={`bb-btn-add-cart ${showAddedConfirm ? 'is-added' : ''}`}
+                          onClick={(e) => { if (showAddedConfirm) return; handleAdd(item, e.currentTarget); }}
                         >
                           {!isAvailable ? (
                             <span>{item.stock <= 0 ? 'Out of Stock' : 'Unavailable'}</span>
-                          ) : isJustAdded ? (
-                            <>
-                              <Check size={14} strokeWidth={2} />
-                              <span>Added</span>
-                            </>
+                          ) : showAddedConfirm ? (
+                            <span>Added ✓</span>
                           ) : (
                             <>
                               <Plus size={14} strokeWidth={2} />

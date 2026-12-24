@@ -1241,7 +1241,7 @@ const ProfileHub = () => {
               ) : (
                 <div className="space-y-3">
                   {addresses.map(a => (
-                    <div key={a._id} className="bg-secondary/40 border border-white/10 rounded-2xl p-5 flex items-start justify-between gap-4 hover:border-primary/20 transition-all">
+                    <div key={a._id} className="micro-address-card micro-fade-up bg-secondary/40 border border-white/10 rounded-2xl p-5 flex items-start justify-between gap-4 hover:border-primary/20 transition-all">
                       <div>
                         <p className="font-black text-sm text-primary mb-1">{a.label || 'Address'}</p>
                         <p className="text-sm text-white/60">{a.street}, {a.city}, {a.state}{a.pincode ? ' - ' + a.pincode : ''}</p>

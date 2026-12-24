@@ -1,9 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  AlertTriangle, CheckCircle2, ClipboardList, Copy, Download, ExternalLink, Eye,
+  AlertTriangle, CheckCircle2, ClipboardList, Copy, ExternalLink, Eye,
   Loader, MessageSquare, Phone, RefreshCw, Send, Star, X,
 } from 'lucide-react';
 import { reviewManagementAPI } from '../services/api';
+import { useDownloadFX, DownloadStatusIcon, downloadStatusLabel } from './micro/useDownloadFX';
 
 const ORDER_TYPE_LABEL = {
   'dine-in': 'Dine-in',
@@ -491,7 +492,7 @@ export default function ReviewManagement() {
   const [appliedAuto, setAppliedAuto] = useState(EMPTY_AUTO_FILTERS);
   const [selectedReview, setSelectedReview] = useState(null);
   const [busyKey, setBusyKey] = useState('');
-  const [exporting, setExporting] = useState(false);
+  const csvDl = useDownloadFX();
   const [toast, setToast] = useState(null);
 
   const notify = useCallback((text, type = 'success') => {
@@ -633,22 +634,22 @@ export default function ReviewManagement() {
   };
 
   const handleExport = async () => {
-    setExporting(true);
     try {
-      const blob = await reviewManagementAPI.exportBlob(appliedFilters);
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = `customer-feedback-${new Date().toISOString().slice(0, 10)}.csv`;
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      URL.revokeObjectURL(url);
+      await csvDl.run(async () => {
+        const blob = await reviewManagementAPI.exportBlob(appliedFilters);
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = `customer-feedback-${new Date().toISOString().slice(0, 10)}.csv`;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        URL.revokeObjectURL(url);
+        return true;
+      });
       notify('Feedback exported as CSV.');
     } catch (err) {
       notify(err?.message || 'Export failed.', 'error');
-    } finally {
-      setExporting(false);
     }
   };
 
@@ -693,8 +694,8 @@ export default function ReviewManagement() {
               <Send size={12} /> WhatsApp Tracking
             </button>
             {tab === 'feedback' && (
-              <button type="button" className="gl-btn gl-btn-sm" onClick={handleExport} disabled={exporting}>
-                {exporting ? <Loader size={12} className="animate-spin" /> : <Download size={12} />} Export CSV
+              <button type="button" className="gl-btn gl-btn-sm" onClick={handleExport} disabled={csvDl.status === 'busy'} aria-live="polite">
+                <DownloadStatusIcon status={csvDl.status} size={12} /> {downloadStatusLabel(csvDl.status, 'Export CSV')}
               </button>
             )}
             <button type="button" className="gl-btn gl-btn-sm gl-btn-ghost" onClick={refreshAll}>

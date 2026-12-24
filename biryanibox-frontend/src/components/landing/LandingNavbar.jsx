@@ -146,7 +146,7 @@ export default function LandingNavbar({ onScrollToSection, forceVisible = false,
             aria-label={`View cart with ${totalItems} items`}
           >
             <ShoppingBag size={14} strokeWidth={1.75} />
-            <span>{totalItems}</span>
+            <span key={totalItems} className="micro-num">{totalItems}</span>
           </button>
 
           {user ? (

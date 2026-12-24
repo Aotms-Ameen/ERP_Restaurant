@@ -135,7 +135,7 @@ const LiveOrderCard = ({ order, onRefresh }) => {
           <div>
             <span className="text-xs font-black text-white uppercase tracking-widest">ORDER TRACKING</span>
             <div className="mt-1">
-              <span className={`text-[9px] font-black px-2 py-0.5 rounded-full border ${badge.color}`}>
+              <span key={badge.label} className={`micro-status-pop text-[9px] font-black px-2 py-0.5 rounded-full border ${badge.color}`}>
                 {badge.label}
               </span>
             </div>
@@ -166,18 +166,25 @@ const LiveOrderCard = ({ order, onRefresh }) => {
               return (
                 <React.Fragment key={step.key}>
                   <div className="flex min-w-0 flex-col items-center gap-2">
-                    <div className={`w-8 h-8 sm:w-10 sm:h-10 rounded-full border-2 flex items-center justify-center transition-all
-                      ${active ? 'bg-primary border-primary shadow-lg shadow-primary/40' :
+                    <div className={`relative w-8 h-8 sm:w-10 sm:h-10 rounded-full border-2 flex items-center justify-center transition-all micro-step-circle
+                      ${active ? 'bg-primary border-primary shadow-lg shadow-primary/40 micro-step-active-ring' :
                         done ? 'bg-primary/20 border-primary/40' : 'bg-white/5 border-white/10'}`}>
                       <Icon size={14} className={active ? 'text-white' : done ? 'text-primary/70' : 'text-white/20'} />
+                      {done && (
+                        <span className="absolute -top-1 -right-1 w-3 h-3 rounded-full bg-primary flex items-center justify-center micro-step-done-icon" aria-hidden="true">
+                          <Check size={8} strokeWidth={3} className="text-white" />
+                        </span>
+                      )}
                     </div>
-                    <span className={`text-[7px] sm:text-[8px] font-black uppercase tracking-tight sm:tracking-wide leading-tight text-center
+                    <span className={`text-[7px] sm:text-[8px] font-black uppercase tracking-tight sm:tracking-wide leading-tight text-center micro-step-label
                       ${active ? 'text-primary' : done ? 'text-white/40' : 'text-white/20'}`}>
                       {step.label}
                     </span>
                   </div>
                   {i < steps.length - 1 && (
-                    <div className={`flex-1 h-0.5 mb-5 mx-0.5 sm:mx-1 ${done ? 'bg-primary/40' : 'bg-white/10'}`} />
+                    <div className="relative flex-1 h-0.5 mb-5 mx-0.5 sm:mx-1 bg-white/10 overflow-hidden">
+                      <span className={`absolute inset-0 bg-primary/40 micro-timeline-fill origin-left ${done ? 'scale-x-100' : 'scale-x-0'}`} aria-hidden="true" />
+                    </div>
                   )}
                 </React.Fragment>
               );
@@ -466,6 +473,7 @@ const AddressesTab = () => {
   const [editTarget, setEditTarget]   = useState(null);
   const [saving, setSaving]           = useState(false);
   const [deletingId, setDeletingId]   = useState(null);
+  const [selectingId, setSelectingId] = useState(null);
   const [msg, setMsg]                 = useState({ text: '', type: '' });
   const [form, setForm]               = useState({ label: '', address_line: '', type: 'home', is_default: false });
 
@@ -478,7 +486,9 @@ const AddressesTab = () => {
     if (!silent) setLoading(true);
     try {
       const res = await addressesAPI.getAll();
-      setAddresses(res.data || []);
+      // Default address first, keeping the server's order for the rest.
+      const list = [...(res.data || [])].sort((a, b) => Number(Boolean(b.is_default)) - Number(Boolean(a.is_default)));
+      setAddresses(list);
     } catch { setAddresses([]); }
     finally { if (!silent) setLoading(false); }
   }, []);
@@ -528,11 +538,14 @@ const AddressesTab = () => {
   };
 
   const handleSetDefault = async (id) => {
+    if (selectingId) return;
+    setSelectingId(id);
     try {
       await addressesAPI.setDefault(id);
-      load();
+      await load(true);
       flash('Default address updated');
     } catch (err) { flash(err.message || 'Failed', 'error'); }
+    finally { window.setTimeout(() => setSelectingId(null), 600); }
   };
 
   const TYPE_ICON = { home: Home, office: Building, other: MapPin };
@@ -614,9 +627,9 @@ const AddressesTab = () => {
             const colorClass = TYPE_COLOR[addr.type] || 'text-teal-400 bg-teal-500/10';
             return (
               <div key={addr._id}
-                className={`relative bg-secondary/40 p-7 rounded-3xl border group transition-all ${addr.is_default ? 'border-primary/40' : 'border-white/5 hover:border-white/15'}`}>
+                className={`micro-address-card relative bg-secondary/40 p-7 rounded-3xl border group transition-all ${addr.is_default || selectingId === addr._id ? 'is-selected border-primary/40' : 'border-white/5 hover:border-white/15'}`}>
                 {addr.is_default && (
-                  <span className="absolute top-4 right-4 text-[9px] font-black px-2 py-1 rounded-full bg-primary/20 text-primary uppercase">Default</span>
+                  <span className="micro-pin-drop absolute top-4 right-4 text-[9px] font-black px-2 py-1 rounded-full bg-primary/20 text-primary uppercase">Default</span>
                 )}
                 <div className="flex items-start gap-4 mb-4">
                   <div className={`w-11 h-11 rounded-xl flex items-center justify-center ${colorClass} shrink-0`}>
@@ -629,9 +642,9 @@ const AddressesTab = () => {
                 </div>
                 <div className="flex gap-2 opacity-0 group-hover:opacity-100 transition-all">
                   {!addr.is_default && (
-                    <button onClick={() => handleSetDefault(addr._id)}
-                      className="flex-1 py-2 text-[10px] font-black uppercase border border-white/10 rounded-xl text-text-muted hover:text-primary hover:border-primary/30 transition-all">
-                      Set Default
+                    <button onClick={() => handleSetDefault(addr._id)} disabled={selectingId === addr._id}
+                      className="flex-1 py-2 text-[10px] font-black uppercase border border-white/10 rounded-xl text-text-muted hover:text-primary hover:border-primary/30 transition-all disabled:opacity-60">
+                      {selectingId === addr._id ? 'Setting…' : 'Set Default'}
                     </button>
                   )}
                   <button onClick={() => openEdit(addr)}

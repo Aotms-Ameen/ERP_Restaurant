@@ -1,0 +1,4 @@
+2026/12/24-16:40:00.032 4b28 Log #6: 0 ops saved to Table #7 OK
+2026/12/24-16:40:01.096 4b28 Archiving C:\Users\saadiya mohammad\BiryaniBox\.hero-shot-profile\Default\Site Characteristics Database/000006.log: IO error: C:\Users\saadiya mohammad\BiryaniBox\.hero-shot-profile\Default\Site Characteristics Database/000006.log: Could not rename file: File currently in use. (ChromeMethodBFE: 14::RenameFile::2)
+2026/12/24-16:40:01.097 4b28 Table #4: 1 entries OK
+2026/12/24-16:40:02.179 4b28 Archiving C:\Users\saadiya mohammad\BiryaniBox\.hero-shot-profile\Default\Site Characteristics Database/MANIFEST-000001: IO error: C:\Users\saadiya mohammad\BiryaniBox\.hero-shot-profile\Default\Site Characteristics Database/MANIFEST-000001: Could not rename file: File currently in use. (ChromeMethodBFE: 14::RenameFile::2)

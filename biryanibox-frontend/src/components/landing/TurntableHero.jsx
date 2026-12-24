@@ -105,7 +105,7 @@ function DishPlateItem({
       }}
       animate={{
         // Chosen / active dish pops significantly larger than the other dishes
-        scale: isHovered ? 1.48 : isActive ? 1.42 : 0.86,
+        scale: isHovered ? 1.46 : isActive ? 1.42 : 0.8,
       }}
       transition={{ type: 'spring', stiffness: 260, damping: 21 }}
       onMouseEnter={() => onHoverStart(index)}
@@ -156,16 +156,20 @@ export default function TurntableHero({ introComplete = true }) {
   const { cart, addToCart, removeFromCart } = useCart();
   const navigate = useNavigate();
 
-  const sourceMenu = menu && menu.length > 0 ? menu : MOCK_MENU;
-  const dishes = useMemo(() => selectDomainShowcaseItems(sourceMenu, 8), [sourceMenu]);
-  const count = dishes.length || 1;
-  const stepDeg = 360 / count;
-
   const [isMobile, setIsMobile] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth <= 860 : false
   );
-  // Two-stage entrance matching the reference reel:
-  // 'center' (whole table revealed dead-center) -> 'docked' (glides right & scales huge beside text)
+
+  const sourceMenu = menu && menu.length > 0 ? menu : MOCK_MENU;
+  // 10 dishes on the turntable (36° spacing) — a calm, readable rotation
+  // with a few plates riding the visible quarter at once.
+  const dishes = useMemo(() => selectDomainShowcaseItems(sourceMenu, 10), [sourceMenu]);
+  const count = dishes.length || 1;
+  const stepDeg = 360 / count;
+
+  // Two-stage entrance:
+  // 'center' (table waits pulled in from the left side, small) -> 'docked' (springs right
+  // & scales up into the bottom-right quarter) then the text slides in from the middle-right
   const [heroStage, setHeroStage] = useState(() =>
     prefersReducedMotion ? 'docked' : 'center'
   );
@@ -183,7 +187,7 @@ export default function TurntableHero({ introComplete = true }) {
     }
     const timer = setTimeout(() => {
       setHeroStage('docked');
-    }, 620);
+    }, 880);
     return () => clearTimeout(timer);
   }, [introComplete, prefersReducedMotion]);
 
@@ -237,11 +241,11 @@ export default function TurntableHero({ introComplete = true }) {
     [spotlightDeg, stepDeg, count]
   );
 
-  // Faster, lively continuous rightward (clockwise) auto-rotation when idle!
+  // Slow, unhurried continuous rightward (clockwise) auto-rotation when idle
   useAnimationFrame((_, delta) => {
     if (prefersReducedMotion || pauseAutoRef.current || dragStateRef.current.dragging) return;
     const clampedDelta = Math.min(delta, 50);
-    const nextAngle = wheelAngle.get() + (clampedDelta / 1000) * 28; // lively 28 deg/sec rightward spin
+    const nextAngle = wheelAngle.get() + (clampedDelta / 1000) * 11; // gentle 11 deg/sec rightward spin
     wheelAngle.set(nextAngle);
 
     const nearest = angleToNearestIndex(nextAngle);
@@ -368,7 +372,6 @@ export default function TurntableHero({ introComplete = true }) {
   const cartEntry = cart.find((item) => (item._id || item.id) === activeId);
   const qtyInCart = cartEntry?.quantity || 0;
   const isJustAdded = justAddedId === activeId;
-  const isVeg = Boolean(activeDish?.is_veg ?? activeDish?.isVeg ?? false);
 
   const handleAddDish = () => {
     if (!activeDish) return;
@@ -407,12 +410,12 @@ export default function TurntableHero({ introComplete = true }) {
         {/* ── LEFT INFORMATION COLUMN ── */}
         <motion.div
           className="tw-info-col"
-          initial={prefersReducedMotion ? false : { opacity: 0, x: -34 }}
+          initial={prefersReducedMotion ? false : { opacity: 0, x: 140 }}
           animate={{
             opacity: heroStage === 'docked' || isMobile ? 1 : 0,
-            x: heroStage === 'docked' || isMobile ? 0 : -34,
+            x: heroStage === 'docked' || isMobile ? 0 : 140,
           }}
-          transition={{ duration: 0.62, ease: [0.22, 1, 0.36, 1] }}
+          transition={{ duration: 0.7, ease: [0.22, 1, 0.36, 1] }}
         >
           <span className="tw-eyebrow-brand">AOTMS ERP · Royal Dum Kitchen</span>
 
@@ -721,14 +724,14 @@ export default function TurntableHero({ introComplete = true }) {
                 key="tw-wheel-view"
                 ref={wheelRef}
                 className="tw-wheel-wrapper"
-                initial={{ opacity: 0, scale: 0.8 }}
+                initial={{ opacity: 0, scale: 0.72, x: '-34vw' }}
                 animate={{
                   opacity: 1,
-                  scale: heroStage === 'center' && !isMobile ? 0.92 : 1,
-                  x: 0,
+                  scale: heroStage === 'center' && !isMobile ? 0.86 : 1,
+                  x: heroStage === 'center' && !isMobile ? '-34vw' : 0,
                 }}
                 exit={{ opacity: 0, scale: 1.14, x: 40 }}
-                transition={{ type: 'spring', stiffness: 105, damping: 20, mass: 1.05 }}
+                transition={{ type: 'spring', stiffness: 85, damping: 19, mass: 1.05 }}
                 onPointerDown={handlePointerDown}
                 onPointerMove={handlePointerMove}
                 onPointerUp={handlePointerUp}
@@ -757,6 +760,24 @@ export default function TurntableHero({ introComplete = true }) {
                     </text>
                   </svg>
 
+                  {/* Engraved rim lettering that follows the outer edge of the
+                      quarter-table (shown by the desktop quarter-table CSS) */}
+                  <svg className="tw-rim-ring" viewBox="0 0 1000 1000" aria-hidden="true">
+                    <defs>
+                      <path
+                        id="twRimCirclePath"
+                        d="M 500,500 m -472,0 a 472,472 0 1,1 944,0 a 472,472 0 1,1 -944,0"
+                      />
+                    </defs>
+                    {[0, 20, 40, 60, 80].map((offset) => (
+                      <text className="tw-rim-text" key={offset}>
+                        <textPath href="#twRimCirclePath" startOffset={`${offset}%`}>
+                          {WHEEL_RING_TEXT}
+                        </textPath>
+                      </text>
+                    ))}
+                  </svg>
+
                   {dishes.map((dish, idx) => (
                     <DishPlateItem
                       key={dish._id || dish.id}
@@ -774,41 +795,6 @@ export default function TurntableHero({ introComplete = true }) {
                     />
                   ))}
                 </motion.div>
-
-                {/* Non-rotating center badge: shows live dish card whenever hovering a dish! */}
-                <div className={`tw-center-crest ${hoveredIndex !== null ? 'is-hover-card' : ''}`}>
-                  <AnimatePresence mode="wait">
-                    {hoveredIndex !== null ? (
-                      <motion.div
-                        key={`hover-card-${activeId}`}
-                        className="tw-center-detail"
-                        initial={{ opacity: 0, scale: 0.88 }}
-                        animate={{ opacity: 1, scale: 1 }}
-                        exit={{ opacity: 0, scale: 0.88 }}
-                        transition={{ duration: 0.2 }}
-                      >
-                        <span className={`tw-center-diet ${isVeg ? 'is-veg' : 'is-non-veg'}`}>
-                          {isVeg ? 'VEG' : 'NON-VEG'}
-                        </span>
-                        <strong>{getShortDishLabel(activeDish?.name)}</strong>
-                        <em>{formatINR(activeDish?.price)}</em>
-                        <small>{meta.tagline}</small>
-                        <span className="tw-center-cta">Click for ingredients →</span>
-                      </motion.div>
-                    ) : (
-                      <motion.div
-                        key="center-default"
-                        initial={{ opacity: 0 }}
-                        animate={{ opacity: 1 }}
-                        exit={{ opacity: 0 }}
-                        transition={{ duration: 0.2 }}
-                      >
-                        <span className="tw-center-crest-title">AOTMS</span>
-                        <span className="tw-center-crest-sub">Hover a dish</span>
-                      </motion.div>
-                    )}
-                  </AnimatePresence>
-                </div>
               </motion.div>
             ) : (
               <motion.div

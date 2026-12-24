@@ -331,9 +331,15 @@ export function getDishMeta(item) {
 }
 
 /**
- * Picks one best/available signature item from each unique menu category (domain)
- * so the rotating turntable showcases every course: Biryani, Appetizers, Curries,
- * Breads, Combos, Desserts, Drinks, etc.
+ * Picks signature items across the menu's categories (domains) so the rotating
+ * turntable showcases every course: Biryani, Appetizers, Curries, Breads,
+ * Combos, Desserts, Drinks, etc.
+ *
+ * Items are picked round-robin: first the best dish from every domain in
+ * priority order, then the second-best from every domain, and so on up to
+ * `maxItems`. That keeps the opening line-up identical to the old single-per-
+ * domain list while filling the wheel with extra plates when the caller asks
+ * for more than one per domain (e.g. the quarter-circle hero wheel).
  */
 // Best-photographed dish per domain so every bowl on the rotating table looks sharp & appetizing
 const PREFERRED_SHOWCASE_PATTERNS = {
@@ -391,24 +397,39 @@ export function selectDomainShowcaseItems(menu = [], maxItems = 8) {
     return a.localeCompare(b);
   });
 
-  return orderedKeys.slice(0, maxItems).map((key) => {
+  const rankedByDomain = orderedKeys.map((key) => {
     const candidates = groups.get(key);
     const patterns = PREFERRED_SHOWCASE_PATTERNS[key] || [];
+    const preferred = [];
     for (const rx of patterns) {
-      const hit = candidates.find((c) => rx.test(String(c.name || '')));
-      if (hit) return hit;
+      const hit = candidates.find(
+        (c) => rx.test(String(c.name || '')) && !preferred.includes(c)
+      );
+      if (hit) preferred.push(hit);
     }
-    // Fallback: highest-rated item with an image
-    const best = [...candidates].sort((a, b) => {
-      const ra = Number(a.rating || 0);
-      const rb = Number(b.rating || 0);
-      if (rb !== ra) return rb - ra;
-      const ia = a.image || a.image_url ? 1 : 0;
-      const ib = b.image || b.image_url ? 1 : 0;
-      return ib - ia;
-    })[0];
-    return best;
+    // Remaining dishes: highest-rated first, image-bearing dishes before others
+    const rest = candidates
+      .filter((c) => !preferred.includes(c))
+      .sort((a, b) => {
+        const ra = Number(a.rating || 0);
+        const rb = Number(b.rating || 0);
+        if (rb !== ra) return rb - ra;
+        const ia = a.image || a.image_url ? 1 : 0;
+        const ib = b.image || b.image_url ? 1 : 0;
+        return ib - ia;
+      });
+    return [...preferred, ...rest];
   });
+
+  const result = [];
+  const deepest = Math.max(0, ...rankedByDomain.map((list) => list.length));
+  for (let round = 0; round < deepest && result.length < maxItems; round += 1) {
+    for (const list of rankedByDomain) {
+      if (result.length >= maxItems) break;
+      if (list[round]) result.push(list[round]);
+    }
+  }
+  return result;
 }
 
 /**

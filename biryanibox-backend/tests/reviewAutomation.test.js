@@ -21,6 +21,7 @@ const {
 } = harness;
 
 process.env.REVIEW_LINK_BASE_URL = 'https://erp.example.test';
+process.env.BILL_RESTAURANT_NAME = 'AOTMS ERP';
 
 let orderSeq = 0;
 
@@ -65,19 +66,20 @@ beforeEach(() => {
 });
 
 describe('review message copy', () => {
-  test('uses the customer first name, order details and the feedback link', () => {
+  test('single thank-you message combines the order details and the feedback link', () => {
     const text = reviewAutomation.composeReviewMessage({
       customerName: 'Priya Nair',
       orderNumber: 'BB-77',
       orderType: 'takeaway',
+      total: 1,
       reviewUrl: 'https://erp.example.test/feedback/abcd1234',
     });
 
-    assert.match(text, /^Thank you for choosing us, Priya! ❤️/);
-    assert.match(text, /We hope you enjoyed your experience with us\./);
-    assert.match(text, /Order #BB-77 · Takeaway/);
+    assert.match(text, /^🙏 \*Thank you for choosing AOTMS ERP, Priya Nair!\*/);
+    assert.match(text, /Your takeaway order #BB-77 of ₹1\.00 has been collected\./);
+    assert.match(text, /We hope you enjoyed your meal — please visit us again soon! 🍛/);
     assert.match(text, /Your feedback means a lot to us\./);
-    assert.match(text, /⭐ Share Your Feedback:\nhttps:\/\/erp\.example\.test\/feedback\/abcd1234/);
+    assert.match(text, /⭐ \*Share Your Feedback:\*\nhttps:\/\/erp\.example\.test\/feedback\/abcd1234/);
     assert.match(text, /Thank you for your support!$/);
   });
 
@@ -86,8 +88,8 @@ describe('review message copy', () => {
       orderType: 'delivery',
       reviewUrl: 'https://erp.example.test/feedback/abcd1234',
     });
-    assert.match(text, /^Thank you for choosing us! ❤️/);
-    assert.match(text, /Home delivery/);
+    assert.match(text, /^🙏 \*Thank you for choosing AOTMS ERP!\*/);
+    assert.match(text, /Your delivery order has been delivered\./);
   });
 });
 
@@ -129,8 +131,8 @@ describe('completion trigger — all three order types', () => {
 
     const call = botFlowStub.calls[0];
     assert.ok(call.text.includes(row.feedback_url), 'message must contain the unique review link');
-    assert.match(call.text, /Thank you for choosing us, Asha! ❤️/);
-    assert.match(call.text, /Order #BB-2001 · Dine-in/);
+    assert.match(call.text, /🙏 \*Thank you for visiting AOTMS ERP, Asha Rao!\*/);
+    assert.match(call.text, /Your bill for Order #BB-2001 is settled\./);
     assert.equal(call.payload.source, 'review-request');
     assert.equal(call.payload.order_id, order.id);
     assert.equal(call.payload.request_id, row.id);
@@ -145,6 +147,7 @@ describe('completion trigger — all three order types', () => {
       order_number: 'BB-2002',
       customer_name: 'Rahul Mehta',
       customer_phone: '9123456789',
+      total: 1,
     });
 
     const result = await reviewAutomation.triggerReviewRequest(order);
@@ -154,7 +157,7 @@ describe('completion trigger — all three order types', () => {
     assert.equal(row.order_type, 'takeaway');
     assert.equal(row.whatsapp_number, '919123456789');
     assert.equal(botFlowStub.calls.length, 1);
-    assert.match(botFlowStub.calls[0].text, /Order #BB-2002 · Takeaway/);
+    assert.match(botFlowStub.calls[0].text, /Your takeaway order #BB-2002 of ₹1\.00 has been collected\./);
     assert.ok(botFlowStub.calls[0].text.includes(row.feedback_url));
   });
 
@@ -174,7 +177,7 @@ describe('completion trigger — all three order types', () => {
     assert.equal(row.order_type, 'delivery');
     assert.equal(row.sending_status, 'sent');
     assert.equal(botFlowStub.calls.length, 1);
-    assert.match(botFlowStub.calls[0].text, /Order #BB-2003 · Home delivery/);
+    assert.match(botFlowStub.calls[0].text, /Your delivery order #BB-2003 has been delivered\./);
 
     await reviewAutomation.markDeliveryByMetaId(row.meta_message_id, 'delivered');
     let updated = await requestForOrder(order.id);
@@ -244,7 +247,7 @@ describe('24-hour window and approved template fallback', () => {
   test('outside the window the review link is sent through an approved template', async () => {
     process.env.REVIEW_WA_TEMPLATE = 'erp_review_request, alt_review_request';
     orderBookingStub.templateResult = { sent: true, via: 'template', meta_id: 'wamid.template-1' };
-    const order = await seedOrder({ order_number: 'BB-2201', customer_name: 'Neha Verma' });
+    const order = await seedOrder({ order_number: 'BB-2201', customer_name: 'Neha Verma', total: 250 });
 
     // No inbound message: the 24h window is closed.
     const result = await reviewAutomation.triggerReviewRequest(order);
@@ -262,6 +265,7 @@ describe('24-hour window and approved template fallback', () => {
     assert.equal(args.facts.details, row.feedback_url);
     assert.equal(args.facts.name, 'Neha Verma');
     assert.equal(args.facts.order_number, 'BB-2201');
+    assert.equal(args.facts.total, '₹250.00');
     assert.equal(args.templateNames[0], 'erp_review_request');
     assert.ok(args.templateNames.includes('review_request'));
 
@@ -429,8 +433,9 @@ describe('completion hooks are wired into the existing order workflow', () => {
       source,
       /if \(status === 'paid' && updated\.order_type !== 'delivery'\) \{[\s\S]*?reviewAutomation\.triggerReviewRequest\(updated\)[\s\S]*?\n    \}/,
     );
-    // One call site only, inside the paid branch.
+    // One call site only, inside the paid branch, and no separate thank-you copy.
     assert.equal((source.match(/reviewAutomation\.triggerReviewRequest\(/g) || []).length, 1);
+    assert.ok(!source.includes('sendThankYouToCustomer'), 'orders.js must not send a separate thank-you message');
   });
 
   test('delivery triggers only when the delivery is marked delivered', () => {
@@ -441,6 +446,7 @@ describe('completion hooks are wired into the existing order workflow', () => {
       /\} else if \(fullOrder && status === 'delivered'\) \{[\s\S]*?reviewAutomation\.triggerReviewRequest\(fullOrder\)[\s\S]*?\n        \}/,
     );
     assert.equal((source.match(/reviewAutomation\.triggerReviewRequest\(/g) || []).length, 1);
+    assert.ok(!source.includes('sendThankYouToCustomer'), 'deliveries.js must not send a separate thank-you message');
   });
 
   test('the Meta webhook mirrors delivery receipts and the retry job is scheduled', () => {

@@ -133,7 +133,7 @@ export default function FeedbackPage() {
     try {
       const payload = {
         rating,
-        feedback_text: feedback.trim(),
+        ...(feedback.trim() ? { feedback_text: feedback.trim() } : {}),
       };
       if (hasToken) {
         payload.token = token;
@@ -312,12 +312,14 @@ export default function FeedbackPage() {
                 )}
 
                 <div className="bb-feedback-field">
-                  <span>Your rating</span>
+                  <span>Your rating <span className="bb-feedback-optional">(required)</span></span>
                   <StarsPicker value={rating} onChange={setRating} disabled={submitting} />
                 </div>
 
                 <label className="bb-feedback-field">
-                  <span>Your feedback</span>
+                  <span>
+                    Your feedback <span className="bb-feedback-optional">(optional)</span>
+                  </span>
                   <textarea
                     name="feedback_text"
                     rows={5}
@@ -325,8 +327,8 @@ export default function FeedbackPage() {
                     value={feedback}
                     onChange={(e) => setFeedback(e.target.value)}
                     placeholder={hasToken
-                      ? 'Tell us what you loved, or what we could do better…'
-                      : 'Share a few words about your meal and experience…'}
+                      ? 'Optional — tell us what you loved, or what we could do better…'
+                      : 'Optional — share a few words about your meal and experience…'}
                     disabled={submitting}
                   />
                   <small className="bb-feedback-count">{feedback.length}/2000</small>

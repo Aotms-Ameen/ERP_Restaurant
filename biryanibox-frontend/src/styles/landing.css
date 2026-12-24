@@ -656,6 +656,22 @@ body.bb-landing-body {
   width: 100%;
 }
 
+/* Anchor buttons inside .bb-app: keep label colour visible (the generic
+   `.bb-app a { color: inherit }` rule otherwise overrides the button colour). */
+.bb-app a.bb-btn-primary {
+  color: var(--bg-primary);
+}
+
+.bb-app a.bb-btn-primary:hover,
+.bb-app a.bb-btn-primary:visited {
+  color: var(--bg-primary);
+}
+
+.bb-app a.bb-btn-secondary,
+.bb-app a.bb-btn-secondary:visited {
+  color: var(--ink-heading);
+}
+
 /* Chapter Rail */
 .bb-chapter-rail {
   position: absolute;
@@ -3039,6 +3055,12 @@ body.bb-landing-body {
   font-size: 12px;
   font-weight: 600;
   color: var(--ink-heading);
+}
+
+.bb-feedback-optional {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--ink-muted);
 }
 
 .bb-feedback-field input,

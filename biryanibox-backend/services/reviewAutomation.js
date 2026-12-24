@@ -75,25 +75,68 @@ const reviewTemplateNames = () => {
 
 const newToken = () => crypto.randomBytes(24).toString('hex');
 
-const firstNameOf = (name) => String(name || '').trim().split(/\s+/)[0] || '';
+const RUPEES = new Intl.NumberFormat('en-IN', {
+  style: 'currency',
+  currency: 'INR',
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
 
-/** The customer-facing thank-you copy, with the unique feedback link. */
-const composeReviewMessage = ({ customerName = '', orderNumber = '', orderType = '', reviewUrl = '' } = {}) => {
-  const first = firstNameOf(customerName);
-  const orderLine = [
-    orderNumber ? `Order #${orderNumber}` : '',
-    orderType ? orderTypeLabel(orderType) : '',
-  ].filter(Boolean).join(' · ');
+const restaurantName = () => String(process.env.BILL_RESTAURANT_NAME || 'AOTMS ERP').trim() || 'AOTMS ERP';
+
+const formatTotal = (total) => {
+  if (total === null || total === undefined || total === '') return '';
+  const value = Number(total);
+  return Number.isFinite(value) ? RUPEES.format(value) : '';
+};
+
+/**
+ * The single customer-facing thank-you copy, with the unique feedback link.
+ * This replaces the separate order thank-you message so a completed order
+ * produces exactly one WhatsApp message.
+ */
+const composeReviewMessage = ({ customerName = '', orderNumber = '', orderType = '', total = null, reviewUrl = '' } = {}) => {
+  const fullName = String(customerName || '').trim();
+  const nameSuffix = fullName ? `, ${fullName}` : '';
+  const type = normalizeOrderType(orderType);
+  const restaurant = restaurantName();
+  const orderRef = orderNumber ? ` #${orderNumber}` : '';
+  const amount = formatTotal(total);
+  const amountPhrase = amount ? ` of ${amount}` : '';
+
+  let intro;
+  let bodyLines;
+  if (type === 'delivery') {
+    intro = `🙏 *Thank you for choosing ${restaurant}${nameSuffix}!*`;
+    bodyLines = [
+      `Your delivery order${orderRef}${amountPhrase} has been delivered.`,
+      'We hope you enjoyed your meal! 🍛',
+    ];
+  } else if (type === 'takeaway') {
+    intro = `🙏 *Thank you for choosing ${restaurant}${nameSuffix}!*`;
+    bodyLines = [
+      `Your takeaway order${orderRef}${amountPhrase} has been collected.`,
+      'We hope you enjoyed your meal — please visit us again soon! 🍛',
+    ];
+  } else if (type === 'dine-in') {
+    intro = `🙏 *Thank you for visiting ${restaurant}${nameSuffix}!*`;
+    bodyLines = [
+      `Your bill${orderNumber ? ` for Order #${orderNumber}` : ''}${amountPhrase} is settled.`,
+      'We hope you enjoyed your meal — please visit us again soon! 🍛',
+    ];
+  } else {
+    intro = `🙏 *Thank you for choosing ${restaurant}${nameSuffix}!*`;
+    bodyLines = ['We hope you enjoyed your experience with us.'];
+  }
 
   return [
-    first ? `Thank you for choosing us, ${first}! ❤️` : 'Thank you for choosing us! ❤️',
+    intro,
     '',
-    'We hope you enjoyed your experience with us.',
-    ...(orderLine ? [orderLine] : []),
+    ...bodyLines,
     '',
     'Your feedback means a lot to us. Please take a moment to share your experience.',
     '',
-    '⭐ Share Your Feedback:',
+    '⭐ *Share Your Feedback:*',
     reviewUrl,
     '',
     'Thank you for your support!',
@@ -154,11 +197,20 @@ const sendReviewMessage = async (request) => {
   const phone = request.whatsapp_number;
   if (!phone) return { sent: false, reason: 'no-phone', error: 'No valid WhatsApp number on this order' };
 
+  let total = null;
+  try {
+    const order = await prisma.order.findUnique({ where: { id: request.order_id } });
+    total = order?.total ?? null;
+  } catch (err) {
+    console.error('[Reviews] order total lookup failed:', err?.message || err);
+  }
+
   const name = request.customer_name || '';
   const text = composeReviewMessage({
     customerName: name,
     orderNumber: request.order_number || '',
     orderType: request.order_type || '',
+    total,
     reviewUrl: request.feedback_url || '',
   });
 
@@ -194,7 +246,7 @@ const sendReviewMessage = async (request) => {
           // Positional {{3}} and all named review-link tokens resolve to the URL.
           details: request.feedback_url || '',
           review_link: request.feedback_url || '',
-          total: '',
+          total: formatTotal(total) || '',
           eta: '',
           order_type: orderTypeLabel(request.order_type),
         },
@@ -381,6 +433,8 @@ module.exports = {
   normalizeOrderType,
   orderTypeLabel,
   reviewTemplateNames,
+  restaurantName,
+  formatTotal,
   composeReviewMessage,
   ensureReviewRequest,
   sendReviewRequest,

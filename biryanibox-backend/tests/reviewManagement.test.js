@@ -241,6 +241,15 @@ describe('feedback submission workflows (dine-in, takeaway, delivery)', () => {
       assert.equal(submit.body.data.sentiment, 'positive');
       assert.equal(submit.body.data.follow_up_required, false);
       assert.equal(submit.body.data.feedback_status, 'new');
+      // 4–5★ feedback is auto-published to the landing page.
+      assert.equal(submit.body.data.public_display, true);
+      assert.ok(submit.body.data.approved_at);
+
+      const landing = await api('/public/summary');
+      assert.equal(landing.status, 200);
+      assert.equal(landing.body.data.total_reviews, 1);
+      assert.equal(landing.body.data.reviews[0].customer_name, workflow.customerName);
+      assert.equal(landing.body.data.reviews[0].rating, 5);
 
       // The request row records that feedback came back.
       const refreshedRequest = await prisma.reviewRequest.findUnique({ where: { id: request.id } });
@@ -268,6 +277,27 @@ describe('feedback submission workflows (dine-in, takeaway, delivery)', () => {
     });
   }
 
+  test('rating is mandatory while written feedback is optional', async () => {
+    const { request } = await seedRequest({ orderType: 'dine-in', orderNumber: 'BB-5210', customerName: 'Asha Rao' });
+
+    const noRating = await api('/public/submit', {
+      method: 'POST',
+      body: { token: request.feedback_token, feedback_text: 'Nice biryani' },
+    });
+    assert.equal(noRating.status, 400);
+    assert.match(noRating.body.message, /star rating/i);
+
+    const ratingOnly = await api('/public/submit', {
+      method: 'POST',
+      body: { token: request.feedback_token, rating: 5 },
+    });
+    assert.equal(ratingOnly.status, 201);
+    assert.equal(ratingOnly.body.data.rating, 5);
+    assert.equal(ratingOnly.body.data.feedback_text, null);
+    assert.equal(ratingOnly.body.data.sentiment, 'positive');
+    assert.equal(ratingOnly.body.data.public_display, true);
+  });
+
   test('low ratings (1–3 stars) are categorized as attention and create a complaint follow-up task', async () => {
     const { request } = await seedRequest({ orderType: 'delivery', orderNumber: 'BB-5301', customerName: 'Siya Khan' });
 
@@ -280,6 +310,13 @@ describe('feedback submission workflows (dine-in, takeaway, delivery)', () => {
     assert.equal(submit.body.data.sentiment, 'attention');
     assert.equal(submit.body.data.follow_up_required, true);
     assert.equal(submit.body.data.resolution_status, 'open');
+    // 1–3★ feedback stays in the owner dashboard and is never auto-published.
+    assert.equal(submit.body.data.public_display, false);
+    assert.equal(submit.body.data.approved_at, null);
+    const landing = await api('/public/summary');
+    assert.equal(landing.status, 200);
+    assert.equal(landing.body.data.total_reviews, 0);
+    assert.equal(landing.body.data.reviews.length, 0);
 
     const notifications = await prisma.notification.findMany({ where: { user_id: owner.id } });
     assert.equal(notifications.length, 2);
@@ -301,6 +338,8 @@ describe('feedback submission workflows (dine-in, takeaway, delivery)', () => {
     assert.equal(submit.body.data.sentiment, 'positive');
     assert.equal(submit.body.data.follow_up_required, false);
     assert.equal(submit.body.data.resolution_status, 'none');
+    assert.equal(submit.body.data.public_display, true);
+    assert.ok(submit.body.data.approved_at);
     const notifications = await prisma.notification.findMany({ where: { user_id: owner.id } });
     assert.equal(notifications.length, 1);
     assert.equal(notifications[0].type, 'review');

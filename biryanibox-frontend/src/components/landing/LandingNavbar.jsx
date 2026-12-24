@@ -121,6 +121,10 @@ export default function LandingNavbar({ onScrollToSection, forceVisible = false,
             Menu
           </a>
           <span className="bb-nav-dot" aria-hidden="true">·</span>
+          <a href="#reviews" onClick={(e) => handleSection(e, 'reviews')}>
+            Reviews
+          </a>
+          <span className="bb-nav-dot" aria-hidden="true">·</span>
           <a href="#reservations" onClick={(e) => handleSection(e, 'reservations')}>
             Reservations
           </a>
@@ -228,6 +232,9 @@ export default function LandingNavbar({ onScrollToSection, forceVisible = false,
           </a>
           <a href="#menu" onClick={(e) => handleSection(e, 'menu')}>
             Menu
+          </a>
+          <a href="#reviews" onClick={(e) => handleSection(e, 'reviews')}>
+            Reviews
           </a>
           <a href="#reservations" onClick={(e) => handleSection(e, 'reservations')}>
             Reservations

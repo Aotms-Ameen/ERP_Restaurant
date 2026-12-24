@@ -2416,9 +2416,8 @@ router.patch('/:id/status', protect, authorize('delivery', 'manager', 'owner', '
           orderBooking.sendDeliveryOtpToCustomer({ order: fullOrder, delivery: updated })
             .catch((err) => console.error('[Deliveries] The delivery OTP WhatsApp was not sent:', err?.message || err));
         } else if (fullOrder && status === 'delivered') {
-          orderBooking.sendThankYouToCustomer({ order: fullOrder })
-            .catch((err) => console.error('[Deliveries] The delivery thank-you WhatsApp was not sent:', err?.message || err));
-          // Delivery completion: the one trigger for the review request.
+          // Delivery completion: one thank-you WhatsApp with the unique feedback
+          // link (replaces the separate delivery thank-you copy).
           reviewAutomation.triggerReviewRequest(fullOrder)
             .then((res) => {
               if (res && res.sent === false && !['already-sent', 'busy'].includes(res.reason)) {

@@ -271,6 +271,10 @@ router.post('/public/submit', rateLimit({ name: 'review-submit', windowMs: 15 * 
 
     const sentiment = rating >= 4 ? 'positive' : 'attention';
     const low = rating <= 3;
+    // 4–5★ feedback is safe to showcase on the landing page immediately;
+    // 1–3★ stays in the owner dashboard as an attention / follow-up item.
+    const autoPublish = rating >= 4;
+    const publishedAt = autoPublish ? new Date() : null;
     let data;
     let request = null;
     let orderNumber = null;
@@ -304,6 +308,9 @@ router.post('/public/submit', rateLimit({ name: 'review-submit', windowMs: 15 * 
         feedback_status: 'new',
         resolution_status: low ? 'open' : 'none',
         follow_up_required: low,
+        public_display: autoPublish,
+        approved_at: publishedAt,
+        approved_by: null,
       };
     } else {
       const customerName = cleanText(body.customer_name || body.name, 120);
@@ -324,6 +331,9 @@ router.post('/public/submit', rateLimit({ name: 'review-submit', windowMs: 15 * 
         feedback_status: 'new',
         resolution_status: low ? 'open' : 'none',
         follow_up_required: low,
+        public_display: autoPublish,
+        approved_at: publishedAt,
+        approved_by: null,
       };
     }
 

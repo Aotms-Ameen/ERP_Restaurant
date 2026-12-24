@@ -1,0 +1,154 @@
+/* =========================================================
+   TURNTABLE LANDING HERO — DESKTOP QUARTER-TABLE OVERRIDE
+   Loaded after `turntable.css`; overrides the earlier half-table
+   desktop block with the quarter-circle layout.
+   ========================================================= */
+
+/* ── DESKTOP QUARTER-TABLE HERO ──────────────────────────────────────────
+   The cream turntable's pivot sits on the bottom-right corner of the hero
+   (viewport right edge × bottom of the hero above the 36px ticker), so only
+   its upper-left 90° quarter is on screen — a quarter circle docked to the
+   right half of the hero, bleeding behind the navbar and the ticker. The
+   dish orbit is widened to 36% so plates ride inside the visible wedge;
+   dishes fade out as they sweep past the right edge (`-cos / 0.22` in JSX)
+   and the ticker hides the bottom cut. The wrapper's vertical margins are
+   trimmed so the hero stays exactly one viewport tall while the oversized
+   disc overflows below and to the right, clipped by
+   `.tw-root { overflow: hidden }`.
+   `D = min(200svh, 104vw)` keeps the quarter radius ≈ hero height or half
+   the viewport width, whichever is smaller. */
+@media (min-width: 861px) {
+  .tw-root {
+    --tw-pad-top: 78px;
+    --tw-pad-bottom: 46px;
+    --tw-content-h: calc(100svh - 36px - var(--tw-pad-top) - var(--tw-pad-bottom));
+  }
+
+  /* Left half: dish description fills the full left half of the hero,
+     right half: the quarter-circle turntable */
+  .tw-stage:not(.is-detail) {
+    grid-template-columns: minmax(0, 46%) minmax(0, 54%);
+  }
+
+  .tw-stage:not(.is-detail) .tw-info-col {
+    padding-right: clamp(24px, 4.5vw, 110px);
+  }
+
+  .tw-stage:not(.is-detail) .tw-info-col p.tw-desc {
+    max-width: 54ch;
+    font-size: 16px;
+  }
+
+  .tw-stage:not(.is-detail) .tw-mini-flavors,
+  .tw-stage:not(.is-detail) .tw-flavor-block,
+  .tw-stage:not(.is-detail) .tw-detail-notes {
+    max-width: 520px;
+  }
+
+  .tw-visual-col {
+    --tw-wheel-size: clamp(640px, min(200svh, 104vw), 3600px);
+    --tw-wheel-top: calc(100svh - var(--tw-wheel-size) / 2 - var(--tw-pad-top));
+    justify-content: flex-end;
+    min-height: 0;
+  }
+
+  .tw-wheel-wrapper {
+    flex-shrink: 0;
+    width: var(--tw-wheel-size);
+    margin-left: 0;
+    /* outer height == --tw-content-h, so the disc pivot lands exactly on the
+       bottom-right corner of the hero */
+    margin-top: var(--tw-wheel-top);
+    margin-bottom: calc(var(--tw-content-h) - var(--tw-wheel-size) - var(--tw-wheel-top));
+    margin-right: calc(-0.5 * var(--tw-wheel-size) - max(0px, (100vw - 1560px) / 2));
+  }
+
+  .tw-ambient-glow {
+    left: auto;
+    right: calc(-0.5 * var(--tw-wheel-size) - max(0px, (100vw - 1560px) / 2));
+    top: var(--tw-wheel-top);
+    width: var(--tw-wheel-size);
+    height: var(--tw-wheel-size);
+  }
+
+  /* Smaller plates so the 36% orbit sits well inside the quarter wedge */
+  .tw-plate-slot {
+    width: 11%;
+    margin-left: -5.5%;
+    margin-top: -5.5%;
+  }
+
+  /* Orbit guide ring matches the desktop plate orbit (36%) */
+  .tw-turntable-inner-ring {
+    inset: 14%;
+  }
+
+  /* The rotating engraved ring + centre ring were centred on the full disc;
+     on the quarter-table the centre lies on the bottom-right corner, off
+     screen, so they are dropped */
+  .tw-turntable-center-ring,
+  .tw-ring-svg {
+    display: none;
+  }
+
+  /* Medallion sits in the middle of the visible quarter (225° diagonal from
+     the corner), clear of both the orbit and the enlarged active plate */
+  .tw-center-crest {
+    left: 37.3%;
+    top: 37.3%;
+    width: 13%;
+    background: radial-gradient(circle at 40% 34%, #f3e9d5 0%, #e7d7ba 56%, #d5bd97 100%);
+    box-shadow:
+      inset 0 2px 10px rgba(255, 250, 240, 0.65),
+      inset 0 -8px 20px rgba(118, 86, 48, 0.2),
+      0 0 0 1px rgba(120, 88, 52, 0.16);
+  }
+}
+
+/* 861–1080px keeps the slightly deeper stage padding (82px + 50px) */
+@media (min-width: 861px) and (max-width: 1080px) {
+  .tw-root {
+    --tw-pad-top: 82px;
+    --tw-pad-bottom: 50px;
+  }
+}
+
+/* Short desktop viewports (e.g. 1366×768 laptops): tighten the copy spacing
+   so the hero still fits in exactly one viewport above the ticker */
+@media (min-width: 861px) and (max-height: 740px) {
+  .tw-root {
+    --tw-pad-top: 66px;
+    --tw-pad-bottom: 24px;
+  }
+
+  .tw-stage {
+    padding-top: 66px;
+    padding-bottom: 24px;
+  }
+
+  .tw-eyebrow-brand {
+    margin-bottom: 12px;
+  }
+
+  .bb-app .tw-root .tw-stage:not(.is-detail) h1.tw-headline {
+    font-size: clamp(44px, 5vw, 64px);
+    margin-bottom: 12px;
+  }
+
+  .tw-stage:not(.is-detail) .tw-info-col p.tw-desc {
+    margin-bottom: 14px;
+  }
+
+  .tw-mini-flavors {
+    padding: 8px 12px;
+    margin-bottom: 12px;
+  }
+
+  .tw-price-row {
+    margin-bottom: 12px;
+  }
+
+  .tw-carousel-controls {
+    margin-top: 12px;
+  }
+}

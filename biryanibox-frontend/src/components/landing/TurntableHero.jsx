@@ -69,19 +69,28 @@ function DishPlateItem({
   isActive,
   isHovered,
   ringColor,
+  quarterTable,
   onHoverStart,
   onHoverEnd,
   onSelect,
 }) {
   const baseDeg = (360 / count) * index;
   const rad = (baseDeg * Math.PI) / 180;
-  // Slightly tighter orbit radius so plates sit closer together around the larger table
-  const radiusPct = 31.5;
+  // On the desktop quarter-table the orbit is wider so plates sit well inside
+  // the visible wedge; mobile keeps the original tighter orbit.
+  const radiusPct = quarterTable ? 36 : 31.5;
   const left = `${50 + radiusPct * Math.cos(rad)}%`;
   const top = `${50 + radiusPct * Math.sin(rad)}%`;
 
   // Keep every dish photo AND its name tag upright as the table rotates rightward
   const counterRotate = useTransform(wheelAngle, (a) => -a);
+  // Quarter-table: the pivot sits on the hero's bottom-right corner, so only
+  // the upper-left quadrant (angles 180°–270°) is on screen. Dishes fade out as
+  // they drift past the right edge; the ticker hides the bottom cut.
+  const quarterVisibility = useTransform(wheelAngle, (a) => {
+    const cos = Math.cos(((baseDeg + a) * Math.PI) / 180);
+    return Math.min(1, Math.max(0, -cos / 0.22));
+  });
   const dishLabel = getShortDishLabel(dish.name);
 
   return (
@@ -91,6 +100,7 @@ function DishPlateItem({
         left,
         top,
         rotate: counterRotate,
+        opacity: quarterTable ? quarterVisibility : 1,
         '--plate-ring': ringColor,
       }}
       animate={{
@@ -177,9 +187,9 @@ export default function TurntableHero({ introComplete = true }) {
     return () => clearTimeout(timer);
   }, [introComplete, prefersReducedMotion]);
 
-  // Spotlight sits facing the left copy panel on desktop (180° = 9 o'clock)
-  // and at the top center on mobile (270° = 12 o'clock)
-  const spotlightDeg = isMobile ? 270 : 180;
+  // Spotlight sits in the middle of the visible wedge: the up-left diagonal
+  // (225°) on the desktop quarter-table and top centre (270°) on mobile
+  const spotlightDeg = isMobile ? 270 : 225;
 
   const wheelAngle = useMotionValue(spotlightDeg);
   const wheelRef = useRef(null);
@@ -711,11 +721,11 @@ export default function TurntableHero({ introComplete = true }) {
                 key="tw-wheel-view"
                 ref={wheelRef}
                 className="tw-wheel-wrapper"
-                initial={{ opacity: 0, scale: 0.72 }}
+                initial={{ opacity: 0, scale: 0.8 }}
                 animate={{
                   opacity: 1,
-                  scale: heroStage === 'center' && !isMobile ? 0.78 : 1,
-                  x: heroStage === 'center' && !isMobile ? '-24vw' : 0,
+                  scale: heroStage === 'center' && !isMobile ? 0.92 : 1,
+                  x: 0,
                 }}
                 exit={{ opacity: 0, scale: 1.14, x: 40 }}
                 transition={{ type: 'spring', stiffness: 105, damping: 20, mass: 1.05 }}
@@ -757,6 +767,7 @@ export default function TurntableHero({ introComplete = true }) {
                       isActive={idx === displayedIndex}
                       isHovered={idx === hoveredIndex}
                       ringColor={RING_COLORS[idx % RING_COLORS.length]}
+                      quarterTable={!isMobile}
                       onHoverStart={(i) => setHoveredIndex(i)}
                       onHoverEnd={() => setHoveredIndex(null)}
                       onSelect={handlePlateSelect}

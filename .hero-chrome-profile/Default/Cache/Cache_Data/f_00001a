@@ -1,0 +1,892 @@
+import { createHotContext as __vite__createHotContext } from "/@vite/client";import.meta.hot = __vite__createHotContext("/src/pages/PrivacyPolicy.jsx");const React = __vite__cjsImport0_react; const useEffect = __vite__cjsImport0_react["useEffect"];const _jsxDEV = __vite__cjsImport6_react_jsxDevRuntime["jsxDEV"];import __vite__cjsImport0_react from "/node_modules/.vite/deps/react.js?v=76405d22";
+import { useNavigate } from "/node_modules/.vite/deps/react-router-dom.js?v=76405d22";
+import { ArrowLeft, ShieldCheck } from "/node_modules/.vite/deps/lucide-react.js?v=76405d22";
+import LandingNavbar from "/src/components/landing/LandingNavbar.jsx";
+import LandingFooter from "/src/components/landing/LandingFooter.jsx";
+import "/src/styles/landing.css";
+var _jsxFileName = "C:/Users/saadiya mohammad/BiryaniBox/biryanibox-frontend/src/pages/PrivacyPolicy.jsx";
+import __vite__cjsImport6_react_jsxDevRuntime from "/node_modules/.vite/deps/react_jsx-dev-runtime.js?v=76405d22";
+var _s = $RefreshSig$(), _s2 = $RefreshSig$();
+const LAST_UPDATED = "December 16, 2026";
+const CONTACT_EMAIL = "ameen@aotms.com";
+const SECTIONS = [
+	{
+		id: "introduction",
+		title: "Introduction"
+	},
+	{
+		id: "who-we-are",
+		title: "Who we are"
+	},
+	{
+		id: "information-we-collect",
+		title: "Information we collect"
+	},
+	{
+		id: "how-we-use",
+		title: "How we use information"
+	},
+	{
+		id: "consent",
+		title: "Consent and legal bases"
+	},
+	{
+		id: "cookies",
+		title: "Cookies and local storage"
+	},
+	{
+		id: "sharing",
+		title: "Sharing and third-party services"
+	},
+	{
+		id: "payments",
+		title: "Payments"
+	},
+	{
+		id: "retention",
+		title: "Data retention"
+	},
+	{
+		id: "security",
+		title: "Data security"
+	},
+	{
+		id: "your-rights",
+		title: "Your privacy rights"
+	},
+	{
+		id: "children",
+		title: "Children's privacy"
+	},
+	{
+		id: "international",
+		title: "International data processing"
+	},
+	{
+		id: "changes",
+		title: "Changes to this policy"
+	},
+	{
+		id: "contact",
+		title: "Contact us"
+	}
+];
+function useLandingBodyClass() {
+	_s();
+	useEffect(() => {
+		document.documentElement.classList.add("bb-landing-body");
+		document.body.classList.add("bb-landing-body");
+		return () => {
+			document.documentElement.classList.remove("bb-landing-body");
+			document.body.classList.remove("bb-landing-body");
+		};
+	}, []);
+}
+_s(useLandingBodyClass, "OD7bBpZva5O2jO+Puf00hKivP7c=");
+function PolicySection({ id, number, title, children }) {
+	return /* @__PURE__ */ _jsxDEV("section", {
+		id,
+		className: "bb-legal-section",
+		children: [/* @__PURE__ */ _jsxDEV("h2", { children: [/* @__PURE__ */ _jsxDEV("span", {
+			className: "bb-legal-num",
+			children: String(number).padStart(2, "0")
+		}, void 0, false, {
+			fileName: _jsxFileName,
+			lineNumber: 44,
+			columnNumber: 9
+		}, this), title] }, void 0, true, {
+			fileName: _jsxFileName,
+			lineNumber: 43,
+			columnNumber: 7
+		}, this), /* @__PURE__ */ _jsxDEV("div", {
+			className: "bb-legal-section-body",
+			children
+		}, void 0, false, {
+			fileName: _jsxFileName,
+			lineNumber: 47,
+			columnNumber: 7
+		}, this)]
+	}, void 0, true, {
+		fileName: _jsxFileName,
+		lineNumber: 42,
+		columnNumber: 5
+	}, this);
+}
+_c = PolicySection;
+function PolicyList({ items }) {
+	return /* @__PURE__ */ _jsxDEV("ul", {
+		className: "bb-legal-list",
+		children: items.map((item) => /* @__PURE__ */ _jsxDEV("li", { children: item }, item, false, {
+			fileName: _jsxFileName,
+			lineNumber: 56,
+			columnNumber: 9
+		}, this))
+	}, void 0, false, {
+		fileName: _jsxFileName,
+		lineNumber: 54,
+		columnNumber: 5
+	}, this);
+}
+_c2 = PolicyList;
+export default function PrivacyPolicy() {
+	_s2();
+	useLandingBodyClass();
+	const navigate = useNavigate();
+	// The navbar and footer link to landing sections (#menu, #craft, …). From
+	// this route those elements do not exist, so hand the target back to Home,
+	// which scrolls to it once mounted.
+	const scrollToSection = (sectionId) => {
+		if (sectionId === "top") {
+			window.scrollTo({
+				top: 0,
+				behavior: "smooth"
+			});
+			return;
+		}
+		navigate("/", { state: { scrollTo: sectionId } });
+	};
+	return /* @__PURE__ */ _jsxDEV("div", {
+		className: "bb-app bb-legal-page",
+		children: [
+			/* @__PURE__ */ _jsxDEV(LandingNavbar, {
+				forceVisible: true,
+				onScrollToSection: scrollToSection
+			}, void 0, false, {
+				fileName: _jsxFileName,
+				lineNumber: 79,
+				columnNumber: 7
+			}, this),
+			/* @__PURE__ */ _jsxDEV("main", {
+				className: "bb-legal",
+				children: /* @__PURE__ */ _jsxDEV("div", {
+					className: "bb-container",
+					children: [/* @__PURE__ */ _jsxDEV("header", {
+						className: "bb-legal-hero",
+						children: [
+							/* @__PURE__ */ _jsxDEV("span", {
+								className: "bb-eyebrow",
+								children: "LEGAL · PRIVACY"
+							}, void 0, false, {
+								fileName: _jsxFileName,
+								lineNumber: 84,
+								columnNumber: 13
+							}, this),
+							/* @__PURE__ */ _jsxDEV("h1", {
+								className: "bb-legal-title",
+								children: ["Privacy", /* @__PURE__ */ _jsxDEV("span", {
+									className: "bb-serif-italic",
+									children: " Policy."
+								}, void 0, false, {
+									fileName: _jsxFileName,
+									lineNumber: 87,
+									columnNumber: 15
+								}, this)]
+							}, void 0, true, {
+								fileName: _jsxFileName,
+								lineNumber: 85,
+								columnNumber: 13
+							}, this),
+							/* @__PURE__ */ _jsxDEV("p", {
+								className: "bb-section-lead",
+								children: "How AOTMS ERP collects, uses, stores and protects your personal information when you visit our website, order at a table, get a delivery, book an event or message us on WhatsApp."
+							}, void 0, false, {
+								fileName: _jsxFileName,
+								lineNumber: 89,
+								columnNumber: 13
+							}, this),
+							/* @__PURE__ */ _jsxDEV("div", {
+								className: "bb-legal-meta",
+								children: [
+									/* @__PURE__ */ _jsxDEV("span", { children: ["Last updated: ", LAST_UPDATED] }, void 0, true, {
+										fileName: _jsxFileName,
+										lineNumber: 95,
+										columnNumber: 15
+									}, this),
+									/* @__PURE__ */ _jsxDEV("span", {
+										className: "bb-legal-meta-dot",
+										"aria-hidden": "true",
+										children: "·"
+									}, void 0, false, {
+										fileName: _jsxFileName,
+										lineNumber: 96,
+										columnNumber: 15
+									}, this),
+									/* @__PURE__ */ _jsxDEV("span", { children: "Applies to www.biryani-box.com and the AOTMS ERP ordering services" }, void 0, false, {
+										fileName: _jsxFileName,
+										lineNumber: 97,
+										columnNumber: 15
+									}, this)
+								]
+							}, void 0, true, {
+								fileName: _jsxFileName,
+								lineNumber: 94,
+								columnNumber: 13
+							}, this),
+							/* @__PURE__ */ _jsxDEV("button", {
+								type: "button",
+								className: "bb-btn-secondary bb-legal-back",
+								onClick: () => navigate("/"),
+								children: [/* @__PURE__ */ _jsxDEV(ArrowLeft, {
+									size: 15,
+									strokeWidth: 1.75
+								}, void 0, false, {
+									fileName: _jsxFileName,
+									lineNumber: 100,
+									columnNumber: 15
+								}, this), /* @__PURE__ */ _jsxDEV("span", { children: "Back to home" }, void 0, false, {
+									fileName: _jsxFileName,
+									lineNumber: 101,
+									columnNumber: 15
+								}, this)]
+							}, void 0, true, {
+								fileName: _jsxFileName,
+								lineNumber: 99,
+								columnNumber: 13
+							}, this)
+						]
+					}, void 0, true, {
+						fileName: _jsxFileName,
+						lineNumber: 83,
+						columnNumber: 11
+					}, this), /* @__PURE__ */ _jsxDEV("div", {
+						className: "bb-legal-layout",
+						children: [/* @__PURE__ */ _jsxDEV("aside", {
+							className: "bb-legal-toc",
+							"aria-label": "On this page",
+							children: [
+								/* @__PURE__ */ _jsxDEV("span", {
+									className: "bb-legal-toc-title",
+									children: "On this page"
+								}, void 0, false, {
+									fileName: _jsxFileName,
+									lineNumber: 107,
+									columnNumber: 15
+								}, this),
+								/* @__PURE__ */ _jsxDEV("nav", { children: SECTIONS.map((s) => /* @__PURE__ */ _jsxDEV("a", {
+									href: `#${s.id}`,
+									children: s.title
+								}, s.id, false, {
+									fileName: _jsxFileName,
+									lineNumber: 110,
+									columnNumber: 19
+								}, this)) }, void 0, false, {
+									fileName: _jsxFileName,
+									lineNumber: 108,
+									columnNumber: 15
+								}, this),
+								/* @__PURE__ */ _jsxDEV("div", {
+									className: "bb-legal-toc-note",
+									children: [/* @__PURE__ */ _jsxDEV(ShieldCheck, {
+										size: 15,
+										strokeWidth: 1.75
+									}, void 0, false, {
+										fileName: _jsxFileName,
+										lineNumber: 116,
+										columnNumber: 17
+									}, this), /* @__PURE__ */ _jsxDEV("span", { children: "We never sell your personal information." }, void 0, false, {
+										fileName: _jsxFileName,
+										lineNumber: 117,
+										columnNumber: 17
+									}, this)]
+								}, void 0, true, {
+									fileName: _jsxFileName,
+									lineNumber: 115,
+									columnNumber: 15
+								}, this)
+							]
+						}, void 0, true, {
+							fileName: _jsxFileName,
+							lineNumber: 106,
+							columnNumber: 13
+						}, this), /* @__PURE__ */ _jsxDEV("article", {
+							className: "bb-legal-content",
+							children: [
+								/* @__PURE__ */ _jsxDEV(PolicySection, {
+									id: "introduction",
+									number: 1,
+									title: "Introduction",
+									children: [/* @__PURE__ */ _jsxDEV("p", { children: "AOTMS ERP (“AOTMS ERP”, “we”, “our” or “us”) respects your privacy and is committed to handling personal information responsibly. This Privacy Policy explains what we collect, why we collect it, who we share it with and the choices you have when you use our website, table-QR ordering, reservations, catering, gift cards, deliveries, loyalty programme and WhatsApp communications." }, void 0, false, {
+										fileName: _jsxFileName,
+										lineNumber: 123,
+										columnNumber: 17
+									}, this), /* @__PURE__ */ _jsxDEV("p", { children: "By using our services you agree to the practices described in this policy. If you do not agree, please do not use the services or provide us with personal information." }, void 0, false, {
+										fileName: _jsxFileName,
+										lineNumber: 130,
+										columnNumber: 17
+									}, this)]
+								}, void 0, true, {
+									fileName: _jsxFileName,
+									lineNumber: 122,
+									columnNumber: 15
+								}, this),
+								/* @__PURE__ */ _jsxDEV(PolicySection, {
+									id: "who-we-are",
+									number: 2,
+									title: "Who we are",
+									children: [/* @__PURE__ */ _jsxDEV("p", { children: "AOTMS ERP — A South Indian Authentic Kitchen, with our flagship kitchen at 2nd Floor, Pothuri Towers, Opposite DV Manor, MG Road, Vijayawada, Andhra Pradesh 520010, India." }, void 0, false, {
+										fileName: _jsxFileName,
+										lineNumber: 138,
+										columnNumber: 17
+									}, this), /* @__PURE__ */ _jsxDEV("p", { children: [
+										"For privacy questions or requests, contact us at",
+										" ",
+										/* @__PURE__ */ _jsxDEV("a", {
+											className: "bb-legal-link",
+											href: `mailto:${CONTACT_EMAIL}`,
+											children: CONTACT_EMAIL
+										}, void 0, false, {
+											fileName: _jsxFileName,
+											lineNumber: 144,
+											columnNumber: 19
+										}, this),
+										" ",
+										"or on +91 80199 52233."
+									] }, void 0, true, {
+										fileName: _jsxFileName,
+										lineNumber: 142,
+										columnNumber: 17
+									}, this)]
+								}, void 0, true, {
+									fileName: _jsxFileName,
+									lineNumber: 137,
+									columnNumber: 15
+								}, this),
+								/* @__PURE__ */ _jsxDEV(PolicySection, {
+									id: "information-we-collect",
+									number: 3,
+									title: "Information we collect",
+									children: [
+										/* @__PURE__ */ _jsxDEV("p", { children: "Depending on how you interact with us, we may collect the following:" }, void 0, false, {
+											fileName: _jsxFileName,
+											lineNumber: 150,
+											columnNumber: 17
+										}, this),
+										/* @__PURE__ */ _jsxDEV("h3", { children: "Account and sign-in information" }, void 0, false, {
+											fileName: _jsxFileName,
+											lineNumber: 152,
+											columnNumber: 17
+										}, this),
+										/* @__PURE__ */ _jsxDEV(PolicyList, { items: [
+											"Name, email address and mobile number.",
+											"Password — stored only as a secure hash, never in plain text.",
+											"If you sign in with Google: your verified email address, name and profile picture supplied by Google.",
+											"One-time verification codes (OTPs) and password-reset tokens, which expire after use.",
+											"Account role, verification status and preferences you save on your profile."
+										] }, void 0, false, {
+											fileName: _jsxFileName,
+											lineNumber: 153,
+											columnNumber: 17
+										}, this),
+										/* @__PURE__ */ _jsxDEV("h3", { children: "Orders, payments and loyalty" }, void 0, false, {
+											fileName: _jsxFileName,
+											lineNumber: 163,
+											columnNumber: 17
+										}, this),
+										/* @__PURE__ */ _jsxDEV(PolicyList, { items: [
+											"Items ordered, quantities, amounts, order type (dine-in, takeaway/pickup or delivery), table number and spice preference.",
+											"Special instructions or dietary requests you type at checkout.",
+											"Contact details you provide for an order — name, phone number and email address (including guest orders placed at a table without an account).",
+											"Order status and preparation timestamps, ratings and feedback on orders.",
+											"Loyalty points, reward coupons, order count and total amount spent.",
+											"Online payment records: the payment reference, amount, currency, status, method (card, UPI, netbanking or wallet) and verification signature. Full card and UPI credentials are handled by our payment gateway and are never stored by us."
+										] }, void 0, false, {
+											fileName: _jsxFileName,
+											lineNumber: 164,
+											columnNumber: 17
+										}, this),
+										/* @__PURE__ */ _jsxDEV("h3", { children: "Delivery information" }, void 0, false, {
+											fileName: _jsxFileName,
+											lineNumber: 175,
+											columnNumber: 17
+										}, this),
+										/* @__PURE__ */ _jsxDEV(PolicyList, { items: [
+											"Saved addresses: label, street address, city, state, pincode and address type.",
+											"Delivery contact name, email, phone, delivery address, delivery notes and “knock the bell” preference.",
+											"For active deliveries only: rider location coordinates (latitude and longitude) and timestamps, used to track your order and dispatch deliveries."
+										] }, void 0, false, {
+											fileName: _jsxFileName,
+											lineNumber: 176,
+											columnNumber: 17
+										}, this),
+										/* @__PURE__ */ _jsxDEV("h3", { children: "Reservations, catering and enquiries" }, void 0, false, {
+											fileName: _jsxFileName,
+											lineNumber: 184,
+											columnNumber: 17
+										}, this),
+										/* @__PURE__ */ _jsxDEV(PolicyList, { items: [
+											"Reservations: name, email, phone number, date, time, number of guests and notes.",
+											"Catering requests: name, email, phone, event type, event date, guest count, venue, menu selection and notes.",
+											"Contact or concierge enquiries: name, email, preferred date, guest count and message."
+										] }, void 0, false, {
+											fileName: _jsxFileName,
+											lineNumber: 185,
+											columnNumber: 17
+										}, this),
+										/* @__PURE__ */ _jsxDEV("h3", { children: "Gift cards" }, void 0, false, {
+											fileName: _jsxFileName,
+											lineNumber: 193,
+											columnNumber: 17
+										}, this),
+										/* @__PURE__ */ _jsxDEV(PolicyList, { items: ["Sender and recipient names and email addresses.", "Gift card code, denomination, balance, delivery method and redemption history."] }, void 0, false, {
+											fileName: _jsxFileName,
+											lineNumber: 194,
+											columnNumber: 17
+										}, this),
+										/* @__PURE__ */ _jsxDEV("h3", { children: "Reviews, ratings and feedback" }, void 0, false, {
+											fileName: _jsxFileName,
+											lineNumber: 201,
+											columnNumber: 17
+										}, this),
+										/* @__PURE__ */ _jsxDEV(PolicyList, { items: ["Star rating, review text, display name and the dish or order being reviewed.", "Feedback name, email, mobile number, category, message and any replies exchanged with you."] }, void 0, false, {
+											fileName: _jsxFileName,
+											lineNumber: 202,
+											columnNumber: 17
+										}, this),
+										/* @__PURE__ */ _jsxDEV("h3", { children: "WhatsApp and messaging" }, void 0, false, {
+											fileName: _jsxFileName,
+											lineNumber: 209,
+											columnNumber: 17
+										}, this),
+										/* @__PURE__ */ _jsxDEV(PolicyList, { items: [
+											"Your WhatsApp phone number, name and email address.",
+											"Conversation history with our team, including message content, timestamps, delivery and read status, and reactions.",
+											"Attachments you send us on WhatsApp (such as images, documents or videos), which are stored in a private bucket and served only through short-lived links to authorised staff.",
+											"Order confirmations, booking notes, message templates and campaign delivery records.",
+											"Customer lists with contact details and tags that our team imports to send service updates or, where you have opted in, marketing messages."
+										] }, void 0, false, {
+											fileName: _jsxFileName,
+											lineNumber: 210,
+											columnNumber: 17
+										}, this),
+										/* @__PURE__ */ _jsxDEV("h3", { children: "AI assistant" }, void 0, false, {
+											fileName: _jsxFileName,
+											lineNumber: 220,
+											columnNumber: 17
+										}, this),
+										/* @__PURE__ */ _jsxDEV(PolicyList, { items: ["Questions and messages sent to our automated WhatsApp assistant, along with the replies generated and the sources they referenced.", "Knowledge material our team uploads so the assistant can answer accurately (such as menus, price lists and policies)."] }, void 0, false, {
+											fileName: _jsxFileName,
+											lineNumber: 221,
+											columnNumber: 17
+										}, this),
+										/* @__PURE__ */ _jsxDEV("h3", { children: "Staff and team information" }, void 0, false, {
+											fileName: _jsxFileName,
+											lineNumber: 228,
+											columnNumber: 17
+										}, this),
+										/* @__PURE__ */ _jsxDEV(PolicyList, { items: ["For staff and delivery partners: personal details such as date of birth, gender, address, emergency contact, identity proof type and number, bank account and IFSC code, and salary, where required for employment administration.", "Shift check-in/check-out records, attendance, leave requests and reasons, and delivery/vehicle details."] }, void 0, false, {
+											fileName: _jsxFileName,
+											lineNumber: 229,
+											columnNumber: 17
+										}, this),
+										/* @__PURE__ */ _jsxDEV("h3", { children: "Technical and device information" }, void 0, false, {
+											fileName: _jsxFileName,
+											lineNumber: 236,
+											columnNumber: 17
+										}, this),
+										/* @__PURE__ */ _jsxDEV(PolicyList, { items: ["Request and security logs such as IP address, browser type and basic usage information needed to operate and protect the service.", "Information you choose to save in your browser, such as your sign-in session, cart, order preferences and recently used contact details."] }, void 0, false, {
+											fileName: _jsxFileName,
+											lineNumber: 237,
+											columnNumber: 17
+										}, this)
+									]
+								}, void 0, true, {
+									fileName: _jsxFileName,
+									lineNumber: 149,
+									columnNumber: 15
+								}, this),
+								/* @__PURE__ */ _jsxDEV(PolicySection, {
+									id: "how-we-use",
+									number: 4,
+									title: "How we use information",
+									children: [/* @__PURE__ */ _jsxDEV("p", { children: "We use personal information to:" }, void 0, false, {
+										fileName: _jsxFileName,
+										lineNumber: 246,
+										columnNumber: 17
+									}, this), /* @__PURE__ */ _jsxDEV(PolicyList, { items: [
+										"Create and manage your account and verify your email or mobile number.",
+										"Prepare, process and serve your dine-in, takeaway, pickup and delivery orders.",
+										"Calculate delivery fees and distances, assign riders and let you track your delivery.",
+										"Process online payments, prevent fraud and reconcile refunds and disputes.",
+										"Manage table reservations and catering bookings, including reminders before the event.",
+										"Issue, deliver and redeem gift cards, and administer loyalty points and reward coupons.",
+										"Respond to contact enquiries, complaints, reviews and feedback, including replying to feedback by email.",
+										"Send transactional emails and messages — OTPs, password resets, order confirmations, invoices, gift card emails and event reminders.",
+										"Operate our WhatsApp shared inbox, chat bots, templates, campaigns and AI-assisted replies so we can answer customers promptly.",
+										"Run our internal staff tools — kitchen display, shift management, inventory and sales reporting.",
+										"Maintain the security and integrity of our services, investigate misuse and meet legal obligations."
+									] }, void 0, false, {
+										fileName: _jsxFileName,
+										lineNumber: 247,
+										columnNumber: 17
+									}, this)]
+								}, void 0, true, {
+									fileName: _jsxFileName,
+									lineNumber: 245,
+									columnNumber: 15
+								}, this),
+								/* @__PURE__ */ _jsxDEV(PolicySection, {
+									id: "consent",
+									number: 5,
+									title: "Consent and legal bases",
+									children: [/* @__PURE__ */ _jsxDEV("p", { children: "We process personal information on the basis of your consent, to perform a contract with you (for example, to fulfil an order), to comply with legal obligations, and for other purposes permitted under applicable law, including the Digital Personal Data Protection Act, 2023 (India)." }, void 0, false, {
+										fileName: _jsxFileName,
+										lineNumber: 265,
+										columnNumber: 17
+									}, this), /* @__PURE__ */ _jsxDEV("p", { children: [
+										"We send promotional messages on WhatsApp or email only where you have opted in or otherwise as permitted by law. You can opt out of marketing communications at any time by telling us on WhatsApp, using any opt-out option in the message, or emailing",
+										" ",
+										/* @__PURE__ */ _jsxDEV("a", {
+											className: "bb-legal-link",
+											href: `mailto:${CONTACT_EMAIL}`,
+											children: CONTACT_EMAIL
+										}, void 0, false, {
+											fileName: _jsxFileName,
+											lineNumber: 276,
+											columnNumber: 19
+										}, this),
+										". Opting out of marketing does not stop transactional messages about your orders, payments, reservations or deliveries."
+									] }, void 0, true, {
+										fileName: _jsxFileName,
+										lineNumber: 271,
+										columnNumber: 17
+									}, this)]
+								}, void 0, true, {
+									fileName: _jsxFileName,
+									lineNumber: 264,
+									columnNumber: 15
+								}, this),
+								/* @__PURE__ */ _jsxDEV(PolicySection, {
+									id: "cookies",
+									number: 6,
+									title: "Cookies and local storage",
+									children: [/* @__PURE__ */ _jsxDEV("p", { children: "We do not run third-party advertising trackers on this website. We use browser local storage to keep you signed in, remember your cart, order type and table selection, and pre-fill your contact details on your next order. Clearing your browser storage will remove these settings and sign you out." }, void 0, false, {
+										fileName: _jsxFileName,
+										lineNumber: 283,
+										columnNumber: 17
+									}, this), /* @__PURE__ */ _jsxDEV("p", { children: "Some features load resources from third-party providers — for example Google Fonts, Leaflet map tiles, Google Sign-In and the Razorpay checkout. These providers receive standard technical information such as your IP address and browser details when their resources load, and operate under their own privacy policies." }, void 0, false, {
+										fileName: _jsxFileName,
+										lineNumber: 289,
+										columnNumber: 17
+									}, this)]
+								}, void 0, true, {
+									fileName: _jsxFileName,
+									lineNumber: 282,
+									columnNumber: 15
+								}, this),
+								/* @__PURE__ */ _jsxDEV(PolicySection, {
+									id: "sharing",
+									number: 7,
+									title: "Sharing and third-party services",
+									children: [
+										/* @__PURE__ */ _jsxDEV("p", { children: "We do not sell your personal information. We share it only with service providers who help us run AOTMS ERP, and only as needed for the services they provide:" }, void 0, false, {
+											fileName: _jsxFileName,
+											lineNumber: 299,
+											columnNumber: 17
+										}, this),
+										/* @__PURE__ */ _jsxDEV(PolicyList, { items: [
+											"Supabase — hosted PostgreSQL database and file storage for menu images, WhatsApp attachments and assistant documents.",
+											"Render and Vercel — cloud hosting for our API and website; Cloudflare — network and edge delivery.",
+											"Razorpay — payment processing for online payments. Razorpay receives the payment details you enter on its checkout and shares the payment status with us.",
+											"Resend and Gmail/SMTP email providers — delivery of OTPs, password resets, order confirmations, gift cards, reminders and feedback replies.",
+											"Google — Google Sign-In for authentication, Google Maps distance calculation for delivery fees where enabled, and Google Fonts.",
+											"Meta WhatsApp Business Platform (WhatsApp Cloud API) — sending and receiving WhatsApp messages, templates and delivery receipts.",
+											"OpenAI or OpenRouter — if the WhatsApp AI assistant is enabled, customer messages and relevant knowledge material may be processed by the configured AI provider to generate a reply.",
+											"Leaflet / OpenStreetMap — map tiles and geocoding shown in delivery and address screens."
+										] }, void 0, false, {
+											fileName: _jsxFileName,
+											lineNumber: 303,
+											columnNumber: 17
+										}, this),
+										/* @__PURE__ */ _jsxDEV("p", { children: "We may also disclose information if required by law, court order or a lawful request from authorities, or to protect the rights, safety and security of AOTMS ERP, our customers and our staff. Our service providers are permitted to process information only to provide their services to us." }, void 0, false, {
+											fileName: _jsxFileName,
+											lineNumber: 315,
+											columnNumber: 17
+										}, this)
+									]
+								}, void 0, true, {
+									fileName: _jsxFileName,
+									lineNumber: 298,
+									columnNumber: 15
+								}, this),
+								/* @__PURE__ */ _jsxDEV(PolicySection, {
+									id: "payments",
+									number: 8,
+									title: "Payments",
+									children: /* @__PURE__ */ _jsxDEV("p", { children: "Online payments are processed by Razorpay, a PCI-DSS compliant payment gateway. When you choose to pay online you complete the payment on Razorpay’s checkout; we receive only confirmation details needed to verify and record the payment against your order. Cash payments are recorded against your order by our staff." }, void 0, false, {
+										fileName: _jsxFileName,
+										lineNumber: 324,
+										columnNumber: 17
+									}, this)
+								}, void 0, false, {
+									fileName: _jsxFileName,
+									lineNumber: 323,
+									columnNumber: 15
+								}, this),
+								/* @__PURE__ */ _jsxDEV(PolicySection, {
+									id: "retention",
+									number: 9,
+									title: "Data retention",
+									children: [/* @__PURE__ */ _jsxDEV("p", { children: "We keep personal information only for as long as needed for the purposes described in this policy. Order, payment and invoice records are retained for the period required by applicable tax and accounting laws. Account, loyalty and feedback data are kept while your account is active or until you ask us to delete them." }, void 0, false, {
+										fileName: _jsxFileName,
+										lineNumber: 333,
+										columnNumber: 17
+									}, this), /* @__PURE__ */ _jsxDEV("p", { children: "WhatsApp conversations and attachments are kept while they are needed to serve you and our team, and can be removed on request. Backup and security records may persist for a limited period before they are overwritten or deleted." }, void 0, false, {
+										fileName: _jsxFileName,
+										lineNumber: 339,
+										columnNumber: 17
+									}, this)]
+								}, void 0, true, {
+									fileName: _jsxFileName,
+									lineNumber: 332,
+									columnNumber: 15
+								}, this),
+								/* @__PURE__ */ _jsxDEV(PolicySection, {
+									id: "security",
+									number: 10,
+									title: "Data security",
+									children: [/* @__PURE__ */ _jsxDEV("p", { children: "We use reasonable technical and organisational safeguards designed to protect your information, including HTTPS/TLS encryption in transit, hashed passwords, signed session tokens, role-based access controls for staff, encrypted storage of WhatsApp credentials, and a private storage bucket for customer attachments served only through short-lived links to authorised staff." }, void 0, false, {
+										fileName: _jsxFileName,
+										lineNumber: 347,
+										columnNumber: 17
+									}, this), /* @__PURE__ */ _jsxDEV("p", { children: "No method of transmission or storage over the internet is completely secure, so we cannot guarantee absolute security. Please keep your account password and device secure and tell us promptly if you suspect unauthorised access." }, void 0, false, {
+										fileName: _jsxFileName,
+										lineNumber: 354,
+										columnNumber: 17
+									}, this)]
+								}, void 0, true, {
+									fileName: _jsxFileName,
+									lineNumber: 346,
+									columnNumber: 15
+								}, this),
+								/* @__PURE__ */ _jsxDEV(PolicySection, {
+									id: "your-rights",
+									number: 11,
+									title: "Your privacy rights",
+									children: [
+										/* @__PURE__ */ _jsxDEV("p", { children: "Subject to applicable law, you may:" }, void 0, false, {
+											fileName: _jsxFileName,
+											lineNumber: 362,
+											columnNumber: 17
+										}, this),
+										/* @__PURE__ */ _jsxDEV(PolicyList, { items: [
+											"Request access to the personal information we hold about you.",
+											"Request correction of personal information that is inaccurate or incomplete.",
+											"Request deletion of your personal information, including your account.",
+											"Withdraw consent to marketing communications or to processing based on consent.",
+											"Raise a question or complaint about how we handle your information."
+										] }, void 0, false, {
+											fileName: _jsxFileName,
+											lineNumber: 363,
+											columnNumber: 17
+										}, this),
+										/* @__PURE__ */ _jsxDEV("p", { children: [
+											"To exercise these rights, email us at",
+											" ",
+											/* @__PURE__ */ _jsxDEV("a", {
+												className: "bb-legal-link",
+												href: `mailto:${CONTACT_EMAIL}`,
+												children: CONTACT_EMAIL
+											}, void 0, false, {
+												fileName: _jsxFileName,
+												lineNumber: 374,
+												columnNumber: 19
+											}, this),
+											" or contact our team on WhatsApp or at +91 80199 52233. Please include enough information for us to identify your account or orders. We may need to verify your identity before acting on a request, and we will respond within a reasonable time as required by applicable law. Some records may need to be retained for legal, tax or accounting reasons."
+										] }, void 0, true, {
+											fileName: _jsxFileName,
+											lineNumber: 372,
+											columnNumber: 17
+										}, this)
+									]
+								}, void 0, true, {
+									fileName: _jsxFileName,
+									lineNumber: 361,
+									columnNumber: 15
+								}, this),
+								/* @__PURE__ */ _jsxDEV(PolicySection, {
+									id: "children",
+									number: 12,
+									title: "Children's privacy",
+									children: /* @__PURE__ */ _jsxDEV("p", { children: "AOTMS ERP is a restaurant service not directed at children. We do not knowingly collect personal information from children under 18 without the involvement of a parent or guardian. If you believe a child has provided us personal information, contact us and we will take appropriate steps to remove it." }, void 0, false, {
+										fileName: _jsxFileName,
+										lineNumber: 384,
+										columnNumber: 17
+									}, this)
+								}, void 0, false, {
+									fileName: _jsxFileName,
+									lineNumber: 383,
+									columnNumber: 15
+								}, this),
+								/* @__PURE__ */ _jsxDEV(PolicySection, {
+									id: "international",
+									number: 13,
+									title: "International data processing",
+									children: /* @__PURE__ */ _jsxDEV("p", { children: "Some of our hosting, payment, messaging and AI service providers may process information in countries other than India. Where information is transferred across borders, we take steps designed to ensure it is handled in accordance with this policy and applicable data protection laws." }, void 0, false, {
+										fileName: _jsxFileName,
+										lineNumber: 393,
+										columnNumber: 17
+									}, this)
+								}, void 0, false, {
+									fileName: _jsxFileName,
+									lineNumber: 392,
+									columnNumber: 15
+								}, this),
+								/* @__PURE__ */ _jsxDEV(PolicySection, {
+									id: "changes",
+									number: 14,
+									title: "Changes to this policy",
+									children: /* @__PURE__ */ _jsxDEV("p", { children: "We may update this Privacy Policy as our services, technology or legal obligations change. The revised policy will be published on this page with an updated “Last updated” date. If a change is significant, we will make reasonable efforts to bring it to your attention." }, void 0, false, {
+										fileName: _jsxFileName,
+										lineNumber: 402,
+										columnNumber: 17
+									}, this)
+								}, void 0, false, {
+									fileName: _jsxFileName,
+									lineNumber: 401,
+									columnNumber: 15
+								}, this),
+								/* @__PURE__ */ _jsxDEV(PolicySection, {
+									id: "contact",
+									number: 15,
+									title: "Contact us",
+									children: [/* @__PURE__ */ _jsxDEV("p", { children: "For questions, privacy requests or complaints, reach out to:" }, void 0, false, {
+										fileName: _jsxFileName,
+										lineNumber: 411,
+										columnNumber: 17
+									}, this), /* @__PURE__ */ _jsxDEV("address", {
+										className: "bb-legal-address",
+										children: [
+											/* @__PURE__ */ _jsxDEV("strong", { children: "AOTMS ERP — A South Indian Authentic Kitchen" }, void 0, false, {
+												fileName: _jsxFileName,
+												lineNumber: 413,
+												columnNumber: 19
+											}, this),
+											/* @__PURE__ */ _jsxDEV("br", {}, void 0, false, {
+												fileName: _jsxFileName,
+												lineNumber: 414,
+												columnNumber: 19
+											}, this),
+											"2nd Floor, Pothuri Towers, Opposite DV Manor, MG Road, Vijayawada, Andhra Pradesh 520010, India",
+											/* @__PURE__ */ _jsxDEV("br", {}, void 0, false, {
+												fileName: _jsxFileName,
+												lineNumber: 416,
+												columnNumber: 19
+											}, this),
+											"Email: ",
+											/* @__PURE__ */ _jsxDEV("a", {
+												className: "bb-legal-link",
+												href: `mailto:${CONTACT_EMAIL}`,
+												children: CONTACT_EMAIL
+											}, void 0, false, {
+												fileName: _jsxFileName,
+												lineNumber: 417,
+												columnNumber: 26
+											}, this),
+											/* @__PURE__ */ _jsxDEV("br", {}, void 0, false, {
+												fileName: _jsxFileName,
+												lineNumber: 418,
+												columnNumber: 19
+											}, this),
+											"Phone: ",
+											/* @__PURE__ */ _jsxDEV("a", {
+												className: "bb-legal-link",
+												href: "tel:+918019952233",
+												children: "+91 80199 52233"
+											}, void 0, false, {
+												fileName: _jsxFileName,
+												lineNumber: 419,
+												columnNumber: 26
+											}, this),
+											/* @__PURE__ */ _jsxDEV("br", {}, void 0, false, {
+												fileName: _jsxFileName,
+												lineNumber: 420,
+												columnNumber: 19
+											}, this),
+											"Website: ",
+											/* @__PURE__ */ _jsxDEV("a", {
+												className: "bb-legal-link",
+												href: "https://www.biryani-box.com",
+												target: "_blank",
+												rel: "noopener noreferrer",
+												children: "www.biryani-box.com"
+											}, void 0, false, {
+												fileName: _jsxFileName,
+												lineNumber: 421,
+												columnNumber: 28
+											}, this)
+										]
+									}, void 0, true, {
+										fileName: _jsxFileName,
+										lineNumber: 412,
+										columnNumber: 17
+									}, this)]
+								}, void 0, true, {
+									fileName: _jsxFileName,
+									lineNumber: 410,
+									columnNumber: 15
+								}, this)
+							]
+						}, void 0, true, {
+							fileName: _jsxFileName,
+							lineNumber: 121,
+							columnNumber: 13
+						}, this)]
+					}, void 0, true, {
+						fileName: _jsxFileName,
+						lineNumber: 105,
+						columnNumber: 11
+					}, this)]
+				}, void 0, true, {
+					fileName: _jsxFileName,
+					lineNumber: 82,
+					columnNumber: 9
+				}, this)
+			}, void 0, false, {
+				fileName: _jsxFileName,
+				lineNumber: 81,
+				columnNumber: 7
+			}, this),
+			/* @__PURE__ */ _jsxDEV(LandingFooter, { onScrollToSection: scrollToSection }, void 0, false, {
+				fileName: _jsxFileName,
+				lineNumber: 429,
+				columnNumber: 7
+			}, this)
+		]
+	}, void 0, true, {
+		fileName: _jsxFileName,
+		lineNumber: 78,
+		columnNumber: 5
+	}, this);
+}
+_s2(PrivacyPolicy, "B37KCEJrcX8WcjMUy6OARUP1XV4=", false, function() {
+	return [useLandingBodyClass, useNavigate];
+});
+_c3 = PrivacyPolicy;
+var _c, _c2, _c3;
+$RefreshReg$(_c, "PolicySection");
+$RefreshReg$(_c2, "PolicyList");
+$RefreshReg$(_c3, "PrivacyPolicy");
+import * as RefreshRuntime from "/@react-refresh";
+const inWebWorker = typeof WorkerGlobalScope !== 'undefined' && self instanceof WorkerGlobalScope;
+import * as __vite_react_currentExports from "/src/pages/PrivacyPolicy.jsx";
+if (import.meta.hot && !inWebWorker) {
+  if (!window.$RefreshReg$) {
+    throw new Error(
+      "@vitejs/plugin-react can't detect preamble. Something is wrong."
+    );
+  }
+
+  const currentExports = __vite_react_currentExports;
+  queueMicrotask(() => {
+    RefreshRuntime.registerExportsForReactRefresh("C:/Users/saadiya mohammad/BiryaniBox/biryanibox-frontend/src/pages/PrivacyPolicy.jsx", currentExports);
+    import.meta.hot.accept((nextExports) => {
+      if (!nextExports) return;
+      const invalidateMessage = RefreshRuntime.validateRefreshBoundaryAndEnqueueUpdate("C:/Users/saadiya mohammad/BiryaniBox/biryanibox-frontend/src/pages/PrivacyPolicy.jsx", currentExports, nextExports);
+      if (invalidateMessage) import.meta.hot.invalidate(invalidateMessage);
+    });
+  });
+}
+function $RefreshReg$(type, id) { return RefreshRuntime.register(type, "C:/Users/saadiya mohammad/BiryaniBox/biryanibox-frontend/src/pages/PrivacyPolicy.jsx" + ' ' + id); }
+function $RefreshSig$() { return RefreshRuntime.createSignatureFunctionForTransform(); }
+
+//# sourceMappingURL=data:application/json;base64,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SSxPQUFNO21CQUM1Qyx3QkFBQyxLQUFELFlBQUcsK1FBS0E7Ozs7O1FBQ1U7Ozs7O1FBRWYsd0JBQUMsZUFBRDtTQUFlLElBQUc7U0FBVSxRQUFRO1NBQUksT0FBTTttQkFBOUMsQ0FDRSx3QkFBQyxLQUFELFlBQUcsK0RBQStEOzs7O21CQUNsRSx3QkFBQyxXQUFEO1VBQVMsV0FBVTtvQkFBbkI7V0FDRSx3QkFBQyxVQUFELFlBQVEsK0NBQW9EOzs7OztXQUM1RCx3QkFBQyxNQUFELENBQUs7Ozs7O1dBQUM7V0FFTix3QkFBQyxNQUFELENBQUs7Ozs7O1dBQUM7V0FDQyx3QkFBQyxLQUFEO1lBQUcsV0FBVTtZQUFnQixNQUFNLFVBQVU7c0JBQWtCO1dBQWlCOzs7OztXQUN2Rix3QkFBQyxNQUFELENBQUs7Ozs7O1dBQUM7V0FDQyx3QkFBQyxLQUFEO1lBQUcsV0FBVTtZQUFnQixNQUFLO3NCQUFvQjtXQUFrQjs7Ozs7V0FDL0Usd0JBQUMsTUFBRCxDQUFLOzs7OztXQUFDO1dBQ0csd0JBQUMsS0FBRDtZQUFHLFdBQVU7WUFBZ0IsTUFBSztZQUE4QixRQUFPO1lBQVMsS0FBSTtzQkFBc0I7V0FBc0I7Ozs7O1VBQ2xJOzs7OztpQkFDSTs7Ozs7O09BQ1I7Ozs7O2NBQ047Ozs7O2FBQ0Y7Ozs7OztHQUNEOzs7OztHQUVOLHdCQUFDLGVBQUQsRUFBZSxtQkFBbUIsZ0JBQWtCOzs7OztFQUNqRDs7Ozs7O0FBRVQ7QUFsWGU7O0EsQ0FrWGYiLCJuYW1lcyI6W10sInNvdXJjZXMiOlsiUHJpdmFjeVBvbGljeS5qc3giXSwidmVyc2lvbiI6Mywic291cmNlc0NvbnRlbnQiOlsiaW1wb3J0IFJlYWN0LCB7IHVzZUVmZmVjdCB9IGZyb20gJ3JlYWN0JztcclxuaW1wb3J0IHsgdXNlTmF2aWdhdGUgfSBmcm9tICdyZWFjdC1yb3V0ZXItZG9tJztcclxuaW1wb3J0IHsgQXJyb3dMZWZ0LCBTaGllbGRDaGVjayB9IGZyb20gJ2x1Y2lkZS1yZWFjdCc7XHJcbmltcG9ydCBMYW5kaW5nTmF2YmFyIGZyb20gJy4uL2NvbXBvbmVudHMvbGFuZGluZy9MYW5kaW5nTmF2YmFyJztcclxuaW1wb3J0IExhbmRpbmdGb290ZXIgZnJvbSAnLi4vY29tcG9uZW50cy9sYW5kaW5nL0xhbmRpbmdGb290ZXInO1xyXG5pbXBvcnQgJy4uL3N0eWxlcy9sYW5kaW5nLmNzcyc7XHJcblxyXG5jb25zdCBMQVNUX1VQREFURUQgPSAnRGVjZW1iZXIgMTYsIDIwMjYnO1xyXG5jb25zdCBDT05UQUNUX0VNQUlMID0gJ2FtZWVuQGFvdG1zLmNvbSc7XHJcblxyXG5jb25zdCBTRUNUSU9OUyA9IFtcclxuICB7IGlkOiAnaW50cm9kdWN0aW9uJywgdGl0bGU6ICdJbnRyb2R1Y3Rpb24nIH0sXHJcbiAgeyBpZDogJ3doby13ZS1hcmUnLCB0aXRsZTogJ1dobyB3ZSBhcmUnIH0sXHJcbiAgeyBpZDogJ2luZm9ybWF0aW9uLXdlLWNvbGxlY3QnLCB0aXRsZTogJ0luZm9ybWF0aW9uIHdlIGNvbGxlY3QnIH0sXHJcbiAgeyBpZDogJ2hvdy13ZS11c2UnLCB0aXRsZTogJ0hvdyB3ZSB1c2UgaW5mb3JtYXRpb24nIH0sXHJcbiAgeyBpZDogJ2NvbnNlbnQnLCB0aXRsZTogJ0NvbnNlbnQgYW5kIGxlZ2FsIGJhc2VzJyB9LFxyXG4gIHsgaWQ6ICdjb29raWVzJywgdGl0bGU6ICdDb29raWVzIGFuZCBsb2NhbCBzdG9yYWdlJyB9LFxyXG4gIHsgaWQ6ICdzaGFyaW5nJywgdGl0bGU6ICdTaGFyaW5nIGFuZCB0aGlyZC1wYXJ0eSBzZXJ2aWNlcycgfSxcclxuICB7IGlkOiAncGF5bWVudHMnLCB0aXRsZTogJ1BheW1lbnRzJyB9LFxyXG4gIHsgaWQ6ICdyZXRlbnRpb24nLCB0aXRsZTogJ0RhdGEgcmV0ZW50aW9uJyB9LFxyXG4gIHsgaWQ6ICdzZWN1cml0eScsIHRpdGxlOiAnRGF0YSBzZWN1cml0eScgfSxcclxuICB7IGlkOiAneW91ci1yaWdodHMnLCB0aXRsZTogJ1lvdXIgcHJpdmFjeSByaWdodHMnIH0sXHJcbiAgeyBpZDogJ2NoaWxkcmVuJywgdGl0bGU6IFwiQ2hpbGRyZW4ncyBwcml2YWN5XCIgfSxcclxuICB7IGlkOiAnaW50ZXJuYXRpb25hbCcsIHRpdGxlOiAnSW50ZXJuYXRpb25hbCBkYXRhIHByb2Nlc3NpbmcnIH0sXHJcbiAgeyBpZDogJ2NoYW5nZXMnLCB0aXRsZTogJ0NoYW5nZXMgdG8gdGhpcyBwb2xpY3knIH0sXHJcbiAgeyBpZDogJ2NvbnRhY3QnLCB0aXRsZTogJ0NvbnRhY3QgdXMnIH0sXHJcbl07XHJcblxyXG5mdW5jdGlvbiB1c2VMYW5kaW5nQm9keUNsYXNzKCkge1xyXG4gIHVzZUVmZmVjdCgoKSA9PiB7XHJcbiAgICBkb2N1bWVudC5kb2N1bWVudEVsZW1lbnQuY2xhc3NMaXN0LmFkZCgnYmItbGFuZGluZy1ib2R5Jyk7XHJcbiAgICBkb2N1bWVudC5ib2R5LmNsYXNzTGlzdC5hZGQoJ2JiLWxhbmRpbmctYm9keScpO1xyXG4gICAgcmV0dXJuICgpID0+IHtcclxuICAgICAgZG9jdW1lbnQuZG9jdW1lbnRFbGVtZW50LmNsYXNzTGlzdC5yZW1vdmUoJ2JiLWxhbmRpbmctYm9keScpO1xyXG4gICAgICBkb2N1bWVudC5ib2R5LmNsYXNzTGlzdC5yZW1vdmUoJ2JiLWxhbmRpbmctYm9keScpO1xyXG4gICAgfTtcclxuICB9LCBbXSk7XHJcbn1cclxuXHJcbmZ1bmN0aW9uIFBvbGljeVNlY3Rpb24oeyBpZCwgbnVtYmVyLCB0aXRsZSwgY2hpbGRyZW4gfSkge1xyXG4gIHJldHVybiAoXHJcbiAgICA8c2VjdGlvbiBpZD17aWR9IGNsYXNzTmFtZT1cImJiLWxlZ2FsLXNlY3Rpb25cIj5cclxuICAgICAgPGgyPlxyXG4gICAgICAgIDxzcGFuIGNsYXNzTmFtZT1cImJiLWxlZ2FsLW51bVwiPntTdHJpbmcobnVtYmVyKS5wYWRTdGFydCgyLCAnMCcpfTwvc3Bhbj5cclxuICAgICAgICB7dGl0bGV9XHJcbiAgICAgIDwvaDI+XHJcbiAgICAgIDxkaXYgY2xhc3NOYW1lPVwiYmItbGVnYWwtc2VjdGlvbi1ib2R5XCI+e2NoaWxkcmVufTwvZGl2PlxyXG4gICAgPC9zZWN0aW9uPlxyXG4gICk7XHJcbn1cclxuXHJcbmZ1bmN0aW9uIFBvbGljeUxpc3QoeyBpdGVtcyB9KSB7XHJcbiAgcmV0dXJuIChcclxuICAgIDx1bCBjbGFzc05hbWU9XCJiYi1sZWdhbC1saXN0XCI+XHJcbiAgICAgIHtpdGVtcy5tYXAoKGl0ZW0pID0+IChcclxuICAgICAgICA8bGkga2V5PXtpdGVtfT57aXRlbX08L2xpPlxyXG4gICAgICApKX1cclxuICAgIDwvdWw+XHJcbiAgKTtcclxufVxyXG5cclxuZXhwb3J0IGRlZmF1bHQgZnVuY3Rpb24gUHJpdmFjeVBvbGljeSgpIHtcclxuICB1c2VMYW5kaW5nQm9keUNsYXNzKCk7XHJcbiAgY29uc3QgbmF2aWdhdGUgPSB1c2VOYXZpZ2F0ZSgpO1xyXG5cclxuICAvLyBUaGUgbmF2YmFyIGFuZCBmb290ZXIgbGluayB0byBsYW5kaW5nIHNlY3Rpb25zICgjbWVudSwgI2NyYWZ0LCDigKYpLiBGcm9tXHJcbiAgLy8gdGhpcyByb3V0ZSB0aG9zZSBlbGVtZW50cyBkbyBub3QgZXhpc3QsIHNvIGhhbmQgdGhlIHRhcmdldCBiYWNrIHRvIEhvbWUsXHJcbiAgLy8gd2hpY2ggc2Nyb2xscyB0byBpdCBvbmNlIG1vdW50ZWQuXHJcbiAgY29uc3Qgc2Nyb2xsVG9TZWN0aW9uID0gKHNlY3Rpb25JZCkgPT4ge1xyXG4gICAgaWYgKHNlY3Rpb25JZCA9PT0gJ3RvcCcpIHtcclxuICAgICAgd2luZG93LnNjcm9sbFRvKHsgdG9wOiAwLCBiZWhhdmlvcjogJ3Ntb290aCcgfSk7XHJcbiAgICAgIHJldHVybjtcclxuICAgIH1cclxuICAgIG5hdmlnYXRlKCcvJywgeyBzdGF0ZTogeyBzY3JvbGxUbzogc2VjdGlvbklkIH0gfSk7XHJcbiAgfTtcclxuXHJcbiAgcmV0dXJuIChcclxuICAgIDxkaXYgY2xhc3NOYW1lPVwiYmItYXBwIGJiLWxlZ2FsLXBhZ2VcIj5cclxuICAgICAgPExhbmRpbmdOYXZiYXIgZm9yY2VWaXNpYmxlIG9uU2Nyb2xsVG9TZWN0aW9uPXtzY3JvbGxUb1NlY3Rpb259IC8+XHJcblxyXG4gICAgICA8bWFpbiBjbGFzc05hbWU9XCJiYi1sZWdhbFwiPlxyXG4gICAgICAgIDxkaXYgY2xhc3NOYW1lPVwiYmItY29udGFpbmVyXCI+XHJcbiAgICAgICAgICA8aGVhZGVyIGNsYXNzTmFtZT1cImJiLWxlZ2FsLWhlcm9cIj5cclxuICAgICAgICAgICAgPHNwYW4gY2xhc3NOYW1lPVwiYmItZXllYnJvd1wiPkxFR0FMIMK3IFBSSVZBQ1k8L3NwYW4+XHJcbiAgICAgICAgICAgIDxoMSBjbGFzc05hbWU9XCJiYi1sZWdhbC10aXRsZVwiPlxyXG4gICAgICAgICAgICAgIFByaXZhY3lcclxuICAgICAgICAgICAgICA8c3BhbiBjbGFzc05hbWU9XCJiYi1zZXJpZi1pdGFsaWNcIj4gUG9saWN5Ljwvc3Bhbj5cclxuICAgICAgICAgICAgPC9oMT5cclxuICAgICAgICAgICAgPHAgY2xhc3NOYW1lPVwiYmItc2VjdGlvbi1sZWFkXCI+XHJcbiAgICAgICAgICAgICAgSG93IEFPVE1TIEVSUCBjb2xsZWN0cywgdXNlcywgc3RvcmVzIGFuZCBwcm90ZWN0cyB5b3VyIHBlcnNvbmFsIGluZm9ybWF0aW9uIHdoZW5cclxuICAgICAgICAgICAgICB5b3UgdmlzaXQgb3VyIHdlYnNpdGUsIG9yZGVyIGF0IGEgdGFibGUsIGdldCBhIGRlbGl2ZXJ5LCBib29rIGFuIGV2ZW50IG9yIG1lc3NhZ2UgdXNcclxuICAgICAgICAgICAgICBvbiBXaGF0c0FwcC5cclxuICAgICAgICAgICAgPC9wPlxyXG4gICAgICAgICAgICA8ZGl2IGNsYXNzTmFtZT1cImJiLWxlZ2FsLW1ldGFcIj5cclxuICAgICAgICAgICAgICA8c3Bhbj5MYXN0IHVwZGF0ZWQ6IHtMQVNUX1VQREFURUR9PC9zcGFuPlxyXG4gICAgICAgICAgICAgIDxzcGFuIGNsYXNzTmFtZT1cImJiLWxlZ2FsLW1ldGEtZG90XCIgYXJpYS1oaWRkZW49XCJ0cnVlXCI+wrc8L3NwYW4+XHJcbiAgICAgICAgICAgICAgPHNwYW4+QXBwbGllcyB0byB3d3cuYmlyeWFuaS1ib3guY29tIGFuZCB0aGUgQU9UTVMgRVJQIG9yZGVyaW5nIHNlcnZpY2VzPC9zcGFuPlxyXG4gICAgICAgICAgICA8L2Rpdj5cclxuICAgICAgICAgICAgPGJ1dHRvbiB0eXBlPVwiYnV0dG9uXCIgY2xhc3NOYW1lPVwiYmItYnRuLXNlY29uZGFyeSBiYi1sZWdhbC1iYWNrXCIgb25DbGljaz17KCkgPT4gbmF2aWdhdGUoJy8nKX0+XHJcbiAgICAgICAgICAgICAgPEFycm93TGVmdCBzaXplPXsxNX0gc3Ryb2tlV2lkdGg9ezEuNzV9IC8+XHJcbiAgICAgICAgICAgICAgPHNwYW4+QmFjayB0byBob21lPC9zcGFuPlxyXG4gICAgICAgICAgICA8L2J1dHRvbj5cclxuICAgICAgICAgIDwvaGVhZGVyPlxyXG5cclxuICAgICAgICAgIDxkaXYgY2xhc3NOYW1lPVwiYmItbGVnYWwtbGF5b3V0XCI+XHJcbiAgICAgICAgICAgIDxhc2lkZSBjbGFzc05hbWU9XCJiYi1sZWdhbC10b2NcIiBhcmlhLWxhYmVsPVwiT24gdGhpcyBwYWdlXCI+XHJcbiAgICAgICAgICAgICAgPHNwYW4gY2xhc3NOYW1lPVwiYmItbGVnYWwtdG9jLXRpdGxlXCI+T24gdGhpcyBwYWdlPC9zcGFuPlxyXG4gICAgICAgICAgICAgIDxuYXY+XHJcbiAgICAgICAgICAgICAgICB7U0VDVElPTlMubWFwKChzKSA9PiAoXHJcbiAgICAgICAgICAgICAgICAgIDxhIGtleT17cy5pZH0gaHJlZj17YCMke3MuaWR9YH0+XHJcbiAgICAgICAgICAgICAgICAgICAge3MudGl0bGV9XHJcbiAgICAgICAgICAgICAgICAgIDwvYT5cclxuICAgICAgICAgICAgICAgICkpfVxyXG4gICAgICAgICAgICAgIDwvbmF2PlxyXG4gICAgICAgICAgICAgIDxkaXYgY2xhc3NOYW1lPVwiYmItbGVnYWwtdG9jLW5vdGVcIj5cclxuICAgICAgICAgICAgICAgIDxTaGllbGRDaGVjayBzaXplPXsxNX0gc3Ryb2tlV2lkdGg9ezEuNzV9IC8+XHJcbiAgICAgICAgICAgICAgICA8c3Bhbj5XZSBuZXZlciBzZWxsIHlvdXIgcGVyc29uYWwgaW5mb3JtYXRpb24uPC9zcGFuPlxyXG4gICAgICAgICAgICAgIDwvZGl2PlxyXG4gICAgICAgICAgICA8L2FzaWRlPlxyXG5cclxuICAgICAgICAgICAgPGFydGljbGUgY2xhc3NOYW1lPVwiYmItbGVnYWwtY29udGVudFwiPlxyXG4gICAgICAgICAgICAgIDxQb2xpY3lTZWN0aW9uIGlkPVwiaW50cm9kdWN0aW9uXCIgbnVtYmVyPXsxfSB0aXRsZT1cIkludHJvZHVjdGlvblwiPlxyXG4gICAgICAgICAgICAgICAgPHA+XHJcbiAgICAgICAgICAgICAgICAgIEFPVE1TIEVSUCAo4oCcQU9UTVMgRVJQ4oCdLCDigJx3ZeKAnSwg4oCcb3Vy4oCdIG9yIOKAnHVz4oCdKSByZXNwZWN0cyB5b3VyIHByaXZhY3kgYW5kIGlzXHJcbiAgICAgICAgICAgICAgICAgIGNvbW1pdHRlZCB0byBoYW5kbGluZyBwZXJzb25hbCBpbmZvcm1hdGlvbiByZXNwb25zaWJseS4gVGhpcyBQcml2YWN5IFBvbGljeVxyXG4gICAgICAgICAgICAgICAgICBleHBsYWlucyB3aGF0IHdlIGNvbGxlY3QsIHdoeSB3ZSBjb2xsZWN0IGl0LCB3aG8gd2Ugc2hhcmUgaXQgd2l0aCBhbmQgdGhlIGNob2ljZXNcclxuICAgICAgICAgICAgICAgICAgeW91IGhhdmUgd2hlbiB5b3UgdXNlIG91ciB3ZWJzaXRlLCB0YWJsZS1RUiBvcmRlcmluZywgcmVzZXJ2YXRpb25zLCBjYXRlcmluZywgZ2lmdFxyXG4gICAgICAgICAgICAgICAgICBjYXJkcywgZGVsaXZlcmllcywgbG95YWx0eSBwcm9ncmFtbWUgYW5kIFdoYXRzQXBwIGNvbW11bmljYXRpb25zLlxyXG4gICAgICAgICAgICAgICAgPC9wPlxyXG4gICAgICAgICAgICAgICAgPHA+XHJcbiAgICAgICAgICAgICAgICAgIEJ5IHVzaW5nIG91ciBzZXJ2aWNlcyB5b3UgYWdyZWUgdG8gdGhlIHByYWN0aWNlcyBkZXNjcmliZWQgaW4gdGhpcyBwb2xpY3kuIElmIHlvdVxyXG4gICAgICAgICAgICAgICAgICBkbyBub3QgYWdyZWUsIHBsZWFzZSBkbyBub3QgdXNlIHRoZSBzZXJ2aWNlcyBvciBwcm92aWRlIHVzIHdpdGggcGVyc29uYWxcclxuICAgICAgICAgICAgICAgICAgaW5mb3JtYXRpb24uXHJcbiAgICAgICAgICAgICAgICA8L3A+XHJcbiAgICAgICAgICAgICAgPC9Qb2xpY3lTZWN0aW9uPlxyXG5cclxuICAgICAgICAgICAgICA8UG9saWN5U2VjdGlvbiBpZD1cIndoby13ZS1hcmVcIiBudW1iZXI9ezJ9IHRpdGxlPVwiV2hvIHdlIGFyZVwiPlxyXG4gICAgICAgICAgICAgICAgPHA+XHJcbiAgICAgICAgICAgICAgICAgIEFPVE1TIEVSUCDigJQgQSBTb3V0aCBJbmRpYW4gQXV0aGVudGljIEtpdGNoZW4sIHdpdGggb3VyIGZsYWdzaGlwIGtpdGNoZW4gYXRcclxuICAgICAgICAgICAgICAgICAgMm5kIEZsb29yLCBQb3RodXJpIFRvd2VycywgT3Bwb3NpdGUgRFYgTWFub3IsIE1HIFJvYWQsIFZpamF5YXdhZGEsIEFuZGhyYSBQcmFkZXNoIDUyMDAxMCwgSW5kaWEuXHJcbiAgICAgICAgICAgICAgICA8L3A+XHJcbiAgICAgICAgICAgICAgICA8cD5cclxuICAgICAgICAgICAgICAgICAgRm9yIHByaXZhY3kgcXVlc3Rpb25zIG9yIHJlcXVlc3RzLCBjb250YWN0IHVzIGF0eycgJ31cclxuICAgICAgICAgICAgICAgICAgPGEgY2xhc3NOYW1lPVwiYmItbGVnYWwtbGlua1wiIGhyZWY9e2BtYWlsdG86JHtDT05UQUNUX0VNQUlMfWB9PntDT05UQUNUX0VNQUlMfTwvYT57JyAnfVxyXG4gICAgICAgICAgICAgICAgICBvciBvbiArOTEgODAxOTkgNTIyMzMuXHJcbiAgICAgICAgICAgICAgICA8L3A+XHJcbiAgICAgICAgICAgICAgPC9Qb2xpY3lTZWN0aW9uPlxyXG5cclxuICAgICAgICAgICAgICA8UG9saWN5U2VjdGlvbiBpZD1cImluZm9ybWF0aW9uLXdlLWNvbGxlY3RcIiBudW1iZXI9ezN9IHRpdGxlPVwiSW5mb3JtYXRpb24gd2UgY29sbGVjdFwiPlxyXG4gICAgICAgICAgICAgICAgPHA+RGVwZW5kaW5nIG9uIGhvdyB5b3UgaW50ZXJhY3Qgd2l0aCB1cywgd2UgbWF5IGNvbGxlY3QgdGhlIGZvbGxvd2luZzo8L3A+XHJcblxyXG4gICAgICAgICAgICAgICAgPGgzPkFjY291bnQgYW5kIHNpZ24taW4gaW5mb3JtYXRpb248L2gzPlxyXG4gICAgICAgICAgICAgICAgPFBvbGljeUxpc3RcclxuICAgICAgICAgICAgICAgICAgaXRlbXM9e1tcclxuICAgICAgICAgICAgICAgICAgICAnTmFtZSwgZW1haWwgYWRkcmVzcyBhbmQgbW9iaWxlIG51bWJlci4nLFxyXG4gICAgICAgICAgICAgICAgICAgICdQYXNzd29yZCDigJQgc3RvcmVkIG9ubHkgYXMgYSBzZWN1cmUgaGFzaCwgbmV2ZXIgaW4gcGxhaW4gdGV4dC4nLFxyXG4gICAgICAgICAgICAgICAgICAgICdJZiB5b3Ugc2lnbiBpbiB3aXRoIEdvb2dsZTogeW91ciB2ZXJpZmllZCBlbWFpbCBhZGRyZXNzLCBuYW1lIGFuZCBwcm9maWxlIHBpY3R1cmUgc3VwcGxpZWQgYnkgR29vZ2xlLicsXHJcbiAgICAgICAgICAgICAgICAgICAgJ09uZS10aW1lIHZlcmlmaWNhdGlvbiBjb2RlcyAoT1RQcykgYW5kIHBhc3N3b3JkLXJlc2V0IHRva2Vucywgd2hpY2ggZXhwaXJlIGFmdGVyIHVzZS4nLFxyXG4gICAgICAgICAgICAgICAgICAgICdBY2NvdW50IHJvbGUsIHZlcmlmaWNhdGlvbiBzdGF0dXMgYW5kIHByZWZlcmVuY2VzIHlvdSBzYXZlIG9uIHlvdXIgcHJvZmlsZS4nLFxyXG4gICAgICAgICAgICAgICAgICBdfVxyXG4gICAgICAgICAgICAgICAgLz5cclxuXHJcbiAgICAgICAgICAgICAgICA8aDM+T3JkZXJzLCBwYXltZW50cyBhbmQgbG95YWx0eTwvaDM+XHJcbiAgICAgICAgICAgICAgICA8UG9saWN5TGlzdFxyXG4gICAgICAgICAgICAgICAgICBpdGVtcz17W1xyXG4gICAgICAgICAgICAgICAgICAgICdJdGVtcyBvcmRlcmVkLCBxdWFudGl0aWVzLCBhbW91bnRzLCBvcmRlciB0eXBlIChkaW5lLWluLCB0YWtlYXdheS9waWNrdXAgb3IgZGVsaXZlcnkpLCB0YWJsZSBudW1iZXIgYW5kIHNwaWNlIHByZWZlcmVuY2UuJyxcclxuICAgICAgICAgICAgICAgICAgICAnU3BlY2lhbCBpbnN0cnVjdGlvbnMgb3IgZGlldGFyeSByZXF1ZXN0cyB5b3UgdHlwZSBhdCBjaGVja291dC4nLFxyXG4gICAgICAgICAgICAgICAgICAgICdDb250YWN0IGRldGFpbHMgeW91IHByb3ZpZGUgZm9yIGFuIG9yZGVyIOKAlCBuYW1lLCBwaG9uZSBudW1iZXIgYW5kIGVtYWlsIGFkZHJlc3MgKGluY2x1ZGluZyBndWVzdCBvcmRlcnMgcGxhY2VkIGF0IGEgdGFibGUgd2l0aG91dCBhbiBhY2NvdW50KS4nLFxyXG4gICAgICAgICAgICAgICAgICAgICdPcmRlciBzdGF0dXMgYW5kIHByZXBhcmF0aW9uIHRpbWVzdGFtcHMsIHJhdGluZ3MgYW5kIGZlZWRiYWNrIG9uIG9yZGVycy4nLFxyXG4gICAgICAgICAgICAgICAgICAgICdMb3lhbHR5IHBvaW50cywgcmV3YXJkIGNvdXBvbnMsIG9yZGVyIGNvdW50IGFuZCB0b3RhbCBhbW91bnQgc3BlbnQuJyxcclxuICAgICAgICAgICAgICAgICAgICAnT25saW5lIHBheW1lbnQgcmVjb3JkczogdGhlIHBheW1lbnQgcmVmZXJlbmNlLCBhbW91bnQsIGN1cnJlbmN5LCBzdGF0dXMsIG1ldGhvZCAoY2FyZCwgVVBJLCBuZXRiYW5raW5nIG9yIHdhbGxldCkgYW5kIHZlcmlmaWNhdGlvbiBzaWduYXR1cmUuIEZ1bGwgY2FyZCBhbmQgVVBJIGNyZWRlbnRpYWxzIGFyZSBoYW5kbGVkIGJ5IG91ciBwYXltZW50IGdhdGV3YXkgYW5kIGFyZSBuZXZlciBzdG9yZWQgYnkgdXMuJyxcclxuICAgICAgICAgICAgICAgICAgXX1cclxuICAgICAgICAgICAgICAgIC8+XHJcblxyXG4gICAgICAgICAgICAgICAgPGgzPkRlbGl2ZXJ5IGluZm9ybWF0aW9uPC9oMz5cclxuICAgICAgICAgICAgICAgIDxQb2xpY3lMaXN0XHJcbiAgICAgICAgICAgICAgICAgIGl0ZW1zPXtbXHJcbiAgICAgICAgICAgICAgICAgICAgJ1NhdmVkIGFkZHJlc3NlczogbGFiZWwsIHN0cmVldCBhZGRyZXNzLCBjaXR5LCBzdGF0ZSwgcGluY29kZSBhbmQgYWRkcmVzcyB0eXBlLicsXHJcbiAgICAgICAgICAgICAgICAgICAgJ0RlbGl2ZXJ5IGNvbnRhY3QgbmFtZSwgZW1haWwsIHBob25lLCBkZWxpdmVyeSBhZGRyZXNzLCBkZWxpdmVyeSBub3RlcyBhbmQg4oCca25vY2sgdGhlIGJlbGzigJ0gcHJlZmVyZW5jZS4nLFxyXG4gICAgICAgICAgICAgICAgICAgICdGb3IgYWN0aXZlIGRlbGl2ZXJpZXMgb25seTogcmlkZXIgbG9jYXRpb24gY29vcmRpbmF0ZXMgKGxhdGl0dWRlIGFuZCBsb25naXR1ZGUpIGFuZCB0aW1lc3RhbXBzLCB1c2VkIHRvIHRyYWNrIHlvdXIgb3JkZXIgYW5kIGRpc3BhdGNoIGRlbGl2ZXJpZXMuJyxcclxuICAgICAgICAgICAgICAgICAgXX1cclxuICAgICAgICAgICAgICAgIC8+XHJcblxyXG4gICAgICAgICAgICAgICAgPGgzPlJlc2VydmF0aW9ucywgY2F0ZXJpbmcgYW5kIGVucXVpcmllczwvaDM+XHJcbiAgICAgICAgICAgICAgICA8UG9saWN5TGlzdFxyXG4gICAgICAgICAgICAgICAgICBpdGVtcz17W1xyXG4gICAgICAgICAgICAgICAgICAgICdSZXNlcnZhdGlvbnM6IG5hbWUsIGVtYWlsLCBwaG9uZSBudW1iZXIsIGRhdGUsIHRpbWUsIG51bWJlciBvZiBndWVzdHMgYW5kIG5vdGVzLicsXHJcbiAgICAgICAgICAgICAgICAgICAgJ0NhdGVyaW5nIHJlcXVlc3RzOiBuYW1lLCBlbWFpbCwgcGhvbmUsIGV2ZW50IHR5cGUsIGV2ZW50IGRhdGUsIGd1ZXN0IGNvdW50LCB2ZW51ZSwgbWVudSBzZWxlY3Rpb24gYW5kIG5vdGVzLicsXHJcbiAgICAgICAgICAgICAgICAgICAgJ0NvbnRhY3Qgb3IgY29uY2llcmdlIGVucXVpcmllczogbmFtZSwgZW1haWwsIHByZWZlcnJlZCBkYXRlLCBndWVzdCBjb3VudCBhbmQgbWVzc2FnZS4nLFxyXG4gICAgICAgICAgICAgICAgICBdfVxyXG4gICAgICAgICAgICAgICAgLz5cclxuXHJcbiAgICAgICAgICAgICAgICA8aDM+R2lmdCBjYXJkczwvaDM+XHJcbiAgICAgICAgICAgICAgICA8UG9saWN5TGlzdFxyXG4gICAgICAgICAgICAgICAgICBpdGVtcz17W1xyXG4gICAgICAgICAgICAgICAgICAgICdTZW5kZXIgYW5kIHJlY2lwaWVudCBuYW1lcyBhbmQgZW1haWwgYWRkcmVzc2VzLicsXHJcbiAgICAgICAgICAgICAgICAgICAgJ0dpZnQgY2FyZCBjb2RlLCBkZW5vbWluYXRpb24sIGJhbGFuY2UsIGRlbGl2ZXJ5IG1ldGhvZCBhbmQgcmVkZW1wdGlvbiBoaXN0b3J5LicsXHJcbiAgICAgICAgICAgICAgICAgIF19XHJcbiAgICAgICAgICAgICAgICAvPlxyXG5cclxuICAgICAgICAgICAgICAgIDxoMz5SZXZpZXdzLCByYXRpbmdzIGFuZCBmZWVkYmFjazwvaDM+XHJcbiAgICAgICAgICAgICAgICA8UG9saWN5TGlzdFxyXG4gICAgICAgICAgICAgICAgICBpdGVtcz17W1xyXG4gICAgICAgICAgICAgICAgICAgICdTdGFyIHJhdGluZywgcmV2aWV3IHRleHQsIGRpc3BsYXkgbmFtZSBhbmQgdGhlIGRpc2ggb3Igb3JkZXIgYmVpbmcgcmV2aWV3ZWQuJyxcclxuICAgICAgICAgICAgICAgICAgICAnRmVlZGJhY2sgbmFtZSwgZW1haWwsIG1vYmlsZSBudW1iZXIsIGNhdGVnb3J5LCBtZXNzYWdlIGFuZCBhbnkgcmVwbGllcyBleGNoYW5nZWQgd2l0aCB5b3UuJyxcclxuICAgICAgICAgICAgICAgICAgXX1cclxuICAgICAgICAgICAgICAgIC8+XHJcblxyXG4gICAgICAgICAgICAgICAgPGgzPldoYXRzQXBwIGFuZCBtZXNzYWdpbmc8L2gzPlxyXG4gICAgICAgICAgICAgICAgPFBvbGljeUxpc3RcclxuICAgICAgICAgICAgICAgICAgaXRlbXM9e1tcclxuICAgICAgICAgICAgICAgICAgICAnWW91ciBXaGF0c0FwcCBwaG9uZSBudW1iZXIsIG5hbWUgYW5kIGVtYWlsIGFkZHJlc3MuJyxcclxuICAgICAgICAgICAgICAgICAgICAnQ29udmVyc2F0aW9uIGhpc3Rvcnkgd2l0aCBvdXIgdGVhbSwgaW5jbHVkaW5nIG1lc3NhZ2UgY29udGVudCwgdGltZXN0YW1wcywgZGVsaXZlcnkgYW5kIHJlYWQgc3RhdHVzLCBhbmQgcmVhY3Rpb25zLicsXHJcbiAgICAgICAgICAgICAgICAgICAgJ0F0dGFjaG1lbnRzIHlvdSBzZW5kIHVzIG9uIFdoYXRzQXBwIChzdWNoIGFzIGltYWdlcywgZG9jdW1lbnRzIG9yIHZpZGVvcyksIHdoaWNoIGFyZSBzdG9yZWQgaW4gYSBwcml2YXRlIGJ1Y2tldCBhbmQgc2VydmVkIG9ubHkgdGhyb3VnaCBzaG9ydC1saXZlZCBsaW5rcyB0byBhdXRob3Jpc2VkIHN0YWZmLicsXHJcbiAgICAgICAgICAgICAgICAgICAgJ09yZGVyIGNvbmZpcm1hdGlvbnMsIGJvb2tpbmcgbm90ZXMsIG1lc3NhZ2UgdGVtcGxhdGVzIGFuZCBjYW1wYWlnbiBkZWxpdmVyeSByZWNvcmRzLicsXHJcbiAgICAgICAgICAgICAgICAgICAgJ0N1c3RvbWVyIGxpc3RzIHdpdGggY29udGFjdCBkZXRhaWxzIGFuZCB0YWdzIHRoYXQgb3VyIHRlYW0gaW1wb3J0cyB0byBzZW5kIHNlcnZpY2UgdXBkYXRlcyBvciwgd2hlcmUgeW91IGhhdmUgb3B0ZWQgaW4sIG1hcmtldGluZyBtZXNzYWdlcy4nLFxyXG4gICAgICAgICAgICAgICAgICBdfVxyXG4gICAgICAgICAgICAgICAgLz5cclxuXHJcbiAgICAgICAgICAgICAgICA8aDM+QUkgYXNzaXN0YW50PC9oMz5cclxuICAgICAgICAgICAgICAgIDxQb2xpY3lMaXN0XHJcbiAgICAgICAgICAgICAgICAgIGl0ZW1zPXtbXHJcbiAgICAgICAgICAgICAgICAgICAgJ1F1ZXN0aW9ucyBhbmQgbWVzc2FnZXMgc2VudCB0byBvdXIgYXV0b21hdGVkIFdoYXRzQXBwIGFzc2lzdGFudCwgYWxvbmcgd2l0aCB0aGUgcmVwbGllcyBnZW5lcmF0ZWQgYW5kIHRoZSBzb3VyY2VzIHRoZXkgcmVmZXJlbmNlZC4nLFxyXG4gICAgICAgICAgICAgICAgICAgICdLbm93bGVkZ2UgbWF0ZXJpYWwgb3VyIHRlYW0gdXBsb2FkcyBzbyB0aGUgYXNzaXN0YW50IGNhbiBhbnN3ZXIgYWNjdXJhdGVseSAoc3VjaCBhcyBtZW51cywgcHJpY2UgbGlzdHMgYW5kIHBvbGljaWVzKS4nLFxyXG4gICAgICAgICAgICAgICAgICBdfVxyXG4gICAgICAgICAgICAgICAgLz5cclxuXHJcbiAgICAgICAgICAgICAgICA8aDM+U3RhZmYgYW5kIHRlYW0gaW5mb3JtYXRpb248L2gzPlxyXG4gICAgICAgICAgICAgICAgPFBvbGljeUxpc3RcclxuICAgICAgICAgICAgICAgICAgaXRlbXM9e1tcclxuICAgICAgICAgICAgICAgICAgICAnRm9yIHN0YWZmIGFuZCBkZWxpdmVyeSBwYXJ0bmVyczogcGVyc29uYWwgZGV0YWlscyBzdWNoIGFzIGRhdGUgb2YgYmlydGgsIGdlbmRlciwgYWRkcmVzcywgZW1lcmdlbmN5IGNvbnRhY3QsIGlkZW50aXR5IHByb29mIHR5cGUgYW5kIG51bWJlciwgYmFuayBhY2NvdW50IGFuZCBJRlNDIGNvZGUsIGFuZCBzYWxhcnksIHdoZXJlIHJlcXVpcmVkIGZvciBlbXBsb3ltZW50IGFkbWluaXN0cmF0aW9uLicsXHJcbiAgICAgICAgICAgICAgICAgICAgJ1NoaWZ0IGNoZWNrLWluL2NoZWNrLW91dCByZWNvcmRzLCBhdHRlbmRhbmNlLCBsZWF2ZSByZXF1ZXN0cyBhbmQgcmVhc29ucywgYW5kIGRlbGl2ZXJ5L3ZlaGljbGUgZGV0YWlscy4nLFxyXG4gICAgICAgICAgICAgICAgICBdfVxyXG4gICAgICAgICAgICAgICAgLz5cclxuXHJcbiAgICAgICAgICAgICAgICA8aDM+VGVjaG5pY2FsIGFuZCBkZXZpY2UgaW5mb3JtYXRpb248L2gzPlxyXG4gICAgICAgICAgICAgICAgPFBvbGljeUxpc3RcclxuICAgICAgICAgICAgICAgICAgaXRlbXM9e1tcclxuICAgICAgICAgICAgICAgICAgICAnUmVxdWVzdCBhbmQgc2VjdXJpdHkgbG9ncyBzdWNoIGFzIElQIGFkZHJlc3MsIGJyb3dzZXIgdHlwZSBhbmQgYmFzaWMgdXNhZ2UgaW5mb3JtYXRpb24gbmVlZGVkIHRvIG9wZXJhdGUgYW5kIHByb3RlY3QgdGhlIHNlcnZpY2UuJyxcclxuICAgICAgICAgICAgICAgICAgICAnSW5mb3JtYXRpb24geW91IGNob29zZSB0byBzYXZlIGluIHlvdXIgYnJvd3Nlciwgc3VjaCBhcyB5b3VyIHNpZ24taW4gc2Vzc2lvbiwgY2FydCwgb3JkZXIgcHJlZmVyZW5jZXMgYW5kIHJlY2VudGx5IHVzZWQgY29udGFjdCBkZXRhaWxzLicsXHJcbiAgICAgICAgICAgICAgICAgIF19XHJcbiAgICAgICAgICAgICAgICAvPlxyXG4gICAgICAgICAgICAgIDwvUG9saWN5U2VjdGlvbj5cclxuXHJcbiAgICAgICAgICAgICAgPFBvbGljeVNlY3Rpb24gaWQ9XCJob3ctd2UtdXNlXCIgbnVtYmVyPXs0fSB0aXRsZT1cIkhvdyB3ZSB1c2UgaW5mb3JtYXRpb25cIj5cclxuICAgICAgICAgICAgICAgIDxwPldlIHVzZSBwZXJzb25hbCBpbmZvcm1hdGlvbiB0bzo8L3A+XHJcbiAgICAgICAgICAgICAgICA8UG9saWN5TGlzdFxyXG4gICAgICAgICAgICAgICAgICBpdGVtcz17W1xyXG4gICAgICAgICAgICAgICAgICAgICdDcmVhdGUgYW5kIG1hbmFnZSB5b3VyIGFjY291bnQgYW5kIHZlcmlmeSB5b3VyIGVtYWlsIG9yIG1vYmlsZSBudW1iZXIuJyxcclxuICAgICAgICAgICAgICAgICAgICAnUHJlcGFyZSwgcHJvY2VzcyBhbmQgc2VydmUgeW91ciBkaW5lLWluLCB0YWtlYXdheSwgcGlja3VwIGFuZCBkZWxpdmVyeSBvcmRlcnMuJyxcclxuICAgICAgICAgICAgICAgICAgICAnQ2FsY3VsYXRlIGRlbGl2ZXJ5IGZlZXMgYW5kIGRpc3RhbmNlcywgYXNzaWduIHJpZGVycyBhbmQgbGV0IHlvdSB0cmFjayB5b3VyIGRlbGl2ZXJ5LicsXHJcbiAgICAgICAgICAgICAgICAgICAgJ1Byb2Nlc3Mgb25saW5lIHBheW1lbnRzLCBwcmV2ZW50IGZyYXVkIGFuZCByZWNvbmNpbGUgcmVmdW5kcyBhbmQgZGlzcHV0ZXMuJyxcclxuICAgICAgICAgICAgICAgICAgICAnTWFuYWdlIHRhYmxlIHJlc2VydmF0aW9ucyBhbmQgY2F0ZXJpbmcgYm9va2luZ3MsIGluY2x1ZGluZyByZW1pbmRlcnMgYmVmb3JlIHRoZSBldmVudC4nLFxyXG4gICAgICAgICAgICAgICAgICAgICdJc3N1ZSwgZGVsaXZlciBhbmQgcmVkZWVtIGdpZnQgY2FyZHMsIGFuZCBhZG1pbmlzdGVyIGxveWFsdHkgcG9pbnRzIGFuZCByZXdhcmQgY291cG9ucy4nLFxyXG4gICAgICAgICAgICAgICAgICAgICdSZXNwb25kIHRvIGNvbnRhY3QgZW5xdWlyaWVzLCBjb21wbGFpbnRzLCByZXZpZXdzIGFuZCBmZWVkYmFjaywgaW5jbHVkaW5nIHJlcGx5aW5nIHRvIGZlZWRiYWNrIGJ5IGVtYWlsLicsXHJcbiAgICAgICAgICAgICAgICAgICAgJ1NlbmQgdHJhbnNhY3Rpb25hbCBlbWFpbHMgYW5kIG1lc3NhZ2VzIOKAlCBPVFBzLCBwYXNzd29yZCByZXNldHMsIG9yZGVyIGNvbmZpcm1hdGlvbnMsIGludm9pY2VzLCBnaWZ0IGNhcmQgZW1haWxzIGFuZCBldmVudCByZW1pbmRlcnMuJyxcclxuICAgICAgICAgICAgICAgICAgICAnT3BlcmF0ZSBvdXIgV2hhdHNBcHAgc2hhcmVkIGluYm94LCBjaGF0IGJvdHMsIHRlbXBsYXRlcywgY2FtcGFpZ25zIGFuZCBBSS1hc3Npc3RlZCByZXBsaWVzIHNvIHdlIGNhbiBhbnN3ZXIgY3VzdG9tZXJzIHByb21wdGx5LicsXHJcbiAgICAgICAgICAgICAgICAgICAgJ1J1biBvdXIgaW50ZXJuYWwgc3RhZmYgdG9vbHMg4oCUIGtpdGNoZW4gZGlzcGxheSwgc2hpZnQgbWFuYWdlbWVudCwgaW52ZW50b3J5IGFuZCBzYWxlcyByZXBvcnRpbmcuJyxcclxuICAgICAgICAgICAgICAgICAgICAnTWFpbnRhaW4gdGhlIHNlY3VyaXR5IGFuZCBpbnRlZ3JpdHkgb2Ygb3VyIHNlcnZpY2VzLCBpbnZlc3RpZ2F0ZSBtaXN1c2UgYW5kIG1lZXQgbGVnYWwgb2JsaWdhdGlvbnMuJyxcclxuICAgICAgICAgICAgICAgICAgXX1cclxuICAgICAgICAgICAgICAgIC8+XHJcbiAgICAgICAgICAgICAgPC9Qb2xpY3lTZWN0aW9uPlxyXG5cclxuICAgICAgICAgICAgICA8UG9saWN5U2VjdGlvbiBpZD1cImNvbnNlbnRcIiBudW1iZXI9ezV9IHRpdGxlPVwiQ29uc2VudCBhbmQgbGVnYWwgYmFzZXNcIj5cclxuICAgICAgICAgICAgICAgIDxwPlxyXG4gICAgICAgICAgICAgICAgICBXZSBwcm9jZXNzIHBlcnNvbmFsIGluZm9ybWF0aW9uIG9uIHRoZSBiYXNpcyBvZiB5b3VyIGNvbnNlbnQsIHRvIHBlcmZvcm0gYVxyXG4gICAgICAgICAgICAgICAgICBjb250cmFjdCB3aXRoIHlvdSAoZm9yIGV4YW1wbGUsIHRvIGZ1bGZpbCBhbiBvcmRlciksIHRvIGNvbXBseSB3aXRoIGxlZ2FsXHJcbiAgICAgICAgICAgICAgICAgIG9ibGlnYXRpb25zLCBhbmQgZm9yIG90aGVyIHB1cnBvc2VzIHBlcm1pdHRlZCB1bmRlciBhcHBsaWNhYmxlIGxhdywgaW5jbHVkaW5nIHRoZVxyXG4gICAgICAgICAgICAgICAgICBEaWdpdGFsIFBlcnNvbmFsIERhdGEgUHJvdGVjdGlvbiBBY3QsIDIwMjMgKEluZGlhKS5cclxuICAgICAgICAgICAgICAgIDwvcD5cclxuICAgICAgICAgICAgICAgIDxwPlxyXG4gICAgICAgICAgICAgICAgICBXZSBzZW5kIHByb21vdGlvbmFsIG1lc3NhZ2VzIG9uIFdoYXRzQXBwIG9yIGVtYWlsIG9ubHkgd2hlcmUgeW91IGhhdmUgb3B0ZWQgaW4gb3JcclxuICAgICAgICAgICAgICAgICAgb3RoZXJ3aXNlIGFzIHBlcm1pdHRlZCBieSBsYXcuIFlvdSBjYW4gb3B0IG91dCBvZiBtYXJrZXRpbmcgY29tbXVuaWNhdGlvbnMgYXQgYW55XHJcbiAgICAgICAgICAgICAgICAgIHRpbWUgYnkgdGVsbGluZyB1cyBvbiBXaGF0c0FwcCwgdXNpbmcgYW55IG9wdC1vdXQgb3B0aW9uIGluIHRoZSBtZXNzYWdlLCBvclxyXG4gICAgICAgICAgICAgICAgICBlbWFpbGluZ3snICd9XHJcbiAgICAgICAgICAgICAgICAgIDxhIGNsYXNzTmFtZT1cImJiLWxlZ2FsLWxpbmtcIiBocmVmPXtgbWFpbHRvOiR7Q09OVEFDVF9FTUFJTH1gfT57Q09OVEFDVF9FTUFJTH08L2E+LiBPcHRpbmcgb3V0IG9mIG1hcmtldGluZyBkb2VzXHJcbiAgICAgICAgICAgICAgICAgIG5vdCBzdG9wIHRyYW5zYWN0aW9uYWwgbWVzc2FnZXMgYWJvdXQgeW91ciBvcmRlcnMsIHBheW1lbnRzLCByZXNlcnZhdGlvbnMgb3JcclxuICAgICAgICAgICAgICAgICAgZGVsaXZlcmllcy5cclxuICAgICAgICAgICAgICAgIDwvcD5cclxuICAgICAgICAgICAgICA8L1BvbGljeVNlY3Rpb24+XHJcblxyXG4gICAgICAgICAgICAgIDxQb2xpY3lTZWN0aW9uIGlkPVwiY29va2llc1wiIG51bWJlcj17Nn0gdGl0bGU9XCJDb29raWVzIGFuZCBsb2NhbCBzdG9yYWdlXCI+XHJcbiAgICAgICAgICAgICAgICA8cD5cclxuICAgICAgICAgICAgICAgICAgV2UgZG8gbm90IHJ1biB0aGlyZC1wYXJ0eSBhZHZlcnRpc2luZyB0cmFja2VycyBvbiB0aGlzIHdlYnNpdGUuIFdlIHVzZSBicm93c2VyXHJcbiAgICAgICAgICAgICAgICAgIGxvY2FsIHN0b3JhZ2UgdG8ga2VlcCB5b3Ugc2lnbmVkIGluLCByZW1lbWJlciB5b3VyIGNhcnQsIG9yZGVyIHR5cGUgYW5kIHRhYmxlXHJcbiAgICAgICAgICAgICAgICAgIHNlbGVjdGlvbiwgYW5kIHByZS1maWxsIHlvdXIgY29udGFjdCBkZXRhaWxzIG9uIHlvdXIgbmV4dCBvcmRlci4gQ2xlYXJpbmcgeW91clxyXG4gICAgICAgICAgICAgICAgICBicm93c2VyIHN0b3JhZ2Ugd2lsbCByZW1vdmUgdGhlc2Ugc2V0dGluZ3MgYW5kIHNpZ24geW91IG91dC5cclxuICAgICAgICAgICAgICAgIDwvcD5cclxuICAgICAgICAgICAgICAgIDxwPlxyXG4gICAgICAgICAgICAgICAgICBTb21lIGZlYXR1cmVzIGxvYWQgcmVzb3VyY2VzIGZyb20gdGhpcmQtcGFydHkgcHJvdmlkZXJzIOKAlCBmb3IgZXhhbXBsZSBHb29nbGVcclxuICAgICAgICAgICAgICAgICAgRm9udHMsIExlYWZsZXQgbWFwIHRpbGVzLCBHb29nbGUgU2lnbi1JbiBhbmQgdGhlIFJhem9ycGF5IGNoZWNrb3V0LiBUaGVzZVxyXG4gICAgICAgICAgICAgICAgICBwcm92aWRlcnMgcmVjZWl2ZSBzdGFuZGFyZCB0ZWNobmljYWwgaW5mb3JtYXRpb24gc3VjaCBhcyB5b3VyIElQIGFkZHJlc3MgYW5kXHJcbiAgICAgICAgICAgICAgICAgIGJyb3dzZXIgZGV0YWlscyB3aGVuIHRoZWlyIHJlc291cmNlcyBsb2FkLCBhbmQgb3BlcmF0ZSB1bmRlciB0aGVpciBvd24gcHJpdmFjeVxyXG4gICAgICAgICAgICAgICAgICBwb2xpY2llcy5cclxuICAgICAgICAgICAgICAgIDwvcD5cclxuICAgICAgICAgICAgICA8L1BvbGljeVNlY3Rpb24+XHJcblxyXG4gICAgICAgICAgICAgIDxQb2xpY3lTZWN0aW9uIGlkPVwic2hhcmluZ1wiIG51bWJlcj17N30gdGl0bGU9XCJTaGFyaW5nIGFuZCB0aGlyZC1wYXJ0eSBzZXJ2aWNlc1wiPlxyXG4gICAgICAgICAgICAgICAgPHA+XHJcbiAgICAgICAgICAgICAgICAgIFdlIGRvIG5vdCBzZWxsIHlvdXIgcGVyc29uYWwgaW5mb3JtYXRpb24uIFdlIHNoYXJlIGl0IG9ubHkgd2l0aCBzZXJ2aWNlIHByb3ZpZGVyc1xyXG4gICAgICAgICAgICAgICAgICB3aG8gaGVscCB1cyBydW4gQU9UTVMgRVJQLCBhbmQgb25seSBhcyBuZWVkZWQgZm9yIHRoZSBzZXJ2aWNlcyB0aGV5IHByb3ZpZGU6XHJcbiAgICAgICAgICAgICAgICA8L3A+XHJcbiAgICAgICAgICAgICAgICA8UG9saWN5TGlzdFxyXG4gICAgICAgICAgICAgICAgICBpdGVtcz17W1xyXG4gICAgICAgICAgICAgICAgICAgICdTdXBhYmFzZSDigJQgaG9zdGVkIFBvc3RncmVTUUwgZGF0YWJhc2UgYW5kIGZpbGUgc3RvcmFnZSBmb3IgbWVudSBpbWFnZXMsIFdoYXRzQXBwIGF0dGFjaG1lbnRzIGFuZCBhc3Npc3RhbnQgZG9jdW1lbnRzLicsXHJcbiAgICAgICAgICAgICAgICAgICAgJ1JlbmRlciBhbmQgVmVyY2VsIOKAlCBjbG91ZCBob3N0aW5nIGZvciBvdXIgQVBJIGFuZCB3ZWJzaXRlOyBDbG91ZGZsYXJlIOKAlCBuZXR3b3JrIGFuZCBlZGdlIGRlbGl2ZXJ5LicsXHJcbiAgICAgICAgICAgICAgICAgICAgJ1Jhem9ycGF5IOKAlCBwYXltZW50IHByb2Nlc3NpbmcgZm9yIG9ubGluZSBwYXltZW50cy4gUmF6b3JwYXkgcmVjZWl2ZXMgdGhlIHBheW1lbnQgZGV0YWlscyB5b3UgZW50ZXIgb24gaXRzIGNoZWNrb3V0IGFuZCBzaGFyZXMgdGhlIHBheW1lbnQgc3RhdHVzIHdpdGggdXMuJyxcclxuICAgICAgICAgICAgICAgICAgICAnUmVzZW5kIGFuZCBHbWFpbC9TTVRQIGVtYWlsIHByb3ZpZGVycyDigJQgZGVsaXZlcnkgb2YgT1RQcywgcGFzc3dvcmQgcmVzZXRzLCBvcmRlciBjb25maXJtYXRpb25zLCBnaWZ0IGNhcmRzLCByZW1pbmRlcnMgYW5kIGZlZWRiYWNrIHJlcGxpZXMuJyxcclxuICAgICAgICAgICAgICAgICAgICAnR29vZ2xlIOKAlCBHb29nbGUgU2lnbi1JbiBmb3IgYXV0aGVudGljYXRpb24sIEdvb2dsZSBNYXBzIGRpc3RhbmNlIGNhbGN1bGF0aW9uIGZvciBkZWxpdmVyeSBmZWVzIHdoZXJlIGVuYWJsZWQsIGFuZCBHb29nbGUgRm9udHMuJyxcclxuICAgICAgICAgICAgICAgICAgICAnTWV0YSBXaGF0c0FwcCBCdXNpbmVzcyBQbGF0Zm9ybSAoV2hhdHNBcHAgQ2xvdWQgQVBJKSDigJQgc2VuZGluZyBhbmQgcmVjZWl2aW5nIFdoYXRzQXBwIG1lc3NhZ2VzLCB0ZW1wbGF0ZXMgYW5kIGRlbGl2ZXJ5IHJlY2VpcHRzLicsXHJcbiAgICAgICAgICAgICAgICAgICAgJ09wZW5BSSBvciBPcGVuUm91dGVyIOKAlCBpZiB0aGUgV2hhdHNBcHAgQUkgYXNzaXN0YW50IGlzIGVuYWJsZWQsIGN1c3RvbWVyIG1lc3NhZ2VzIGFuZCByZWxldmFudCBrbm93bGVkZ2UgbWF0ZXJpYWwgbWF5IGJlIHByb2Nlc3NlZCBieSB0aGUgY29uZmlndXJlZCBBSSBwcm92aWRlciB0byBnZW5lcmF0ZSBhIHJlcGx5LicsXHJcbiAgICAgICAgICAgICAgICAgICAgJ0xlYWZsZXQgLyBPcGVuU3RyZWV0TWFwIOKAlCBtYXAgdGlsZXMgYW5kIGdlb2NvZGluZyBzaG93biBpbiBkZWxpdmVyeSBhbmQgYWRkcmVzcyBzY3JlZW5zLicsXHJcbiAgICAgICAgICAgICAgICAgIF19XHJcbiAgICAgICAgICAgICAgICAvPlxyXG4gICAgICAgICAgICAgICAgPHA+XHJcbiAgICAgICAgICAgICAgICAgIFdlIG1heSBhbHNvIGRpc2Nsb3NlIGluZm9ybWF0aW9uIGlmIHJlcXVpcmVkIGJ5IGxhdywgY291cnQgb3JkZXIgb3IgYSBsYXdmdWxcclxuICAgICAgICAgICAgICAgICAgcmVxdWVzdCBmcm9tIGF1dGhvcml0aWVzLCBvciB0byBwcm90ZWN0IHRoZSByaWdodHMsIHNhZmV0eSBhbmQgc2VjdXJpdHkgb2YgQU9UTVNcclxuICAgICAgICAgICAgICAgICAgRVJQLCBvdXIgY3VzdG9tZXJzIGFuZCBvdXIgc3RhZmYuIE91ciBzZXJ2aWNlIHByb3ZpZGVycyBhcmUgcGVybWl0dGVkIHRvIHByb2Nlc3NcclxuICAgICAgICAgICAgICAgICAgaW5mb3JtYXRpb24gb25seSB0byBwcm92aWRlIHRoZWlyIHNlcnZpY2VzIHRvIHVzLlxyXG4gICAgICAgICAgICAgICAgPC9wPlxyXG4gICAgICAgICAgICAgIDwvUG9saWN5U2VjdGlvbj5cclxuXHJcbiAgICAgICAgICAgICAgPFBvbGljeVNlY3Rpb24gaWQ9XCJwYXltZW50c1wiIG51bWJlcj17OH0gdGl0bGU9XCJQYXltZW50c1wiPlxyXG4gICAgICAgICAgICAgICAgPHA+XHJcbiAgICAgICAgICAgICAgICAgIE9ubGluZSBwYXltZW50cyBhcmUgcHJvY2Vzc2VkIGJ5IFJhem9ycGF5LCBhIFBDSS1EU1MgY29tcGxpYW50IHBheW1lbnQgZ2F0ZXdheS5cclxuICAgICAgICAgICAgICAgICAgV2hlbiB5b3UgY2hvb3NlIHRvIHBheSBvbmxpbmUgeW91IGNvbXBsZXRlIHRoZSBwYXltZW50IG9uIFJhem9ycGF54oCZcyBjaGVja291dDtcclxuICAgICAgICAgICAgICAgICAgd2UgcmVjZWl2ZSBvbmx5IGNvbmZpcm1hdGlvbiBkZXRhaWxzIG5lZWRlZCB0byB2ZXJpZnkgYW5kIHJlY29yZCB0aGUgcGF5bWVudFxyXG4gICAgICAgICAgICAgICAgICBhZ2FpbnN0IHlvdXIgb3JkZXIuIENhc2ggcGF5bWVudHMgYXJlIHJlY29yZGVkIGFnYWluc3QgeW91ciBvcmRlciBieSBvdXIgc3RhZmYuXHJcbiAgICAgICAgICAgICAgICA8L3A+XHJcbiAgICAgICAgICAgICAgPC9Qb2xpY3lTZWN0aW9uPlxyXG5cclxuICAgICAgICAgICAgICA8UG9saWN5U2VjdGlvbiBpZD1cInJldGVudGlvblwiIG51bWJlcj17OX0gdGl0bGU9XCJEYXRhIHJldGVudGlvblwiPlxyXG4gICAgICAgICAgICAgICAgPHA+XHJcbiAgICAgICAgICAgICAgICAgIFdlIGtlZXAgcGVyc29uYWwgaW5mb3JtYXRpb24gb25seSBmb3IgYXMgbG9uZyBhcyBuZWVkZWQgZm9yIHRoZSBwdXJwb3NlcyBkZXNjcmliZWRcclxuICAgICAgICAgICAgICAgICAgaW4gdGhpcyBwb2xpY3kuIE9yZGVyLCBwYXltZW50IGFuZCBpbnZvaWNlIHJlY29yZHMgYXJlIHJldGFpbmVkIGZvciB0aGUgcGVyaW9kXHJcbiAgICAgICAgICAgICAgICAgIHJlcXVpcmVkIGJ5IGFwcGxpY2FibGUgdGF4IGFuZCBhY2NvdW50aW5nIGxhd3MuIEFjY291bnQsIGxveWFsdHkgYW5kIGZlZWRiYWNrIGRhdGFcclxuICAgICAgICAgICAgICAgICAgYXJlIGtlcHQgd2hpbGUgeW91ciBhY2NvdW50IGlzIGFjdGl2ZSBvciB1bnRpbCB5b3UgYXNrIHVzIHRvIGRlbGV0ZSB0aGVtLlxyXG4gICAgICAgICAgICAgICAgPC9wPlxyXG4gICAgICAgICAgICAgICAgPHA+XHJcbiAgICAgICAgICAgICAgICAgIFdoYXRzQXBwIGNvbnZlcnNhdGlvbnMgYW5kIGF0dGFjaG1lbnRzIGFyZSBrZXB0IHdoaWxlIHRoZXkgYXJlIG5lZWRlZCB0byBzZXJ2ZSB5b3VcclxuICAgICAgICAgICAgICAgICAgYW5kIG91ciB0ZWFtLCBhbmQgY2FuIGJlIHJlbW92ZWQgb24gcmVxdWVzdC4gQmFja3VwIGFuZCBzZWN1cml0eSByZWNvcmRzIG1heVxyXG4gICAgICAgICAgICAgICAgICBwZXJzaXN0IGZvciBhIGxpbWl0ZWQgcGVyaW9kIGJlZm9yZSB0aGV5IGFyZSBvdmVyd3JpdHRlbiBvciBkZWxldGVkLlxyXG4gICAgICAgICAgICAgICAgPC9wPlxyXG4gICAgICAgICAgICAgIDwvUG9saWN5U2VjdGlvbj5cclxuXHJcbiAgICAgICAgICAgICAgPFBvbGljeVNlY3Rpb24gaWQ9XCJzZWN1cml0eVwiIG51bWJlcj17MTB9IHRpdGxlPVwiRGF0YSBzZWN1cml0eVwiPlxyXG4gICAgICAgICAgICAgICAgPHA+XHJcbiAgICAgICAgICAgICAgICAgIFdlIHVzZSByZWFzb25hYmxlIHRlY2huaWNhbCBhbmQgb3JnYW5pc2F0aW9uYWwgc2FmZWd1YXJkcyBkZXNpZ25lZCB0byBwcm90ZWN0IHlvdXJcclxuICAgICAgICAgICAgICAgICAgaW5mb3JtYXRpb24sIGluY2x1ZGluZyBIVFRQUy9UTFMgZW5jcnlwdGlvbiBpbiB0cmFuc2l0LCBoYXNoZWQgcGFzc3dvcmRzLCBzaWduZWRcclxuICAgICAgICAgICAgICAgICAgc2Vzc2lvbiB0b2tlbnMsIHJvbGUtYmFzZWQgYWNjZXNzIGNvbnRyb2xzIGZvciBzdGFmZiwgZW5jcnlwdGVkIHN0b3JhZ2Ugb2ZcclxuICAgICAgICAgICAgICAgICAgV2hhdHNBcHAgY3JlZGVudGlhbHMsIGFuZCBhIHByaXZhdGUgc3RvcmFnZSBidWNrZXQgZm9yIGN1c3RvbWVyIGF0dGFjaG1lbnRzIHNlcnZlZFxyXG4gICAgICAgICAgICAgICAgICBvbmx5IHRocm91Z2ggc2hvcnQtbGl2ZWQgbGlua3MgdG8gYXV0aG9yaXNlZCBzdGFmZi5cclxuICAgICAgICAgICAgICAgIDwvcD5cclxuICAgICAgICAgICAgICAgIDxwPlxyXG4gICAgICAgICAgICAgICAgICBObyBtZXRob2Qgb2YgdHJhbnNtaXNzaW9uIG9yIHN0b3JhZ2Ugb3ZlciB0aGUgaW50ZXJuZXQgaXMgY29tcGxldGVseSBzZWN1cmUsIHNvXHJcbiAgICAgICAgICAgICAgICAgIHdlIGNhbm5vdCBndWFyYW50ZWUgYWJzb2x1dGUgc2VjdXJpdHkuIFBsZWFzZSBrZWVwIHlvdXIgYWNjb3VudCBwYXNzd29yZCBhbmRcclxuICAgICAgICAgICAgICAgICAgZGV2aWNlIHNlY3VyZSBhbmQgdGVsbCB1cyBwcm9tcHRseSBpZiB5b3Ugc3VzcGVjdCB1bmF1dGhvcmlzZWQgYWNjZXNzLlxyXG4gICAgICAgICAgICAgICAgPC9wPlxyXG4gICAgICAgICAgICAgIDwvUG9saWN5U2VjdGlvbj5cclxuXHJcbiAgICAgICAgICAgICAgPFBvbGljeVNlY3Rpb24gaWQ9XCJ5b3VyLXJpZ2h0c1wiIG51bWJlcj17MTF9IHRpdGxlPVwiWW91ciBwcml2YWN5IHJpZ2h0c1wiPlxyXG4gICAgICAgICAgICAgICAgPHA+U3ViamVjdCB0byBhcHBsaWNhYmxlIGxhdywgeW91IG1heTo8L3A+XHJcbiAgICAgICAgICAgICAgICA8UG9saWN5TGlzdFxyXG4gICAgICAgICAgICAgICAgICBpdGVtcz17W1xyXG4gICAgICAgICAgICAgICAgICAgICdSZXF1ZXN0IGFjY2VzcyB0byB0aGUgcGVyc29uYWwgaW5mb3JtYXRpb24gd2UgaG9sZCBhYm91dCB5b3UuJyxcclxuICAgICAgICAgICAgICAgICAgICAnUmVxdWVzdCBjb3JyZWN0aW9uIG9mIHBlcnNvbmFsIGluZm9ybWF0aW9uIHRoYXQgaXMgaW5hY2N1cmF0ZSBvciBpbmNvbXBsZXRlLicsXHJcbiAgICAgICAgICAgICAgICAgICAgJ1JlcXVlc3QgZGVsZXRpb24gb2YgeW91ciBwZXJzb25hbCBpbmZvcm1hdGlvbiwgaW5jbHVkaW5nIHlvdXIgYWNjb3VudC4nLFxyXG4gICAgICAgICAgICAgICAgICAgICdXaXRoZHJhdyBjb25zZW50IHRvIG1hcmtldGluZyBjb21tdW5pY2F0aW9ucyBvciB0byBwcm9jZXNzaW5nIGJhc2VkIG9uIGNvbnNlbnQuJyxcclxuICAgICAgICAgICAgICAgICAgICAnUmFpc2UgYSBxdWVzdGlvbiBvciBjb21wbGFpbnQgYWJvdXQgaG93IHdlIGhhbmRsZSB5b3VyIGluZm9ybWF0aW9uLicsXHJcbiAgICAgICAgICAgICAgICAgIF19XHJcbiAgICAgICAgICAgICAgICAvPlxyXG4gICAgICAgICAgICAgICAgPHA+XHJcbiAgICAgICAgICAgICAgICAgIFRvIGV4ZXJjaXNlIHRoZXNlIHJpZ2h0cywgZW1haWwgdXMgYXR7JyAnfVxyXG4gICAgICAgICAgICAgICAgICA8YSBjbGFzc05hbWU9XCJiYi1sZWdhbC1saW5rXCIgaHJlZj17YG1haWx0bzoke0NPTlRBQ1RfRU1BSUx9YH0+e0NPTlRBQ1RfRU1BSUx9PC9hPiBvclxyXG4gICAgICAgICAgICAgICAgICBjb250YWN0IG91ciB0ZWFtIG9uIFdoYXRzQXBwIG9yIGF0ICs5MSA4MDE5OSA1MjIzMy4gUGxlYXNlIGluY2x1ZGUgZW5vdWdoXHJcbiAgICAgICAgICAgICAgICAgIGluZm9ybWF0aW9uIGZvciB1cyB0byBpZGVudGlmeSB5b3VyIGFjY291bnQgb3Igb3JkZXJzLiBXZSBtYXkgbmVlZCB0byB2ZXJpZnkgeW91clxyXG4gICAgICAgICAgICAgICAgICBpZGVudGl0eSBiZWZvcmUgYWN0aW5nIG9uIGEgcmVxdWVzdCwgYW5kIHdlIHdpbGwgcmVzcG9uZCB3aXRoaW4gYSByZWFzb25hYmxlIHRpbWVcclxuICAgICAgICAgICAgICAgICAgYXMgcmVxdWlyZWQgYnkgYXBwbGljYWJsZSBsYXcuIFNvbWUgcmVjb3JkcyBtYXkgbmVlZCB0byBiZSByZXRhaW5lZCBmb3IgbGVnYWwsXHJcbiAgICAgICAgICAgICAgICAgIHRheCBvciBhY2NvdW50aW5nIHJlYXNvbnMuXHJcbiAgICAgICAgICAgICAgICA8L3A+XHJcbiAgICAgICAgICAgICAgPC9Qb2xpY3lTZWN0aW9uPlxyXG5cclxuICAgICAgICAgICAgICA8UG9saWN5U2VjdGlvbiBpZD1cImNoaWxkcmVuXCIgbnVtYmVyPXsxMn0gdGl0bGU9XCJDaGlsZHJlbidzIHByaXZhY3lcIj5cclxuICAgICAgICAgICAgICAgIDxwPlxyXG4gICAgICAgICAgICAgICAgICBBT1RNUyBFUlAgaXMgYSByZXN0YXVyYW50IHNlcnZpY2Ugbm90IGRpcmVjdGVkIGF0IGNoaWxkcmVuLiBXZSBkbyBub3Qga25vd2luZ2x5XHJcbiAgICAgICAgICAgICAgICAgIGNvbGxlY3QgcGVyc29uYWwgaW5mb3JtYXRpb24gZnJvbSBjaGlsZHJlbiB1bmRlciAxOCB3aXRob3V0IHRoZSBpbnZvbHZlbWVudCBvZiBhXHJcbiAgICAgICAgICAgICAgICAgIHBhcmVudCBvciBndWFyZGlhbi4gSWYgeW91IGJlbGlldmUgYSBjaGlsZCBoYXMgcHJvdmlkZWQgdXMgcGVyc29uYWwgaW5mb3JtYXRpb24sXHJcbiAgICAgICAgICAgICAgICAgIGNvbnRhY3QgdXMgYW5kIHdlIHdpbGwgdGFrZSBhcHByb3ByaWF0ZSBzdGVwcyB0byByZW1vdmUgaXQuXHJcbiAgICAgICAgICAgICAgICA8L3A+XHJcbiAgICAgICAgICAgICAgPC9Qb2xpY3lTZWN0aW9uPlxyXG5cclxuICAgICAgICAgICAgICA8UG9saWN5U2VjdGlvbiBpZD1cImludGVybmF0aW9uYWxcIiBudW1iZXI9ezEzfSB0aXRsZT1cIkludGVybmF0aW9uYWwgZGF0YSBwcm9jZXNzaW5nXCI+XHJcbiAgICAgICAgICAgICAgICA8cD5cclxuICAgICAgICAgICAgICAgICAgU29tZSBvZiBvdXIgaG9zdGluZywgcGF5bWVudCwgbWVzc2FnaW5nIGFuZCBBSSBzZXJ2aWNlIHByb3ZpZGVycyBtYXkgcHJvY2Vzc1xyXG4gICAgICAgICAgICAgICAgICBpbmZvcm1hdGlvbiBpbiBjb3VudHJpZXMgb3RoZXIgdGhhbiBJbmRpYS4gV2hlcmUgaW5mb3JtYXRpb24gaXMgdHJhbnNmZXJyZWRcclxuICAgICAgICAgICAgICAgICAgYWNyb3NzIGJvcmRlcnMsIHdlIHRha2Ugc3RlcHMgZGVzaWduZWQgdG8gZW5zdXJlIGl0IGlzIGhhbmRsZWQgaW4gYWNjb3JkYW5jZSB3aXRoXHJcbiAgICAgICAgICAgICAgICAgIHRoaXMgcG9saWN5IGFuZCBhcHBsaWNhYmxlIGRhdGEgcHJvdGVjdGlvbiBsYXdzLlxyXG4gICAgICAgICAgICAgICAgPC9wPlxyXG4gICAgICAgICAgICAgIDwvUG9saWN5U2VjdGlvbj5cclxuXHJcbiAgICAgICAgICAgICAgPFBvbGljeVNlY3Rpb24gaWQ9XCJjaGFuZ2VzXCIgbnVtYmVyPXsxNH0gdGl0bGU9XCJDaGFuZ2VzIHRvIHRoaXMgcG9saWN5XCI+XHJcbiAgICAgICAgICAgICAgICA8cD5cclxuICAgICAgICAgICAgICAgICAgV2UgbWF5IHVwZGF0ZSB0aGlzIFByaXZhY3kgUG9saWN5IGFzIG91ciBzZXJ2aWNlcywgdGVjaG5vbG9neSBvciBsZWdhbFxyXG4gICAgICAgICAgICAgICAgICBvYmxpZ2F0aW9ucyBjaGFuZ2UuIFRoZSByZXZpc2VkIHBvbGljeSB3aWxsIGJlIHB1Ymxpc2hlZCBvbiB0aGlzIHBhZ2Ugd2l0aCBhblxyXG4gICAgICAgICAgICAgICAgICB1cGRhdGVkIOKAnExhc3QgdXBkYXRlZOKAnSBkYXRlLiBJZiBhIGNoYW5nZSBpcyBzaWduaWZpY2FudCwgd2Ugd2lsbCBtYWtlIHJlYXNvbmFibGVcclxuICAgICAgICAgICAgICAgICAgZWZmb3J0cyB0byBicmluZyBpdCB0byB5b3VyIGF0dGVudGlvbi5cclxuICAgICAgICAgICAgICAgIDwvcD5cclxuICAgICAgICAgICAgICA8L1BvbGljeVNlY3Rpb24+XHJcblxyXG4gICAgICAgICAgICAgIDxQb2xpY3lTZWN0aW9uIGlkPVwiY29udGFjdFwiIG51bWJlcj17MTV9IHRpdGxlPVwiQ29udGFjdCB1c1wiPlxyXG4gICAgICAgICAgICAgICAgPHA+Rm9yIHF1ZXN0aW9ucywgcHJpdmFjeSByZXF1ZXN0cyBvciBjb21wbGFpbnRzLCByZWFjaCBvdXQgdG86PC9wPlxyXG4gICAgICAgICAgICAgICAgPGFkZHJlc3MgY2xhc3NOYW1lPVwiYmItbGVnYWwtYWRkcmVzc1wiPlxyXG4gICAgICAgICAgICAgICAgICA8c3Ryb25nPkFPVE1TIEVSUCDigJQgQSBTb3V0aCBJbmRpYW4gQXV0aGVudGljIEtpdGNoZW48L3N0cm9uZz5cclxuICAgICAgICAgICAgICAgICAgPGJyIC8+XHJcbiAgICAgICAgICAgICAgICAgIDJuZCBGbG9vciwgUG90aHVyaSBUb3dlcnMsIE9wcG9zaXRlIERWIE1hbm9yLCBNRyBSb2FkLCBWaWpheWF3YWRhLCBBbmRocmEgUHJhZGVzaCA1MjAwMTAsIEluZGlhXHJcbiAgICAgICAgICAgICAgICAgIDxiciAvPlxyXG4gICAgICAgICAgICAgICAgICBFbWFpbDogPGEgY2xhc3NOYW1lPVwiYmItbGVnYWwtbGlua1wiIGhyZWY9e2BtYWlsdG86JHtDT05UQUNUX0VNQUlMfWB9PntDT05UQUNUX0VNQUlMfTwvYT5cclxuICAgICAgICAgICAgICAgICAgPGJyIC8+XHJcbiAgICAgICAgICAgICAgICAgIFBob25lOiA8YSBjbGFzc05hbWU9XCJiYi1sZWdhbC1saW5rXCIgaHJlZj1cInRlbDorOTE4MDE5OTUyMjMzXCI+KzkxIDgwMTk5IDUyMjMzPC9hPlxyXG4gICAgICAgICAgICAgICAgICA8YnIgLz5cclxuICAgICAgICAgICAgICAgICAgV2Vic2l0ZTogPGEgY2xhc3NOYW1lPVwiYmItbGVnYWwtbGlua1wiIGhyZWY9XCJodHRwczovL3d3dy5iaXJ5YW5pLWJveC5jb21cIiB0YXJnZXQ9XCJfYmxhbmtcIiByZWw9XCJub29wZW5lciBub3JlZmVycmVyXCI+d3d3LmJpcnlhbmktYm94LmNvbTwvYT5cclxuICAgICAgICAgICAgICAgIDwvYWRkcmVzcz5cclxuICAgICAgICAgICAgICA8L1BvbGljeVNlY3Rpb24+XHJcbiAgICAgICAgICAgIDwvYXJ0aWNsZT5cclxuICAgICAgICAgIDwvZGl2PlxyXG4gICAgICAgIDwvZGl2PlxyXG4gICAgICA8L21haW4+XHJcblxyXG4gICAgICA8TGFuZGluZ0Zvb3RlciBvblNjcm9sbFRvU2VjdGlvbj17c2Nyb2xsVG9TZWN0aW9ufSAvPlxyXG4gICAgPC9kaXY+XHJcbiAgKTtcclxufVxyXG4iXX0=

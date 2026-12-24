@@ -41,6 +41,7 @@ import {
 } from '../utils/orderPreference';
 import '../styles/landing.css';
 import '../styles/turntable.css';
+import '../styles/turntable-quarter.css';
 import '../styles/reel.css';
 
 function useLandingBodyClass() {

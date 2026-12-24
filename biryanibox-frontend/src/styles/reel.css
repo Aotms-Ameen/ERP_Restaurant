@@ -2819,6 +2819,467 @@
   }
 }
 
+/* ── 10. REEL THEME FOR #qr-access, #reviews & #contact ──
+   Zero JSX/logic changes — pure high-contrast maroon, cream & saffron-gold styling. */
+
+/* INSTANT MOBILE ACCESS (#qr-access) — Warm cream canvas + Royal maroon QR card */
+.bb-app section#qr-access.bb-qr-section {
+  background: #fffaf3 !important;
+  color: #2c070c;
+  padding: 88px 0;
+  border-top: 1px solid rgba(91, 9, 22, 0.12);
+}
+
+.bb-app #qr-access .bb-eyebrow {
+  color: #c21d2d !important;
+  font-weight: 800;
+  letter-spacing: 0.22em;
+}
+
+.bb-app #qr-access h2.bb-section-title {
+  font-family: 'Barlow Condensed', sans-serif !important;
+  font-size: clamp(44px, 5.4vw, 68px) !important;
+  font-weight: 800 !important;
+  line-height: 0.94 !important;
+  text-transform: uppercase;
+  color: #2c070c !important;
+}
+
+.bb-app #qr-access .bb-serif-italic {
+  color: #c21d2d !important;
+  font-family: 'Playfair Display', Georgia, serif !important;
+  font-style: italic;
+  text-transform: none;
+  font-weight: 500;
+}
+
+.bb-app #qr-access p.bb-section-lead {
+  color: #4f2026 !important;
+}
+
+.bb-app #qr-access .bb-qr-url-box {
+  background: #fff !important;
+  border: 1.5px solid rgba(91, 9, 22, 0.18) !important;
+  border-radius: 16px !important;
+  box-shadow: 0 10px 26px rgba(74, 6, 18, 0.06);
+}
+
+.bb-app #qr-access .bb-qr-url-label {
+  color: #c21d2d !important;
+  font-weight: 800;
+}
+
+.bb-app #qr-access .bb-qr-url-value,
+.bb-app #qr-access .bb-qr-url-placeholder span {
+  color: #2c070c !important;
+  font-weight: 700;
+}
+
+.bb-app #qr-access .bb-qr-url-placeholder small {
+  color: #6b2d22 !important;
+}
+
+.bb-app #qr-access .bb-qr-form label span {
+  color: #4a0612 !important;
+  font-weight: 700;
+}
+
+.bb-app #qr-access .bb-qr-input-row input {
+  background: #fff !important;
+  color: #2c070c !important;
+  border: 1.5px solid rgba(91, 9, 22, 0.24) !important;
+  border-radius: 999px !important;
+}
+
+.bb-app #qr-access .bb-qr-input-row input::placeholder {
+  color: rgba(74, 24, 18, 0.52) !important;
+}
+
+.bb-app #qr-access .bb-btn-secondary {
+  background: #5b0916 !important;
+  color: #f2c438 !important;
+  border: 1.5px solid #5b0916 !important;
+  border-radius: 999px !important;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+}
+
+.bb-app #qr-access .bb-btn-secondary:hover {
+  background: #c21d2d !important;
+  border-color: #c21d2d !important;
+  color: #fff7ec !important;
+}
+
+.bb-app #qr-access .bb-qr-card {
+  background: linear-gradient(145deg, #5c0815 0%, #3a040c 60%, #240206 100%) !important;
+  border: 2px solid rgba(242, 196, 56, 0.55) !important;
+  border-radius: 26px !important;
+  box-shadow: 0 28px 60px rgba(42, 4, 10, 0.34) !important;
+  color: #fff7ec !important;
+}
+
+.bb-app #qr-access .bb-qr-card-brand {
+  color: #f2c438 !important;
+  font-weight: 800;
+  letter-spacing: 0.18em;
+}
+
+.bb-app #qr-access .bb-qr-frame {
+  background: #fffdf8 !important;
+  border: 2px solid #f2c438 !important;
+  border-radius: 18px !important;
+}
+
+.bb-app #qr-access .bb-qr-caption,
+.bb-app #qr-access .bb-qr-pending p {
+  color: #f3dfbe !important;
+}
+
+.bb-app #qr-access .bb-qr-pending h3 {
+  color: #fff7ec !important;
+}
+
+.bb-app #qr-access .bb-qr-pending-icon {
+  color: #f2c438 !important;
+}
+
+.bb-app #qr-access .bb-qr-card .bb-btn-primary {
+  background: #f2c438 !important;
+  color: #2c070c !important;
+  border: none !important;
+  border-radius: 999px !important;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+}
+
+.bb-app #qr-access .bb-qr-card .bb-btn-secondary {
+  background: transparent !important;
+  color: #fff7ec !important;
+  border: 1.5px solid rgba(242, 196, 56, 0.65) !important;
+}
+
+.bb-app #qr-access .bb-qr-card .bb-btn-secondary:hover {
+  background: rgba(242, 196, 56, 0.18) !important;
+  color: #f2c438 !important;
+}
+
+/* GUEST EXPERIENCES (#reviews) — Deep royal maroon + saffron gold stars */
+.bb-app section#reviews.bb-reviews {
+  background: linear-gradient(145deg, #2d050b 0%, #4d0814 55%, #240308 100%) !important;
+  color: #fff7ec !important;
+  padding: 88px 0;
+  border-top: 2px solid rgba(242, 196, 56, 0.25);
+  border-bottom: 2px solid rgba(242, 196, 56, 0.25);
+}
+
+.bb-app #reviews .bb-eyebrow {
+  color: #f2c438 !important;
+  font-weight: 800;
+  letter-spacing: 0.22em;
+}
+
+.bb-app #reviews h2.bb-section-title {
+  font-family: 'Barlow Condensed', sans-serif !important;
+  font-size: clamp(44px, 5.4vw, 68px) !important;
+  font-weight: 800 !important;
+  line-height: 0.94 !important;
+  text-transform: uppercase;
+  color: #fff7ec !important;
+}
+
+.bb-app #reviews .bb-serif-italic {
+  color: #f2c438 !important;
+  font-family: 'Playfair Display', Georgia, serif !important;
+  font-style: italic;
+  text-transform: none;
+  font-weight: 500;
+}
+
+.bb-app #reviews p.bb-section-lead {
+  color: #edd8bc !important;
+}
+
+.bb-app #reviews .bb-reviews-summary {
+  background: rgba(34, 3, 8, 0.68) !important;
+  border: 1.5px solid rgba(242, 196, 56, 0.35) !important;
+  border-radius: 20px !important;
+  padding: 20px 22px;
+}
+
+.bb-app #reviews .bb-reviews-average > strong {
+  color: #f2c438 !important;
+  font-family: 'Barlow Condensed', sans-serif !important;
+}
+
+.bb-app #reviews .bb-reviews-count {
+  color: #edd8bc !important;
+}
+
+.bb-app #reviews .bb-review-stars .is-on {
+  color: #f2c438 !important;
+}
+
+.bb-app #reviews .bb-review-stars .is-off {
+  color: rgba(255, 232, 198, 0.3) !important;
+}
+
+.bb-app #reviews .bb-btn-primary {
+  background: #f2c438 !important;
+  color: #2c070c !important;
+  border: none !important;
+  border-radius: 999px !important;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+}
+
+.bb-app #reviews .bb-btn-primary:hover {
+  background: #f9d45c !important;
+}
+
+.bb-app #reviews .bb-btn-secondary {
+  background: transparent !important;
+  color: #fff7ec !important;
+  border: 1.5px solid rgba(242, 196, 56, 0.6) !important;
+  border-radius: 999px !important;
+}
+
+.bb-app #reviews .bb-review-card,
+.bb-app #reviews .bb-reviews-state {
+  background: rgba(38, 4, 10, 0.72) !important;
+  border: 1px solid rgba(242, 196, 56, 0.28) !important;
+  border-radius: 20px !important;
+  color: #fff7ec !important;
+  box-shadow: 0 18px 36px rgba(0, 0, 0, 0.28);
+}
+
+.bb-app #reviews .bb-review-card:hover {
+  border-color: #f2c438 !important;
+}
+
+.bb-app #reviews .bb-review-type {
+  background: rgba(242, 196, 56, 0.18) !important;
+  color: #f2c438 !important;
+  border: 1px solid rgba(242, 196, 56, 0.4);
+  font-weight: 700;
+}
+
+.bb-app #reviews .bb-review-text,
+.bb-app #reviews .bb-reviews-state p {
+  color: #f5e5cd !important;
+}
+
+.bb-app #reviews .bb-reviews-state h3,
+.bb-app #reviews .bb-review-footer strong {
+  color: #fff7ec !important;
+}
+
+.bb-app #reviews .bb-review-footer span {
+  color: #dfbe93 !important;
+}
+
+.bb-app #reviews .bb-review-avatar {
+  background: #f2c438 !important;
+  color: #2c070c !important;
+  font-weight: 800;
+}
+
+.bb-app #reviews .bb-reviews-state-icon {
+  color: #f2c438 !important;
+  background: rgba(242, 196, 56, 0.14) !important;
+}
+
+/* PRIVATE DINING & ATELIER (#contact) — Warm cream canvas + Deep maroon concierge card */
+.bb-app section#contact.bb-contact {
+  background: #fffaf3 !important;
+  color: #2c070c;
+  padding: 88px 0;
+  border-top: 1px solid rgba(91, 9, 22, 0.12);
+}
+
+.bb-app #contact .bb-eyebrow {
+  color: #c21d2d !important;
+  font-weight: 800;
+  letter-spacing: 0.22em;
+}
+
+.bb-app #contact h2.bb-section-title {
+  font-family: 'Barlow Condensed', sans-serif !important;
+  font-size: clamp(44px, 5.4vw, 68px) !important;
+  font-weight: 800 !important;
+  line-height: 0.94 !important;
+  text-transform: uppercase;
+  color: #2c070c !important;
+}
+
+.bb-app #contact .bb-serif-italic {
+  color: #c21d2d !important;
+  font-family: 'Playfair Display', Georgia, serif !important;
+  font-style: italic;
+  text-transform: none;
+  font-weight: 500;
+}
+
+.bb-app #contact p.bb-section-lead {
+  color: #4f2026 !important;
+}
+
+.bb-app #contact .bb-meta-item {
+  background: #fff !important;
+  border: 1px solid rgba(91, 9, 22, 0.14);
+  border-radius: 16px;
+  padding: 14px 16px;
+  box-shadow: 0 8px 20px rgba(74, 6, 18, 0.06);
+}
+
+.bb-app #contact .bb-meta-item svg {
+  color: #c21d2d !important;
+  flex-shrink: 0;
+}
+
+.bb-app #contact .bb-meta-item strong {
+  color: #2c070c !important;
+  font-family: 'Barlow Condensed', sans-serif;
+  font-size: 19px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.bb-app #contact .bb-meta-item span {
+  color: #5c282e !important;
+}
+
+.bb-app #contact .bb-contact-card {
+  background: linear-gradient(145deg, #5c0815 0%, #3a040c 60%, #240206 100%) !important;
+  border: 2px solid rgba(242, 196, 56, 0.48) !important;
+  border-radius: 26px !important;
+  box-shadow: 0 28px 60px rgba(42, 4, 10, 0.34) !important;
+  color: #fff7ec !important;
+}
+
+.bb-app #contact .bb-inquiry-form h3,
+.bb-app #contact .bb-inquiry-done h3 {
+  font-family: 'Barlow Condensed', sans-serif !important;
+  font-size: 28px !important;
+  font-weight: 800 !important;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #fff7ec !important;
+}
+
+.bb-app #contact .bb-inquiry-form label span {
+  color: #f7d98c !important;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  font-size: 10.5px;
+}
+
+.bb-app #contact :is(input, select, textarea) {
+  background: rgba(24, 2, 6, 0.65) !important;
+  color: #fff7ec !important;
+  border: 1.5px solid rgba(242, 196, 56, 0.3) !important;
+  border-radius: 12px !important;
+}
+
+.bb-app #contact :is(input, textarea)::placeholder {
+  color: rgba(240, 214, 178, 0.72) !important;
+}
+
+.bb-app #contact select option {
+  background: #2d070c;
+  color: #fff7ec;
+}
+
+.bb-app #contact .bb-inquiry-done p {
+  color: #f3dfbe !important;
+}
+
+.bb-app #contact .bb-inquiry-badge {
+  background: #f2c438 !important;
+  color: #2c070c !important;
+}
+
+.bb-app #contact .bb-btn-primary {
+  background: #f2c438 !important;
+  color: #2c070c !important;
+  border: none !important;
+  border-radius: 999px !important;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+}
+
+.bb-app #contact .bb-btn-primary:hover {
+  background: #f9d45c !important;
+}
+
+.bb-app #contact .bb-btn-secondary {
+  background: transparent !important;
+  color: #fff7ec !important;
+  border: 1.5px solid rgba(242, 196, 56, 0.65) !important;
+  border-radius: 999px !important;
+}
+
+.bb-app #contact .bb-inquiry-error {
+  color: #fca5a5 !important;
+}
+
+/* GAMES (#games) — High-contrast cream/parchment tiles on deep ruby panel so
+   Tic-Tac-Toe grid, Memory Match cards & Quiz options POP clearly! */
+.bb-app section#games.rl-embed-maroon {
+  background: linear-gradient(160deg, #1b0307 0%, #3a0610 55%, #1f0408 100%) !important;
+}
+
+.bb-app #games .bg-secondary\/40 {
+  background-color: rgba(72, 10, 20, 0.88) !important;
+  border: 1.5px solid rgba(242, 196, 56, 0.38) !important;
+  box-shadow: 0 22px 48px rgba(0, 0, 0, 0.42) !important;
+}
+
+/* Tic-Tac-Toe 3x3 tiles, Memory cards & Quiz option buttons */
+.bb-app #games .bg-secondary\/60 {
+  background-color: #f6e7cf !important;
+  border: 2px solid #f2c438 !important;
+  color: #2c070c !important;
+  box-shadow: 0 6px 14px rgba(0, 0, 0, 0.28) !important;
+}
+
+.bb-app #games .bg-secondary\/60:hover {
+  background-color: #fff4df !important;
+  border-color: #ffd85e !important;
+  box-shadow: 0 0 0 3px rgba(242, 196, 56, 0.35), 0 10px 20px rgba(0, 0, 0, 0.32) !important;
+}
+
+/* Filled Tic-Tac-Toe cells & flipped/matched cards */
+.bb-app #games .grid button.bg-white\/5 {
+  background-color: #fff8ec !important;
+  border: 2px solid #f2c438 !important;
+  color: #2c070c !important;
+  box-shadow: 0 8px 18px rgba(0, 0, 0, 0.25) !important;
+}
+
+.bb-app #games .grid button .text-primary {
+  color: #b81928 !important;
+}
+
+.bb-app #games .grid button .text-white,
+.bb-app #games .grid button .text-white\/80 {
+  color: #2c070c !important;
+}
+
+/* Quiz options when inside cream tile stay readable */
+.bb-app #games button.bg-secondary\/60 :is(span, strong, p) {
+  color: #2c070c !important;
+}
+
+/* W / L / D / Pairs / Moves badges pop sharply */
+.bb-app #games .rounded-full.border {
+  border-color: rgba(242, 196, 56, 0.42) !important;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .rl-marquee-track,
   .rl-preloader-dot,

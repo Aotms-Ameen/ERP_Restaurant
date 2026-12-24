@@ -15,6 +15,7 @@ import {
   ChevronRight,
   Gamepad2,
   Gift,
+  Minus,
   MoveHorizontal,
   Plus,
   Utensils,
@@ -170,18 +171,31 @@ export function ReelCraftBanner({ onOrderNow }) {
   );
 }
 
-/* ── 3D Opening & Page-Turning Menu Flipbook (Signature reel animation 00:40–00:48!) ── */
+/* ── 3D Interactive Menu Book: Starts CLOSED -> Opens on click ->
+   LEFT page: matching category/dish photo · RIGHT page: menu list w/ +/- cart controls
+   + category pills underneath jumping directly to any category page ── */
+const BEST_BOOK_PHOTO_RX = {
+  biryani: /chicken.*dum.*biryani|chicken.*biryani/i,
+  appetizers: /chicken\s*lollipop|chicken\s*65/i,
+  starters: /chicken\s*lollipop|chicken\s*65/i,
+  curries: /butter\s*chicken|rogan\s*josh|kadai/i,
+  'main course': /butter\s*chicken|rogan\s*josh|kadai/i,
+  breads: /garlic\s*naan|butter\s*naan/i,
+  dessert: /gulab\s*jamun|double\s*ka\s*meetha/i,
+  desserts: /gulab\s*jamun|double\s*ka\s*meetha/i,
+  combos: /couple.*combo|chicken.*combo/i,
+  combo: /couple.*combo|chicken.*combo/i,
+  drinks: /mango\s*lassi|badam\s*milk/i,
+  beverages: /mango\s*lassi|badam\s*milk/i,
+};
+
 export function ReelMenuFlipbook() {
   const { menu } = useOrders();
-  const { addToCart } = useCart();
-  const prefersReducedMotion = useReducedMotion();
+  const { cart, addToCart, removeFromCart } = useCart();
   const sourceMenu = menu && menu.length > 0 ? menu : MOCK_MENU;
 
-  const bookRef = useRef(null);
-  const inView = useInView(bookRef, { once: true, amount: 0.35 });
-
-  // Group real menu items by category so each spread showcases 2 categories
-  const pages = useMemo(() => {
+  // One chapter/page per menu category
+  const chapters = useMemo(() => {
     const map = new Map();
     for (const item of sourceMenu) {
       if (!item) continue;
@@ -189,102 +203,68 @@ export function ReelMenuFlipbook() {
       if (!map.has(cat)) map.set(cat, []);
       map.get(cat).push(item);
     }
-    return Array.from(map.entries()).map(([category, items]) => ({
-      category,
-      items: items.slice(0, 6),
-    }));
+    return Array.from(map.entries()).map(([category, items]) => {
+      const key = category.toLowerCase();
+      const rx = BEST_BOOK_PHOTO_RX[key];
+      const coverItem = (rx && items.find((i) => rx.test(String(i.name || '')))) || items[0];
+      return {
+        category,
+        items,
+        coverItem,
+      };
+    });
   }, [sourceMenu]);
 
-  const spreads = useMemo(() => {
-    const list = [];
-    for (let i = 0; i < pages.length; i += 2) {
-      list.push({
-        left: pages[i],
-        right: pages[i + 1] || null,
-      });
+  const cartQtyMap = useMemo(() => {
+    const m = {};
+    for (const entry of cart) {
+      const id = entry._id || entry.id;
+      m[id] = (m[id] || 0) + (entry.quantity || 1);
     }
-    return list;
-  }, [pages]);
+    return m;
+  }, [cart]);
 
+  // Starts CLOSED — opens ONLY when user clicks the book (or a category pill below)
   const [isOpen, setIsOpen] = useState(false);
-  const [spreadIdx, setSpreadIdx] = useState(0);
+  const [pageIdx, setPageIdx] = useState(0);
   const [direction, setDirection] = useState(1);
+  const [previewDish, setPreviewDish] = useState(null);
 
-  // Auto-open the hardcover menu book in 3D when scrolled into view (like the reel!)
-  useEffect(() => {
-    if (!inView || isOpen) return undefined;
-    const t = setTimeout(() => setIsOpen(true), prefersReducedMotion ? 50 : 520);
-    return () => clearTimeout(t);
-  }, [inView, isOpen, prefersReducedMotion]);
+  const safeIdx = pageIdx < chapters.length ? pageIdx : 0;
+  const activeChapter = chapters[safeIdx] || chapters[0];
+  const leftDish = previewDish || activeChapter?.coverItem;
 
-  const activeSpread = spreads[spreadIdx] || spreads[0];
-
-  const turnSpread = (delta) => {
-    if (!spreads.length) return;
-    setDirection(delta >= 0 ? 1 : -1);
-    setSpreadIdx((prev) => (prev + delta + spreads.length) % spreads.length);
+  const turnToPage = (targetIdx) => {
+    if (!chapters.length) return;
+    const wrapped = ((targetIdx % chapters.length) + chapters.length) % chapters.length;
+    setDirection(wrapped >= safeIdx ? 1 : -1);
+    setPreviewDish(null);
+    setPageIdx(wrapped);
+    if (!isOpen) setIsOpen(true);
   };
 
-  const renderPage = (page, side) => {
-    if (!page) {
-      return (
-        <div className={`rl-book-page is-${side} is-blank`}>
-          <div className="rl-book-ornament">
-            <span>AOTMS ERP</span>
-            <small>Freshly Sealed Daily</small>
-            <p>
-              2nd Floor, Pothuri Towers, Opposite DV Manor, MG Road, Vijayawada
-            </p>
-          </div>
-        </div>
-      );
-    }
-    return (
-      <div className={`rl-book-page is-${side}`}>
-        <div className="rl-book-page-head">
-          <span className="rl-book-chapter">{page.category}</span>
-          <span className="rl-book-seal">AOTMS</span>
-        </div>
-        <ul className="rl-book-items">
-          {page.items.map((item) => {
-            const id = item._id || item.id;
-            return (
-              <li key={id} className="rl-book-item-row">
-                <div className="rl-book-item-info">
-                  <strong>{item.name}</strong>
-                  <span>{item.description || item.desc || 'Heirloom spices & fresh craft'}</span>
-                </div>
-                <div className="rl-book-item-right">
-                  <em>{formatINR(item.price)}</em>
-                  <button
-                    type="button"
-                    aria-label={`Add ${item.name} to cart`}
-                    onClick={() =>
-                      addToCart({
-                        id,
-                        _id: id,
-                        name: item.name,
-                        category: item.category,
-                        price: Number(item.price || 0),
-                        image: item.image,
-                        image_url: item.image_url,
-                      })
-                    }
-                  >
-                    <Plus size={11} strokeWidth={2.8} />
-                  </button>
-                </div>
-              </li>
-            );
-          })}
-        </ul>
-        <span className="rl-book-page-foot">{side === 'left' ? `CH. ${spreadIdx * 2 + 1}` : `CH. ${spreadIdx * 2 + 2}`}</span>
-      </div>
-    );
+  const turnPage = (delta) => {
+    if (!chapters.length) return;
+    setDirection(delta >= 0 ? 1 : -1);
+    setPreviewDish(null);
+    setPageIdx((prev) => (prev + delta + chapters.length) % chapters.length);
+  };
+
+  const handleAdd = (item) => {
+    const id = item._id || item.id;
+    addToCart({
+      id,
+      _id: id,
+      name: item.name,
+      category: item.category,
+      price: Number(item.price || 0),
+      image: item.image,
+      image_url: item.image_url,
+    });
   };
 
   return (
-    <section ref={bookRef} className="rl-book-section" aria-label="Interactive 3D Menu Book">
+    <section className="rl-book-section" aria-label="Interactive 3D Menu Book">
       <div className="rl-book-backdrop-text" aria-hidden="true">
         <span>THE MENU</span>
         <span>•</span>
@@ -300,6 +280,11 @@ export function ReelMenuFlipbook() {
           <h2>
             FLIP THROUGH THE <span>MENU</span>
           </h2>
+          <p className="rl-book-hint-text">
+            {isOpen
+              ? 'Hover any item to preview its photo on the left · Use + / − to update your cart'
+              : 'Click the book cover below — or pick a category — to open the menu'}
+          </p>
         </div>
 
         <div className="rl-book-stage">
@@ -310,13 +295,15 @@ export function ReelMenuFlipbook() {
                 type="button"
                 className="rl-book-cover"
                 onClick={() => setIsOpen(true)}
-                initial={{ rotateY: -22, scale: 0.9, opacity: 0 }}
+                initial={{ rotateY: -20, scale: 0.92, opacity: 0 }}
                 animate={{ rotateY: 0, scale: 1, opacity: 1 }}
-                exit={{ rotateY: -115, opacity: 0, scale: 0.94 }}
-                transition={{ duration: 0.65, ease: [0.22, 1, 0.36, 1] }}
-                whileHover={{ rotateY: -10, scale: 1.03 }}
+                exit={{ rotateY: -105, opacity: 0, scale: 0.95 }}
+                transition={{ duration: 0.55, ease: [0.22, 1, 0.36, 1] }}
+                whileHover={{ rotateY: -8, scale: 1.03, y: -4 }}
+                whileTap={{ scale: 0.98 }}
               >
-                <span className="rl-cover-border" />
+                <span className="rl-cover-spine" aria-hidden="true" />
+                <span className="rl-cover-border" aria-hidden="true" />
                 <img
                   src={assetUrl('image.png')}
                   alt=""
@@ -325,37 +312,182 @@ export function ReelMenuFlipbook() {
                 />
                 <strong>AOTMS ERP</strong>
                 <span className="rl-cover-sub">THE MENU</span>
-                <small>Tap to open book</small>
+                <span className="rl-cover-open-pill">Click to open</span>
               </motion.button>
             ) : (
               <motion.div
                 key="open-book"
                 className="rl-book-open"
-                initial={{ rotateX: 12, scale: 0.86, opacity: 0 }}
+                initial={{ rotateX: 10, scale: 0.88, opacity: 0 }}
                 animate={{ rotateX: 0, scale: 1, opacity: 1 }}
-                transition={{ type: 'spring', stiffness: 120, damping: 18 }}
+                exit={{ rotateY: 75, scale: 0.88, opacity: 0 }}
+                transition={{ type: 'spring', stiffness: 130, damping: 18 }}
               >
                 <div className="rl-book-spine" aria-hidden="true" />
+
                 <AnimatePresence mode="wait" custom={direction}>
                   <motion.div
-                    key={`spread-${spreadIdx}`}
+                    key={`chapter-${safeIdx}-${activeChapter?.category}`}
                     className="rl-book-spread"
                     custom={direction}
                     initial={{
                       opacity: 0,
-                      rotateY: direction > 0 ? 18 : -18,
-                      x: direction > 0 ? 24 : -24,
+                      rotateY: direction > 0 ? 16 : -16,
+                      x: direction > 0 ? 22 : -22,
                     }}
                     animate={{ opacity: 1, rotateY: 0, x: 0 }}
                     exit={{
                       opacity: 0,
-                      rotateY: direction > 0 ? -24 : 24,
-                      x: direction > 0 ? -24 : 24,
+                      rotateY: direction > 0 ? -20 : 20,
+                      x: direction > 0 ? -22 : 22,
                     }}
-                    transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
+                    transition={{ duration: 0.4, ease: [0.22, 1, 0.36, 1] }}
                   >
-                    {renderPage(activeSpread?.left, 'left')}
-                    {renderPage(activeSpread?.right, 'right')}
+                    {/* LEFT PAGE: Full-bleed Photo Matching the Right Page Category / Hovered Dish */}
+                    <div className="rl-book-page is-left is-photo-page">
+                      <AnimatePresence mode="wait">
+                        <motion.img
+                          key={`left-pic-${leftDish?._id || leftDish?.id || activeChapter?.category}`}
+                          src={leftDish ? resolveMenuImage(leftDish, { preferLocal: true }) : HERO_FALLBACK_FRAME}
+                          alt={leftDish?.name || activeChapter?.category}
+                          className="rl-book-photo"
+                          initial={{ opacity: 0.25, scale: 1.06 }}
+                          animate={{ opacity: 1, scale: 1 }}
+                          exit={{ opacity: 0.25, scale: 0.98 }}
+                          transition={{ duration: 0.34, ease: [0.22, 1, 0.36, 1] }}
+                          onError={(e) => {
+                            const fallback = getLocalMenuImage(leftDish);
+                            if (!e.currentTarget.dataset.localTried) {
+                              e.currentTarget.dataset.localTried = '1';
+                              e.currentTarget.src = fallback;
+                            } else {
+                              e.currentTarget.onerror = null;
+                              e.currentTarget.src = HERO_FALLBACK_FRAME;
+                            }
+                          }}
+                        />
+                      </AnimatePresence>
+                      <div className="rl-book-photo-shade" aria-hidden="true" />
+                      <div className="rl-book-photo-caption">
+                        <span className="rl-book-photo-cat">{activeChapter?.category}</span>
+                        <strong>{leftDish?.name || activeChapter?.category}</strong>
+                        {leftDish?.price != null && (
+                          <span className="rl-book-photo-price">{formatINR(leftDish.price)}</span>
+                        )}
+                      </div>
+                      <span className="rl-book-photo-num">
+                        PAGE {String(safeIdx * 2 + 1).padStart(2, '0')}
+                      </span>
+                    </div>
+
+                    {/* RIGHT PAGE: Menu List Text + Live + / - Cart Controls */}
+                    <div className="rl-book-page is-right">
+                      <div className="rl-book-page-head">
+                        <span className="rl-book-chapter">{activeChapter?.category}</span>
+                        <span className="rl-book-seal">
+                          {activeChapter?.items?.length || 0} DISHES
+                        </span>
+                      </div>
+
+                      <ul
+                        className="rl-book-items"
+                        onMouseLeave={() => setPreviewDish(null)}
+                      >
+                        {(activeChapter?.items || []).map((item) => {
+                          const id = item._id || item.id;
+                          const qty = cartQtyMap[id] || 0;
+                          const isVeg = Boolean(item.is_veg ?? item.isVeg ?? false);
+                          const isAvailable =
+                            (item.is_available ?? item.available ?? true) &&
+                            (item.stock == null || item.stock > 0);
+                          return (
+                            <li
+                              key={id}
+                              className={`rl-book-item-row ${qty > 0 ? 'is-in-cart' : ''}`}
+                              onMouseEnter={() => setPreviewDish(item)}
+                              onFocus={() => setPreviewDish(item)}
+                            >
+                              <div className="rl-book-item-info">
+                                <div className="rl-book-item-title-line">
+                                  <span
+                                    className={`rl-book-diet ${isVeg ? 'is-veg' : 'is-non-veg'}`}
+                                    aria-label={isVeg ? 'Vegetarian' : 'Non-Vegetarian'}
+                                  />
+                                  <strong>{item.name}</strong>
+                                </div>
+                                <span>
+                                  {item.description || item.desc || 'Heirloom spices & fresh craft'}
+                                </span>
+                              </div>
+
+                              <div className="rl-book-item-right">
+                                <em>{formatINR(item.price)}</em>
+                                {qty > 0 ? (
+                                  <div className="rl-book-stepper" aria-label={`Quantity for ${item.name}`}>
+                                    <button
+                                      type="button"
+                                      aria-label={`Remove one ${item.name}`}
+                                      onClick={() => removeFromCart(id)}
+                                    >
+                                      <Minus size={11} strokeWidth={2.8} />
+                                    </button>
+                                    <span>{qty}</span>
+                                    <button
+                                      type="button"
+                                      disabled={!isAvailable}
+                                      aria-label={`Add one more ${item.name}`}
+                                      onClick={() => handleAdd(item)}
+                                    >
+                                      <Plus size={11} strokeWidth={2.8} />
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    disabled={!isAvailable}
+                                    className="rl-book-add-btn"
+                                    aria-label={`Add ${item.name} to cart`}
+                                    onClick={() => handleAdd(item)}
+                                  >
+                                    <Plus size={11} strokeWidth={2.8} />
+                                    <span>Add</span>
+                                  </button>
+                                )}
+                              </div>
+                            </li>
+                          );
+                        })}
+                      </ul>
+
+                      <div className="rl-book-page-foot-row">
+                        <span className="rl-book-foot-meta">
+                          PAGE {String(safeIdx * 2 + 2).padStart(2, '0')} · AOTMS ERP
+                        </span>
+                        {chapters.length > 1 && (
+                          <div className="rl-book-foot-nav">
+                            <button
+                              type="button"
+                              className="rl-book-inline-btn is-prev"
+                              aria-label="Previous page"
+                              onClick={() => turnPage(-1)}
+                            >
+                              <ChevronLeft size={13} strokeWidth={2.5} />
+                            </button>
+                            <button
+                              type="button"
+                              className="rl-book-inline-btn is-next"
+                              aria-label={`Next page: ${chapters[(safeIdx + 1) % chapters.length]?.category}`}
+                              onClick={() => turnPage(1)}
+                            >
+                              <span>
+                                Next: {chapters[(safeIdx + 1) % chapters.length]?.category}
+                              </span>
+                              <ChevronRight size={13} strokeWidth={2.6} />
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    </div>
                   </motion.div>
                 </AnimatePresence>
               </motion.div>
@@ -363,19 +495,43 @@ export function ReelMenuFlipbook() {
           </AnimatePresence>
         </div>
 
+        {/* Category Jump Pills Underneath the Book — opens directly to that category page! */}
+        <div className="rl-book-categories" role="tablist" aria-label="Jump to menu category page">
+          {chapters.map((ch, idx) => {
+            const isCurrent = isOpen && idx === safeIdx;
+            return (
+              <button
+                key={ch.category}
+                type="button"
+                role="tab"
+                aria-selected={isCurrent}
+                className={`rl-book-cat-pill ${isCurrent ? 'is-active' : ''}`}
+                onClick={() => turnToPage(idx)}
+              >
+                <span>{ch.category}</span>
+                <small>{ch.items.length}</small>
+              </button>
+            );
+          })}
+        </div>
+
         <div className="rl-book-controls">
-          <button type="button" onClick={() => setIsOpen((v) => !v)} className="rl-book-toggle-btn">
+          <button
+            type="button"
+            onClick={() => setIsOpen((v) => !v)}
+            className="rl-book-toggle-btn"
+          >
             {isOpen ? 'Close Cover' : 'Open Book'}
           </button>
-          {isOpen && spreads.length > 1 && (
+          {isOpen && chapters.length > 1 && (
             <div className="rl-book-pager">
-              <button type="button" onClick={() => turnSpread(-1)} aria-label="Previous spread">
+              <button type="button" onClick={() => turnPage(-1)} aria-label="Previous category page">
                 <ChevronLeft size={16} />
               </button>
               <span>
-                {spreadIdx + 1} / {spreads.length}
+                {safeIdx + 1} / {chapters.length}
               </span>
-              <button type="button" onClick={() => turnSpread(1)} aria-label="Next spread">
+              <button type="button" onClick={() => turnPage(1)} aria-label="Next category page">
                 <ChevronRight size={16} />
               </button>
             </div>

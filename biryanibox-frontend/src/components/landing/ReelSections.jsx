@@ -42,39 +42,18 @@ const MARQUEE_DEFAULT = [
 
 const DELICIOUS_WORDS = ['DANGEROUSLY', 'MUCH TOO', 'WILDLY', 'SERIOUSLY'];
 
-/* ── Animated numeric counter (e.g., 18h, 24m, 55m) ── */
+/* ── Fixed pillar metric (e.g., 18h, 24m, 55m) — rendered directly so values never reset or drift ── */
 function AnimatedMetric({ value }) {
-  const ref = useRef(null);
-  const inView = useInView(ref, { once: true, amount: 0.5 });
-  const prefersReducedMotion = useReducedMotion();
-  const match = String(value || '').match(/^(\d+)(.*)$/);
-  const targetNum = match ? Number(match[1]) : 0;
-  const suffix = match ? match[2] : value;
-  const [display, setDisplay] = useState(prefersReducedMotion ? targetNum : 0);
-
-  useEffect(() => {
-    if (!inView || !match) return undefined;
-    if (prefersReducedMotion) {
-      setDisplay(targetNum);
-      return undefined;
-    }
-    const start = performance.now();
-    const duration = 900;
-    let rafId;
-    const tick = (now) => {
-      const t = Math.min(1, (now - start) / duration);
-      const eased = 1 - Math.pow(1 - t, 3);
-      setDisplay(Math.round(targetNum * eased));
-      if (t < 1) rafId = requestAnimationFrame(tick);
-    };
-    rafId = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(rafId);
-  }, [inView, targetNum, match, prefersReducedMotion]);
-
   return (
-    <span ref={ref} className="rl-pillar-num">
-      {match ? `${display}${suffix}` : value}
-    </span>
+    <motion.span
+      className="rl-pillar-num"
+      initial={{ opacity: 0, y: 10 }}
+      whileInView={{ opacity: 1, y: 0 }}
+      viewport={{ once: true, amount: 0.4 }}
+      transition={{ duration: 0.4, ease: [0.22, 1, 0.36, 1] }}
+    >
+      {value}
+    </motion.span>
   );
 }
 

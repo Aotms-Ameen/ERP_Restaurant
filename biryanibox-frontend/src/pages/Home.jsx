@@ -578,9 +578,15 @@ export default function Home() {
           onChangeOrderMode={() => setChooserOpen(true)}
         />
 
+        <ReelMenuFlipbook />
+
+        <ReelDeliciousFanCarousel />
+
+        <ReelFeaturedSpecialCard />
+
         <ReelCraftBanner onOrderNow={() => scrollToSection('menu')} />
 
-        <ReelMenuFlipbook />
+        <ReelIngredientsEditorial />
 
         <section id="reservations" className="bb-embed bb-embed-section rl-embed-dark">
           <Reservations embedded />
@@ -596,12 +602,6 @@ export default function Home() {
             'VIJAYAWADA · MG ROAD',
           ]}
         />
-
-        <ReelDeliciousFanCarousel />
-
-        <ReelFeaturedSpecialCard />
-
-        <ReelIngredientsEditorial />
 
         <ReelExperiencesStrip onJump={scrollToSection} />
 

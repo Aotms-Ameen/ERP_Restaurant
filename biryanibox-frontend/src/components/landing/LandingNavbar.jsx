@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
 import { ChevronDown, LayoutDashboard, LogOut, Menu, ShoppingBag, User, X } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth, useCart } from '../../context/useContextHooks';
@@ -146,7 +147,7 @@ export default function LandingNavbar({ onScrollToSection, forceVisible = false,
             aria-label={`View cart with ${totalItems} items`}
           >
             <ShoppingBag size={14} strokeWidth={1.75} />
-            <span>{totalItems}</span>
+            <span key={totalItems} className="micro-num">{totalItems}</span>
           </button>
 
           {user ? (
@@ -159,33 +160,50 @@ export default function LandingNavbar({ onScrollToSection, forceVisible = false,
               >
                 <User size={13} strokeWidth={1.75} />
                 <span>{user.name?.split(' ')[0] || 'Account'}</span>
-                <ChevronDown size={13} strokeWidth={1.75} />
+                <ChevronDown
+                  size={13}
+                  strokeWidth={1.75}
+                  style={{
+                    transform: profileOpen ? 'rotate(180deg)' : 'rotate(0deg)',
+                    transition: 'transform 0.22s cubic-bezier(0.22, 1, 0.36, 1)',
+                  }}
+                />
               </button>
 
-              {profileOpen && (
-                <div className="bb-profile-dropdown" role="menu">
-                  <button type="button" onClick={() => handleRoute('/profile')}>
-                    <User size={14} />
-                    <span>Profile Hub</span>
-                  </button>
-                  {isStaff && (
-                    <button type="button" onClick={() => handleRoute('/dashboard')}>
-                      <LayoutDashboard size={14} />
-                      <span>Staff Dashboard</span>
+              <AnimatePresence>
+                {profileOpen && (
+                  <motion.div
+                    className="bb-profile-dropdown"
+                    role="menu"
+                    initial={{ opacity: 0, y: -6, scale: 0.97 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    exit={{ opacity: 0, y: -6, scale: 0.97 }}
+                    transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                    style={{ transformOrigin: 'top right' }}
+                  >
+                    <button type="button" onClick={() => handleRoute('/profile')}>
+                      <User size={14} />
+                      <span>Profile Hub</span>
                     </button>
-                  )}
-                  {isRider && (
-                    <button type="button" onClick={() => handleRoute('/rider')}>
-                      <LayoutDashboard size={14} />
-                      <span>Rider Portal</span>
+                    {isStaff && (
+                      <button type="button" onClick={() => handleRoute('/dashboard')}>
+                        <LayoutDashboard size={14} />
+                        <span>Staff Dashboard</span>
+                      </button>
+                    )}
+                    {isRider && (
+                      <button type="button" onClick={() => handleRoute('/rider')}>
+                        <LayoutDashboard size={14} />
+                        <span>Rider Portal</span>
+                      </button>
+                    )}
+                    <button type="button" className="is-danger" onClick={handleLogout}>
+                      <LogOut size={14} />
+                      <span>Sign Out</span>
                     </button>
-                  )}
-                  <button type="button" className="is-danger" onClick={handleLogout}>
-                    <LogOut size={14} />
-                    <span>Sign Out</span>
-                  </button>
-                </div>
-              )}
+                  </motion.div>
+                )}
+              </AnimatePresence>
             </div>
           ) : (
             <button
@@ -220,57 +238,68 @@ export default function LandingNavbar({ onScrollToSection, forceVisible = false,
             aria-expanded={mobileMenuOpen}
             onClick={() => setMobileMenuOpen((prev) => !prev)}
           >
-            {mobileMenuOpen ? <X size={18} strokeWidth={1.8} /> : <Menu size={18} strokeWidth={1.8} />}
+            <span key={mobileMenuOpen ? 'close' : 'open'} className="micro-icon-pop" style={{ display: 'inline-flex' }}>
+              {mobileMenuOpen ? <X size={18} strokeWidth={1.8} /> : <Menu size={18} strokeWidth={1.8} />}
+            </span>
           </button>
         </div>
       </div>
 
-      {mobileMenuOpen && (
-        <nav className="bb-mobile-drawer" aria-label="Mobile Navigation">
-          <a href="#top" onClick={(e) => handleSection(e, 'top')}>
-            Home
-          </a>
-          <a href="#menu" onClick={(e) => handleSection(e, 'menu')}>
-            Menu
-          </a>
-          <a href="#reviews" onClick={(e) => handleSection(e, 'reviews')}>
-            Reviews
-          </a>
-          <a href="#reservations" onClick={(e) => handleSection(e, 'reservations')}>
-            Reservations
-          </a>
-          <a href="#catering" onClick={(e) => handleSection(e, 'catering')}>
-            Catering
-          </a>
-          <a href="#contact" onClick={(e) => handleSection(e, 'contact')}>
-            Contact Us
-          </a>
-          {user ? (
-            <>
-              <button type="button" onClick={() => handleRoute('/profile')}>
-                Profile Hub
-              </button>
-              {isStaff && (
-                <button type="button" onClick={() => handleRoute('/dashboard')}>
-                  Staff Dashboard
+      <AnimatePresence>
+        {mobileMenuOpen && (
+          <motion.nav
+            className="bb-mobile-drawer"
+            aria-label="Mobile Navigation"
+            initial={{ opacity: 0, y: -10 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -10 }}
+            transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+          >
+            <a href="#top" onClick={(e) => handleSection(e, 'top')}>
+              Home
+            </a>
+            <a href="#menu" onClick={(e) => handleSection(e, 'menu')}>
+              Menu
+            </a>
+            <a href="#reviews" onClick={(e) => handleSection(e, 'reviews')}>
+              Reviews
+            </a>
+            <a href="#reservations" onClick={(e) => handleSection(e, 'reservations')}>
+              Reservations
+            </a>
+            <a href="#catering" onClick={(e) => handleSection(e, 'catering')}>
+              Catering
+            </a>
+            <a href="#contact" onClick={(e) => handleSection(e, 'contact')}>
+              Contact Us
+            </a>
+            {user ? (
+              <>
+                <button type="button" onClick={() => handleRoute('/profile')}>
+                  Profile Hub
                 </button>
-              )}
-              {isRider && (
-                <button type="button" onClick={() => handleRoute('/rider')}>
-                  Rider Portal
+                {isStaff && (
+                  <button type="button" onClick={() => handleRoute('/dashboard')}>
+                    Staff Dashboard
+                  </button>
+                )}
+                {isRider && (
+                  <button type="button" onClick={() => handleRoute('/rider')}>
+                    Rider Portal
+                  </button>
+                )}
+                <button type="button" className="is-danger" onClick={handleLogout}>
+                  Sign Out
                 </button>
-              )}
-              <button type="button" className="is-danger" onClick={handleLogout}>
-                Sign Out
+              </>
+            ) : (
+              <button type="button" onClick={() => handleRoute('/auth')}>
+                Sign In
               </button>
-            </>
-          ) : (
-            <button type="button" onClick={() => handleRoute('/auth')}>
-              Sign In
-            </button>
-          )}
-        </nav>
-      )}
+            )}
+          </motion.nav>
+        )}
+      </AnimatePresence>
     </header>
   );
 }

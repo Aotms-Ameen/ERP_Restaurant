@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { Star, CheckCircle2, AlertCircle, Loader, ArrowLeft, Heart } from 'lucide-react';
 import { reviewManagementAPI } from '../services/api';
@@ -22,10 +22,33 @@ function useLandingBodyClass() {
   }, []);
 }
 
+const BURST_ANGLES = [-90, -45, 0, 45, 90, 135, 180, 225];
+
 const StarsPicker = ({ value, onChange, disabled }) => {
   const [hover, setHover] = useState(0);
+  const [sinking, setSinking] = useState(0);
+  const [burstAt, setBurstAt] = useState(0);
+  const [burstKey, setBurstKey] = useState(0);
+  const sinkTimer = useRef(0);
+  const burstTimer = useRef(0);
   const shown = hover || value;
   const labels = ['', 'Poor', 'Fair', 'Good', 'Very good', 'Excellent'];
+
+  useEffect(() => () => {
+    window.clearTimeout(sinkTimer.current);
+    window.clearTimeout(burstTimer.current);
+  }, []);
+
+  const pick = (n) => {
+    onChange(n);
+    setSinking(n);
+    setBurstAt(n);
+    setBurstKey((k) => k + 1);
+    window.clearTimeout(sinkTimer.current);
+    window.clearTimeout(burstTimer.current);
+    sinkTimer.current = window.setTimeout(() => setSinking((cur) => (cur === n ? 0 : cur)), 480);
+    burstTimer.current = window.setTimeout(() => setBurstAt((cur) => (cur === n ? 0 : cur)), 560);
+  };
 
   return (
     <div className="bb-feedback-stars-wrap">
@@ -37,15 +60,37 @@ const StarsPicker = ({ value, onChange, disabled }) => {
             role="radio"
             aria-checked={value === n}
             aria-label={`${n} star${n === 1 ? '' : 's'} — ${labels[n]}`}
-            className={`bb-star-btn${n <= shown ? ' is-on' : ''}`}
+            className={`bb-star-btn${n <= shown ? ' is-on' : ''}${sinking === n ? ' is-sinking' : ''}`}
             disabled={disabled}
-            onClick={() => onChange(n)}
+            onClick={() => pick(n)}
             onMouseEnter={() => setHover(n)}
             onMouseLeave={() => setHover(0)}
             onFocus={() => setHover(n)}
             onBlur={() => setHover(0)}
           >
-            <Star size={30} strokeWidth={1.5} fill={n <= shown ? 'currentColor' : 'none'} aria-hidden="true" />
+            {burstAt === n && (
+              <React.Fragment key={burstKey}>
+                {BURST_ANGLES.map((deg, i) => {
+                  const rad = (deg * Math.PI) / 180;
+                  const dist = i % 2 === 0 ? 17 : 13;
+                  return (
+                    <span
+                      key={deg}
+                      className={`bb-star-burst${i === 0 ? ' is-core' : ''}`}
+                      style={{
+                        '--micro-dx': `${Math.cos(rad) * dist}px`,
+                        '--micro-dy': `${Math.sin(rad) * dist}px`,
+                        animationDelay: `${i * 14}ms`,
+                      }}
+                      aria-hidden="true"
+                    />
+                  );
+                })}
+              </React.Fragment>
+            )}
+            <span className="bb-star-glyph">
+              <Star size={30} strokeWidth={1.5} fill={n <= shown ? 'currentColor' : 'none'} aria-hidden="true" />
+            </span>
           </button>
         ))}
       </div>
@@ -225,7 +270,7 @@ export default function FeedbackPage() {
 
           {(phase === 'success' || phase === 'already') && (
             <div className="bb-feedback-card bb-feedback-center bb-feedback-done">
-              <span className="bb-feedback-state-icon" aria-hidden="true">
+              <span className="bb-feedback-state-icon micro-icon-pop" aria-hidden="true">
                 {phase === 'success' ? <CheckCircle2 size={24} strokeWidth={1.8} /> : <Heart size={22} strokeWidth={1.8} />}
               </span>
               <span className="bb-eyebrow">{phase === 'success' ? 'FEEDBACK RECEIVED' : 'ALREADY RECEIVED'}</span>

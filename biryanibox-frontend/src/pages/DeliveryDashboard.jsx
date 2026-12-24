@@ -560,13 +560,24 @@ const DeliveryCard = ({ delivery, onAccept, onSkip, onPickup, onTransit, onDeliv
             </button>
           </div>
         )}
-        {showMap && (
-          <DeliveryMap
-            address={delivery.delivery_address || order.delivery_address}
-            label="Delivery Destination"
-            onDistanceCalc={handleDistanceCalc}
-          />
-        )}
+        <AnimatePresence initial={false}>
+          {showMap && (
+            <motion.div
+              key="delivery-map"
+              initial={{ opacity: 0, height: 0 }}
+              animate={{ opacity: 1, height: 'auto' }}
+              exit={{ opacity: 0, height: 0 }}
+              transition={{ duration: 0.26, ease: [0.22, 1, 0.36, 1] }}
+              style={{ overflow: 'hidden' }}
+            >
+              <DeliveryMap
+                address={delivery.delivery_address || order.delivery_address}
+                label="Delivery Destination"
+                onDistanceCalc={handleDistanceCalc}
+              />
+            </motion.div>
+          )}
+        </AnimatePresence>
       </div>
 
       {/* Step Progress Tracker */}
@@ -599,7 +610,7 @@ const DeliveryCard = ({ delivery, onAccept, onSkip, onPickup, onTransit, onDeliv
       <div className="px-5 pb-5 flex flex-wrap gap-2">
         {canAccept && (
           <>
-            <button onClick={() => onAccept(delivery._id)} disabled={actLoading}
+            <button onClick={() => onAccept(delivery._id)} disabled={actLoading} aria-busy={actLoading}
               className="flex-1 flex items-center justify-center gap-2 bg-gradient-to-r from-orange-500 to-amber-500 hover:from-orange-600 hover:to-amber-600 text-white text-xs font-black py-3 px-4 rounded-xl transition-all disabled:opacity-50 shadow-lg shadow-orange-500/30">
               <CheckSquare size={14} /> Accept Delivery
             </button>
@@ -618,19 +629,19 @@ const DeliveryCard = ({ delivery, onAccept, onSkip, onPickup, onTransit, onDeliv
           </button>
         )}
         {canPickup && dispatched && (
-          <button onClick={() => onPickup(delivery._id)} disabled={actLoading}
+          <button onClick={() => onPickup(delivery._id)} disabled={actLoading} aria-busy={actLoading}
             className="flex-1 flex items-center justify-center gap-2 bg-gradient-to-r from-blue-500 to-indigo-500 hover:from-blue-600 hover:to-indigo-600 text-white text-xs font-black py-3 px-4 rounded-xl transition-all disabled:opacity-50 shadow-lg shadow-blue-500/25">
             <Package size={14} /> 📦 Mark Picked Up
           </button>
         )}
         {canTransit && (
-          <button onClick={() => onTransit(delivery._id)} disabled={actLoading}
+          <button onClick={() => onTransit(delivery._id)} disabled={actLoading} aria-busy={actLoading}
             className="flex-1 flex items-center justify-center gap-2 bg-gradient-to-r from-orange-500 to-amber-500 hover:from-orange-600 hover:to-amber-600 text-white text-xs font-black py-3 px-4 rounded-xl transition-all disabled:opacity-50 shadow-lg shadow-orange-500/25">
             <Navigation size={14} /> 🛵 I'm On the Way
           </button>
         )}
         {canDeliver && (
-          <button onClick={() => onDeliver(delivery._id)} disabled={actLoading}
+          <button onClick={() => onDeliver(delivery._id)} disabled={actLoading} aria-busy={actLoading}
             className="flex-1 flex items-center justify-center gap-2 bg-gradient-to-r from-emerald-500 to-green-600 hover:from-emerald-600 hover:to-green-700 text-white text-xs font-black py-3 px-4 rounded-xl transition-all disabled:opacity-50 shadow-lg shadow-emerald-500/25">
             <CheckCircle size={14} /> 🏠 Mark Delivered!
           </button>
@@ -658,7 +669,7 @@ const DeliveryCard = ({ delivery, onAccept, onSkip, onPickup, onTransit, onDeliv
                 </div>
               );
             })()}
-            <button onClick={() => onPaid(delivery._id)} disabled={actLoading}
+            <button onClick={() => onPaid(delivery._id)} disabled={actLoading} aria-busy={actLoading}
               className="w-full flex items-center justify-center gap-2 bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 text-white text-xs font-black py-3.5 px-4 rounded-xl transition-all disabled:opacity-50 shadow-lg shadow-amber-500/25">
               <DollarSign size={14} /> {isPrepaidOrder ? '✅ Complete Delivery' : '💰 Payment Collected — Mark as Paid'}
             </button>
@@ -999,7 +1010,7 @@ export default function DeliveryDashboard() {
             </div>
           </div>
           <div className="flex items-center gap-2">
-            <button onClick={refresh} disabled={refreshing}
+            <button onClick={refresh} disabled={refreshing} aria-busy={refreshing}
               className="w-9 h-9 rounded-xl bg-white border border-slate-200 flex items-center justify-center text-slate-600 hover:text-amber-600 hover:border-amber-300 shadow-sm transition-all">
               <RefreshCw size={14} className={refreshing ? 'animate-spin' : ''} />
             </button>
@@ -1081,7 +1092,7 @@ export default function DeliveryDashboard() {
             <button key={t.id} onClick={() => setTab(t.id)}
               className={`flex-1 flex flex-col items-center gap-0.5 py-2 rounded-xl text-[10px] font-black uppercase tracking-wide transition-all ${
                 tab === t.id
-                  ? 'bg-gradient-to-r from-orange-500 to-amber-500 text-white shadow-md shadow-orange-500/25'
+                  ? 'micro-tab-active bg-gradient-to-r from-orange-500 to-amber-500 text-white shadow-md shadow-orange-500/25'
                   : 'text-slate-500 hover:text-slate-800 hover:bg-slate-50'
               }`}>
               <span className="text-base leading-none">{t.icon}</span>

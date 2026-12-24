@@ -79,7 +79,7 @@ const ScrollTimePicker = ({ value, onChange }) => {
         {value || <span className="text-white/30">Select time</span>}
       </button>
       {open && (
-        <div className="absolute z-50 top-full mt-2 w-full bg-[#1a1a1a] border border-white/10 rounded-2xl shadow-2xl overflow-hidden">
+        <div className="micro-drop-in absolute z-50 top-full mt-2 w-full bg-[#1a1a1a] border border-white/10 rounded-2xl shadow-2xl overflow-hidden">
           <div className="p-3 border-b border-white/10">
             <input
               autoFocus
@@ -100,9 +100,9 @@ const ScrollTimePicker = ({ value, onChange }) => {
                 key={t}
                 type="button"
                 onClick={() => { onChange(t); setOpen(false); setSearch(''); }}
-                className={`w-full text-left px-6 py-2.5 text-sm font-bold transition-colors
+                className={`micro-slot-option w-full text-left px-6 py-2.5 text-sm font-bold transition-colors
                   ${value === t
-                    ? 'bg-primary/20 text-primary'
+                    ? 'micro-slot-active bg-primary/20 text-primary'
                     : 'text-white hover:bg-white/5'}`}>
                 {t}
               </button>
@@ -249,7 +249,7 @@ const Reservations = ({ embedded = false }) => {
         <div className="flex bg-white/5 p-1 rounded-2xl mb-8 border border-white/10 w-fit ">
           {[['new', Plus, 'New Reservation'], ['my', Utensils, 'My Reservations']].map(([v, Icon, label]) => (
             <button key={v} onClick={() => setActiveView(v)}
-              className={`flex items-center gap-2 px-6 py-3 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${activeView === v ? 'bg-primary text-white shadow-lg' : 'text-white/40 hover:text-white'}`}>
+              className={`micro-choice flex items-center gap-2 px-6 py-3 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${activeView === v ? 'bg-primary text-white shadow-lg micro-tab-active' : 'text-white/40 hover:text-white'}`}>
               <Icon size={13} />{label}
             </button>
           ))}

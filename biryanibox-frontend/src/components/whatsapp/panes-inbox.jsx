@@ -8,6 +8,7 @@ import { whatsappAutomationAPI } from '../../services/api';
 import { templateParts, urlButtonsOf, buttonLabel, fillTemplate } from '../../features/templates/components-shape';
 import { fillVariables, variablesOf } from '../../features/templates/format';
 import { MessageBlock } from '../../features/templates/components/message-block';
+import SwipeRow from '../micro/SwipeRow';
 import {
   Pane, Field, INPUT, SELECT, Status, Empty, Loading,
   useLoader, useAction, Flash, Busy, timeAgo, when, prettyPhone, useNow, countdown,
@@ -155,6 +156,7 @@ const Bubble = ({ message, author, onQuote, onReact, onEditNote, onDeleteNote })
 
   return (
     <div
+      className="micro-thread-item"
       style={{
         display: 'flex',
         // A note is the team talking to itself, so it belongs on our side of the
@@ -374,7 +376,7 @@ const ConversationRow = ({ row, active, onOpen, assignee }) => {
       type="button"
       onClick={onOpen}
       aria-current={active ? 'true' : undefined}
-      className={`wa-conv ${active ? 'is-active' : ''}`}
+      className={`wa-conv micro-fade-in ${active ? 'is-active' : ''}`}
     >
       <span className="gl-row" style={{ gap: 10, flexWrap: 'nowrap', alignItems: 'flex-start' }}>
         <span className={`wa-avatar ${row.unread > 0 ? 'wa-avatar--accent' : ''}`}>
@@ -668,6 +670,12 @@ export const InboxPane = ({ connected }) => {
   // absence is the operator's cue that updates are coming from the poll instead.
   const [live, setLive] = useState(false);
   const { busy, flash, setFlash, run } = useAction();
+  // Conversations archived from this list during this visit, plus the most
+  // recent archive so it can be undone (status is put back to its old value).
+  const [archivedIds, setArchivedIds] = useState(() => new Set());
+  const [undoArchive, setUndoArchive] = useState(null);
+  const undoTimer = useRef(null);
+  useEffect(() => () => { if (undoTimer.current) clearTimeout(undoTimer.current); }, []);
 
   const scroller = useRef(null);
   const area = useRef(null);
@@ -729,6 +737,7 @@ export const InboxPane = ({ connected }) => {
     const term = search.trim().toLowerCase();
 
     return rows.filter((row) => {
+      if (archivedIds.has(row._id)) return false;
       const count = Number(row.unread) || 0;
       if (filter === 'unread' && count === 0) return false;
       if (filter === 'read' && count > 0) return false;
@@ -739,7 +748,7 @@ export const InboxPane = ({ connected }) => {
         || String(row.contact?.phone || '').includes(term)
         || String(row.last_message?.body || '').toLowerCase().includes(term);
     });
-  }, [rows, search, filter, me]);
+  }, [rows, search, filter, me, archivedIds]);
 
   /**
    * "typing…" in the customer's chat, throttled to one announcement every 20
@@ -1096,6 +1105,43 @@ export const InboxPane = ({ connected }) => {
     reload(true);
   };
 
+  /** Swipe-to-archive: closes the conversation on the server, then slides its
+   * row out of the list. Returns false when the server refused so the row snaps
+   * back instead of pretending it was archived. */
+  const archiveRow = async (row) => {
+    if (!row?._id || row.status === 'closed') return false;
+    const answer = await run(() => whatsappAutomationAPI.inbox.update(row._id, { status: 'closed' }));
+    if (!answer) return false;
+    const prevStatus = row.status || 'open';
+    setArchivedIds((prev) => { const next = new Set(prev); next.add(row._id); return next; });
+    if (activeRef.current === row._id) {
+      setThread((prev) => (prev ? { ...prev, status: 'closed' } : prev));
+    }
+    setUndoArchive({
+      rowId: row._id,
+      prevStatus,
+      label: row.contact?.name || prettyPhone(row.contact?.phone) || 'conversation',
+    });
+    if (undoTimer.current) clearTimeout(undoTimer.current);
+    undoTimer.current = setTimeout(() => setUndoArchive(null), 7000);
+    reload(true);
+    return true;
+  };
+
+  const undoArchiveLast = async () => {
+    if (!undoArchive || busy) return;
+    const { rowId, prevStatus } = undoArchive;
+    const answer = await run(() => whatsappAutomationAPI.inbox.update(rowId, { status: prevStatus }));
+    if (!answer) return;
+    setArchivedIds((prev) => { const next = new Set(prev); next.delete(rowId); return next; });
+    if (activeRef.current === rowId) {
+      setThread((prev) => (prev ? { ...prev, status: prevStatus } : prev));
+    }
+    setUndoArchive(null);
+    if (undoTimer.current) clearTimeout(undoTimer.current);
+    reload(true);
+  };
+
   /** Hands the thread to a team member, or back to the shared queue. */
   const assign = async (userId) => {
     const answer = await run(() => whatsappAutomationAPI.inbox.update(activeId, { assigned_to: userId }));
@@ -1282,13 +1328,20 @@ export const InboxPane = ({ connected }) => {
           ) : (
             <>
               {visible.map((row) => (
-                <ConversationRow
+                <SwipeRow
                   key={row._id}
-                  row={row}
-                  active={row._id === activeId}
-                  assignee={assigneeOf(row.assigned_to)}
-                  onOpen={() => openThread(row._id)}
-                />
+                  disabled={row.status === 'closed'}
+                  archiveLabel="Archive"
+                  ariaLabel={`Archive conversation with ${row.contact?.name || prettyPhone(row.contact?.phone)}`}
+                  onArchive={() => archiveRow(row)}
+                >
+                  <ConversationRow
+                    row={row}
+                    active={row._id === activeId}
+                    assignee={assigneeOf(row.assigned_to)}
+                    onOpen={() => openThread(row._id)}
+                  />
+                </SwipeRow>
               ))}
               {/* Only shown when the server said there is another page: the
                   page grows rather than appending, so the order never moves. */}
@@ -1308,6 +1361,17 @@ export const InboxPane = ({ connected }) => {
             </>
           )}
         </div>
+
+        {undoArchive && (
+          <div style={{ padding: '8px 12px' }} role="status" aria-live="polite">
+            <div className="micro-undo-bar">
+              <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                Archived {undoArchive.label}
+              </span>
+              <button type="button" onClick={undoArchiveLast} disabled={busy}>Undo</button>
+            </div>
+          </div>
+        )}
       </section>
 
       {/* The conversation — header, thread, composer. */}

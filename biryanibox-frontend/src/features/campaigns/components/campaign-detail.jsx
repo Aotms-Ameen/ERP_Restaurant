@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  ArrowLeft, Download, Loader2, Pause, Pencil, Play, RefreshCw, Send, Trash2, Upload, XCircle,
+  ArrowLeft, Loader2, Pause, Pencil, Play, RefreshCw, Send, Trash2, Upload, XCircle,
 } from 'lucide-react';
 
 import {
@@ -15,6 +15,8 @@ import { CampaignForm } from './campaign-form';
 import { RecipientEditor } from './recipient-editor';
 import { StatusPill } from './status-pill';
 import { Table } from './table';
+import HoldToDeleteButton from '../../../components/micro/HoldToDeleteButton';
+import { useDownloadFX, DownloadStatusIcon, downloadStatusLabel } from '../../../components/micro/useDownloadFX';
 
 /** The same interval the Inbox thread polls at while a send is in flight. */
 const POLL_MS = 3000;
@@ -51,6 +53,7 @@ export function CampaignDetail({ id, onBack, notify }) {
   const [adding, setAdding] = useState(false);
   const [newRows, setNewRows] = useState([]);
   const [addingBusy, setAddingBusy] = useState(false);
+  const csvDl = useDownloadFX();
 
   function apply(payload) {
     setCampaign(payload.campaign);
@@ -192,22 +195,24 @@ export function CampaignDetail({ id, onBack, notify }) {
   async function downloadCsv() {
     if (!campaign) return;
 
-    setBusy('csv');
     setError(null);
 
     try {
-      const blob = await fetchRecipientsCsv(campaign.id);
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
+      await csvDl.run(async () => {
+        const blob = await fetchRecipientsCsv(campaign.id);
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
 
-      link.href = url;
-      link.download = `${slugOf(campaign.name)}-recipients.csv`;
-      link.click();
-      URL.revokeObjectURL(url);
+        link.href = url;
+        link.download = `${slugOf(campaign.name)}-recipients.csv`;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        URL.revokeObjectURL(url);
+        return true;
+      });
     } catch (caught) {
       setError(readError(caught));
-    } finally {
-      setBusy(null);
     }
   }
 
@@ -503,12 +508,13 @@ export function CampaignDetail({ id, onBack, notify }) {
 
             <button
               className="gl-btn gl-btn-secondary gl-btn-sm"
-              disabled={busy !== null}
+              disabled={busy !== null || csvDl.status === 'busy'}
               onClick={downloadCsv}
+              aria-live="polite"
               type="button"
             >
-              {busy === 'csv' ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
-              CSV
+              <DownloadStatusIcon status={csvDl.status} size={14} />
+              {downloadStatusLabel(csvDl.status, 'CSV')}
             </button>
           </div>
         </div>
@@ -542,15 +548,17 @@ export function CampaignDetail({ id, onBack, notify }) {
             history to keep. This cannot be undone.
           </p>
           <div className="gl-row" style={{ marginTop: 8, gap: 8, flexWrap: 'wrap' }}>
-            <button
+            <HoldToDeleteButton
               className="gl-btn gl-btn-danger gl-btn-sm"
               disabled={busy !== null}
-              onClick={removeCampaign}
-              type="button"
+              onConfirm={removeCampaign}
+              ariaLabel="Press and hold to delete the draft"
+              title="Press and hold to delete the draft"
+              holdLabel="Keep holding…"
             >
-              {busy === 'delete' ? <Loader2 size={14} className="animate-spin" /> : null}
-              Delete the draft
-            </button>
+              {busy === 'delete' ? <Loader2 size={14} className="animate-spin" /> : <Trash2 size={14} />}
+              Hold to delete draft
+            </HoldToDeleteButton>
             <button className="gl-btn gl-btn-ghost gl-btn-sm" onClick={() => setConfirmingDelete(false)} type="button">
               Keep it
             </button>

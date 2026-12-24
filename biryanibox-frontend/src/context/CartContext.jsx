@@ -63,6 +63,10 @@ export const CartProvider = ({ children }) => {
   const [carts, setCarts] = useState(getTableCarts);
   const [syncing, setSyncing] = useState(false);
   const dbLoadAttempted = useRef(false);
+  // Coalesces rapid adds per item into one serial API call so double-clicks
+  // never fire duplicate cart requests while the optimistic UI still updates.
+  const pendingAddsRef = useRef(new Map());
+  const flushingAddsRef = useRef(new Set());
 
   // Active bucket — the scanned table, or "" for a normal online cart
   const tableKey = String(tableNumber || "").trim();
@@ -140,6 +144,26 @@ export const CartProvider = ({ children }) => {
     };
   }, [loadCartFromDB]);
 
+  const flushCartAdd = useCallback(async (id) => {
+    if (flushingAddsRef.current.has(id)) return;
+    flushingAddsRef.current.add(id);
+    try {
+      while ((pendingAddsRef.current.get(id) || 0) > 0) {
+        const count = pendingAddsRef.current.get(id);
+        pendingAddsRef.current.set(id, 0);
+        try {
+          await cartAPI.add(id, count);
+        } catch {
+          pendingAddsRef.current.set(id, 0);
+          await loadCartFromDB(true);
+          break;
+        }
+      }
+    } finally {
+      flushingAddsRef.current.delete(id);
+    }
+  }, [loadCartFromDB]);
+
   const addToCart = async (item) => {
     const id = item._id || item.id;
     setCart(prev => {
@@ -149,8 +173,8 @@ export const CartProvider = ({ children }) => {
     });
     // Table carts stay local to the device that scanned the QR
     if (inTableSession || !isCustomerLoggedIn()) return;
-    try { await cartAPI.add(id, 1); }
-    catch { await loadCartFromDB(true); }
+    pendingAddsRef.current.set(id, (pendingAddsRef.current.get(id) || 0) + 1);
+    flushCartAdd(id);
   };
 
   const removeFromCart = async (itemId) => {

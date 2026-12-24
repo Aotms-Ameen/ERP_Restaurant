@@ -1,0 +1,808 @@
+/* ─────────────────────────────────────────────────────────────────────────────
+   Micro-interactions foundation
+   Additive only: no palette, layout, or sizing changes. Every effect here is
+   scoped to a dedicated `micro-*` / `.is-*` hook and honours reduced motion.
+   ───────────────────────────────────────────────────────────────────────────── */
+
+:root {
+  --micro-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --micro-ease-soft: cubic-bezier(0.4, 0, 0.2, 1);
+  --micro-ok: #16a34a;
+  --micro-fail: #e11d48;
+}
+
+/* ── Keyframes ─────────────────────────────────────────────────────────────── */
+@keyframes microNumIn {
+  from { opacity: 0; transform: translateY(60%) scale(0.86); }
+  to   { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes microBadgePop {
+  0%   { transform: scale(1); }
+  35%  { transform: scale(1.42); }
+  70%  { transform: scale(0.9); }
+  100% { transform: scale(1); }
+}
+@keyframes microBagBump {
+  0%   { transform: translateY(0) scale(1); }
+  30%  { transform: translateY(-3px) scale(1.09); }
+  62%  { transform: translateY(0) scale(0.96); }
+  100% { transform: translateY(0) scale(1); }
+}
+@keyframes microCheckDraw {
+  from { stroke-dashoffset: 48; }
+  to   { stroke-dashoffset: 0; }
+}
+@keyframes microRingDraw {
+  from { stroke-dashoffset: 176; }
+  to   { stroke-dashoffset: 0; }
+}
+@keyframes microXDraw {
+  from { stroke-dashoffset: 60; }
+  to   { stroke-dashoffset: 0; }
+}
+@keyframes microCheckPop {
+  0%   { transform: scale(0.82); opacity: 0; }
+  55%  { transform: scale(1.06); opacity: 1; }
+  100% { transform: scale(1); opacity: 1; }
+}
+@keyframes microFadeUp {
+  from { opacity: 0; transform: translateY(7px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+@keyframes microFadeIn {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+@keyframes microRowIn {
+  from { opacity: 0; transform: translateY(10px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+@keyframes microShake {
+  0%, 100% { transform: translateX(0); }
+  18% { transform: translateX(-6px); }
+  36% { transform: translateX(6px); }
+  54% { transform: translateX(-4px); }
+  72% { transform: translateX(4px); }
+  88% { transform: translateX(-2px); }
+}
+@keyframes microStarSink {
+  0%   { transform: translateY(0) rotate(0deg) scale(1); }
+  32%  { transform: translateY(3px) rotate(-11deg) scale(0.8); }
+  64%  { transform: translateY(-1px) rotate(4deg) scale(1.08); }
+  100% { transform: translateY(0) rotate(0deg) scale(1); }
+}
+@keyframes microStarBurst {
+  0%   { opacity: 0; transform: translate(-50%, -50%) translate(0, 0) scale(0.4); }
+  25%  { opacity: 1; }
+  100% { opacity: 0; transform: translate(-50%, -50%) translate(var(--micro-dx, 14px), var(--micro-dy, -14px)) scale(1); }
+}
+@keyframes microHeartPop {
+  0%   { transform: scale(1); }
+  30%  { transform: scale(1.32) rotate(-8deg); }
+  58%  { transform: scale(0.9) rotate(4deg); }
+  100% { transform: scale(1) rotate(0deg); }
+}
+@keyframes microHeartOut {
+  0%   { transform: scale(1); }
+  40%  { transform: scale(0.78); }
+  100% { transform: scale(1); }
+}
+@keyframes microPinDrop {
+  0%   { transform: translateY(-7px) rotate(-28deg) scale(0.82); opacity: 0.4; }
+  55%  { transform: translateY(1px) rotate(6deg) scale(1.08); opacity: 1; }
+  100% { transform: translateY(0) rotate(0deg) scale(1); opacity: 1; }
+}
+@keyframes microStatusPulse {
+  0%   { box-shadow: 0 0 0 0 rgba(217, 164, 65, 0.42); }
+  70%  { box-shadow: 0 0 0 7px rgba(217, 164, 65, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(217, 164, 65, 0); }
+}
+@keyframes microBellSwing {
+  0%, 100% { transform: rotate(0deg); }
+  20% { transform: rotate(12deg); }
+  40% { transform: rotate(-10deg); }
+  60% { transform: rotate(6deg); }
+  80% { transform: rotate(-4deg); }
+}
+@keyframes microPlaneFly {
+  0%   { opacity: 0; transform: translate(0, 0) rotate(0deg) scale(0.85); }
+  15%  { opacity: 1; }
+  55%  { opacity: 1; transform: translate(-26px, -42px) rotate(-16deg) scale(1.06); }
+  100% { opacity: 0; transform: translate(58px, -82px) rotate(-30deg) scale(0.72); }
+}
+@keyframes microTrailFade {
+  0%   { opacity: 0.8; transform: scale(1); }
+  100% { opacity: 0; transform: scale(0.35) translateY(10px); }
+}
+@keyframes microRingSpin {
+  to { transform: rotate(360deg); }
+}
+@keyframes microTableDot {
+  0%   { transform: scale(1); }
+  45%  { transform: scale(1.55); }
+  100% { transform: scale(1); }
+}
+@keyframes microHoldPulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.72; }
+}
+@keyframes microThreadIn {
+  from { opacity: 0; transform: translateY(6px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+/* ── Generic helpers ───────────────────────────────────────────────────────── */
+.micro-num {
+  display: inline-block;
+  animation: microNumIn 0.28s var(--micro-ease);
+  will-change: transform, opacity;
+}
+.micro-fade-up { animation: microFadeUp 0.34s var(--micro-ease) both; }
+.micro-fade-in { animation: microFadeIn 0.3s var(--micro-ease-soft) both; }
+.micro-row-in { animation: microRowIn 0.3s var(--micro-ease) both; }
+.micro-shake { animation: microShake 0.5s var(--micro-ease-soft) both; }
+.micro-badge-pop { animation: microBadgePop 0.4s var(--micro-ease); }
+.micro-bell-swing { animation: microBellSwing 0.6s var(--micro-ease-soft); transform-origin: 50% 18%; }
+.micro-icon-pop { animation: microCheckPop 0.34s var(--micro-ease) both; }
+
+/* ── Add to cart flyer + cart badge ────────────────────────────────────────── */
+.micro-flyer {
+  position: fixed;
+  left: 0;
+  top: 0;
+  pointer-events: none;
+  will-change: transform, opacity;
+  z-index: 9999;
+}
+.micro-flyer--dot {
+  border-radius: 999px;
+  box-shadow: 0 6px 18px rgba(42, 31, 20, 0.22);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.micro-flyer--dot::after {
+  content: "";
+  width: 38%;
+  height: 38%;
+  border-radius: 999px;
+  background: rgba(255, 253, 248, 0.92);
+}
+.bb-bag-pill.is-bump { animation: microBagBump 0.48s var(--micro-ease); }
+.bb-bag-pill .micro-num { min-width: 0.55em; text-align: center; }
+
+/* Press-down for add-to-cart buttons (keeps existing shape/size) */
+.bb-app .bb-btn-add-cart {
+  transition: transform 0.16s var(--micro-ease), background-color 0.2s ease, color 0.2s ease, box-shadow 0.2s ease;
+  will-change: transform;
+}
+.bb-app .bb-btn-add-cart:active:not(:disabled) { transform: scale(0.955) translateY(1px); }
+.bb-app .bb-btn-add-cart.is-added { animation: microCheckPop 0.3s var(--micro-ease); }
+.bb-app .bb-card-stepper button { transition: transform 0.14s var(--micro-ease), background-color 0.18s ease; }
+.bb-app .bb-card-stepper button:active:not(:disabled) { transform: scale(0.86); }
+.bb-app .bb-card-stepper span { display: inline-block; animation: microNumIn 0.24s var(--micro-ease); }
+
+/* ── Favorite heart ────────────────────────────────────────────────────────── */
+.bb-fav-btn {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 2;
+  width: 32px;
+  height: 32px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid rgba(255, 253, 248, 0.72);
+  background: rgba(255, 253, 248, 0.88);
+  color: var(--ink-body, #6B5A47);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  cursor: pointer;
+  transition: transform 0.18s var(--micro-ease), background-color 0.2s ease, color 0.2s ease, border-color 0.2s ease;
+  box-shadow: 0 4px 12px rgba(42, 31, 20, 0.1);
+}
+.bb-fav-btn:hover { transform: scale(1.06); border-color: rgba(217, 164, 65, 0.55); color: var(--spice-chili, #A83B28); }
+.bb-fav-btn:active { transform: scale(0.88); }
+.bb-fav-btn:focus-visible { outline: 2px solid var(--gold-saffron, #D9A441); outline-offset: 2px; }
+.bb-fav-btn.is-fav { color: var(--spice-chili, #A83B28); border-color: rgba(168, 59, 40, 0.32); background: rgba(255, 253, 248, 0.96); }
+.bb-fav-btn.is-fav svg { animation: microHeartPop 0.44s var(--micro-ease); }
+.bb-fav-btn.is-unfav svg { animation: microHeartOut 0.28s var(--micro-ease); }
+.bb-fav-btn svg { transition: fill 0.18s ease, stroke 0.18s ease; }
+
+/* ── Menu category tabs ────────────────────────────────────────────────────── */
+.bb-app .bb-filter-tab {
+  position: relative;
+  transition: transform 0.22s var(--micro-ease), background-color 0.22s ease, color 0.22s ease, box-shadow 0.22s ease, border-color 0.22s ease;
+  will-change: transform;
+}
+.bb-app .bb-filter-tab::after {
+  content: "";
+  position: absolute;
+  left: 18px;
+  right: 18px;
+  bottom: 4px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--gold-saffron, #D9A441);
+  transform: scaleX(0);
+  transform-origin: center;
+  opacity: 0;
+  transition: transform 0.28s var(--micro-ease), opacity 0.2s ease;
+  pointer-events: none;
+}
+.bb-app .bb-filter-tab.is-active::after { transform: scaleX(1); opacity: 0.9; }
+.bb-app .bb-filter-tab.is-active { transform: translateY(-1px); box-shadow: 0 6px 16px rgba(42, 31, 20, 0.14); }
+.bb-app .bb-filter-tab:hover:not(.is-active) { transform: translateY(-1px); }
+.bb-app .bb-filter-tab:active { transform: translateY(1px) scale(0.97); }
+.bb-app .bb-filter-tab:focus-visible { outline: 2px solid var(--gold-saffron, #D9A441); outline-offset: 2px; }
+.bb-app .bb-filter-tab .bb-filter-count { transition: transform 0.22s var(--micro-ease), background-color 0.22s ease, color 0.22s ease; }
+.bb-app .bb-filter-tab.is-active .bb-filter-count { animation: microCheckPop 0.3s var(--micro-ease); }
+.bb-app .bb-diet-switch button { transition: transform 0.18s var(--micro-ease), background-color 0.2s ease, color 0.2s ease; }
+.bb-app .bb-diet-switch button:active { transform: scale(0.94); }
+
+/* ── Review stars: sink + tilt + burst ─────────────────────────────────────── */
+.bb-app .bb-star-btn {
+  position: relative;
+  transition: transform 0.18s var(--micro-ease), color 0.2s ease;
+  will-change: transform;
+}
+.bb-app .bb-star-btn .bb-star-glyph { display: inline-flex; transition: fill 0.18s ease, stroke 0.18s ease; }
+.bb-app .bb-star-btn.is-sinking .bb-star-glyph { animation: microStarSink 0.46s var(--micro-ease); }
+.bb-app .bb-star-btn:active:not(:disabled) .bb-star-glyph { transform: scale(0.84) rotate(-8deg); }
+.bb-star-burst {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 5px;
+  height: 5px;
+  margin: 0;
+  border-radius: 999px;
+  pointer-events: none;
+  background: var(--gold-saffron, #D9A441);
+  animation: microStarBurst 0.52s var(--micro-ease) forwards;
+  will-change: transform, opacity;
+}
+.bb-star-burst:nth-child(2n) { background: var(--gold-highlight, #E8C56F); }
+.bb-star-burst.is-core { width: 7px; height: 7px; }
+
+/* ── Success check + progress ring (payments, downloads) ───────────────────── */
+.micro-check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 0;
+}
+.micro-check svg { display: block; overflow: visible; }
+.micro-check__ring { opacity: 0.16; stroke-dashoffset: 0; }
+.micro-check.is-playing .micro-check__ring {
+  stroke-dasharray: 176;
+  animation: microRingDraw 0.85s var(--micro-ease) both;
+}
+.micro-check__mark { stroke-dashoffset: 0; }
+.micro-check.is-playing .micro-check__mark {
+  stroke-dasharray: 48;
+  animation: microCheckDraw 0.5s var(--micro-ease) 0.22s both;
+}
+.micro-check.is-playing .micro-check__x {
+  stroke-dasharray: 60;
+  animation: microXDraw 0.42s var(--micro-ease-soft) both;
+}
+.micro-check.is-playing { animation: microCheckPop 0.55s var(--micro-ease) both; }
+.micro-check.is-fail { animation: microShake 0.5s var(--micro-ease-soft) both; }
+
+/* Small inline progress ring used inside existing buttons */
+.micro-ring { display: inline-block; vertical-align: middle; }
+.micro-ring--spin { animation: microRingSpin 0.8s linear infinite; transform-origin: center; }
+.micro-ring--done { animation: microCheckPop 0.3s var(--micro-ease); }
+.micro-download-ok { display: inline-flex; align-items: center; gap: 5px; }
+
+/* ── Place-order paper plane + trail ───────────────────────────────────────── */
+.micro-plane-wrap {
+  position: absolute;
+  right: 12px;
+  top: 50%;
+  width: 18px;
+  height: 18px;
+  margin-top: -9px;
+  pointer-events: none;
+  z-index: 3;
+}
+.micro-plane-wrap svg { animation: microPlaneFly 0.95s var(--micro-ease) both; }
+.micro-trail {
+  position: absolute;
+  width: 5px;
+  height: 5px;
+  border-radius: 999px;
+  background: currentColor;
+  opacity: 0;
+  pointer-events: none;
+}
+.micro-plane-wrap .micro-trail { animation: microTrailFade 0.7s ease-out both; }
+.micro-plane-wrap .micro-trail:nth-of-type(2) { animation-delay: 0.08s; }
+.micro-plane-wrap .micro-trail:nth-of-type(3) { animation-delay: 0.16s; }
+.btn-primary.micro-order-btn { position: relative; overflow: visible; }
+.btn-primary.micro-order-btn.is-placed { box-shadow: 0 10px 28px rgba(22, 163, 74, 0.22); }
+.btn-primary.micro-order-btn .micro-order-inline-check { display: inline-flex; animation: microCheckPop 0.34s var(--micro-ease) both; }
+.micro-order-check-abs {
+  position: absolute;
+  right: 16px;
+  top: 50%;
+  margin-top: -13px;
+  pointer-events: none;
+  z-index: 2;
+}
+
+/* ── Hold-to-delete ────────────────────────────────────────────────────────── */
+.micro-hold {
+  position: relative;
+  overflow: hidden;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  transition: transform 0.16s var(--micro-ease), box-shadow 0.2s ease;
+  will-change: transform;
+}
+.micro-hold:active { transform: scale(0.985); }
+.micro-hold__fill {
+  position: absolute;
+  inset: 0;
+  width: var(--micro-hold, 0%);
+  background: linear-gradient(90deg, rgba(190, 18, 60, 0.92), rgba(225, 29, 72, 0.95));
+  pointer-events: none;
+  transition: width 0.05s linear;
+  z-index: 0;
+}
+.micro-hold__body {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  transition: color 0.15s ease;
+}
+.micro-hold.is-holding .micro-hold__body { color: #fff; }
+.micro-hold.is-holding { animation: microHoldPulse 0.7s ease-in-out infinite; }
+.micro-hold:focus-visible { outline: 2px solid var(--micro-fail, #e11d48); outline-offset: 2px; }
+
+/* ── Swipe to archive row ──────────────────────────────────────────────────── */
+.micro-swipe {
+  position: relative;
+  overflow: hidden;
+  border-radius: inherit;
+  touch-action: pan-y;
+}
+.micro-swipe__bg {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding-right: 12px;
+  background: linear-gradient(90deg, transparent 35%, rgba(168, 59, 40, 0.12));
+  color: var(--spice-chili, #A83B28);
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  pointer-events: none;
+}
+.micro-swipe__bg-btn {
+  pointer-events: auto;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.18s ease;
+}
+.micro-swipe__bg-btn:focus-visible { opacity: 1; outline: 2px solid var(--spice-chili, #A83B28); outline-offset: 1px; }
+.micro-swipe.is-revealed .micro-swipe__bg-btn { opacity: 1; }
+.micro-swipe__content {
+  position: relative;
+  z-index: 1;
+  transform: translate3d(var(--micro-swipe-x, 0px), 0, 0);
+  will-change: transform;
+}
+.micro-swipe__content.is-snapping { transition: transform 0.26s var(--micro-ease); }
+.micro-swipe__content.is-dragging { transition: none; }
+
+/* ── Notification mute switch ──────────────────────────────────────────────── */
+.micro-switch {
+  position: relative;
+  width: 34px;
+  height: 18px;
+  border-radius: 999px;
+  border: 1px solid rgba(148, 163, 184, 0.45);
+  background: #e2e8f0;
+  cursor: pointer;
+  transition: background-color 0.22s ease, border-color 0.22s ease;
+  flex-shrink: 0;
+  padding: 0;
+}
+.micro-switch__thumb {
+  position: absolute;
+  top: 1px;
+  left: 1px;
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.28);
+  transition: transform 0.24s var(--micro-ease), background-color 0.2s ease;
+}
+.micro-switch[aria-checked="true"] { background: #f59e0b; border-color: #d97706; }
+.micro-switch[aria-checked="true"] .micro-switch__thumb { transform: translateX(16px); }
+.micro-switch:focus-visible { outline: 2px solid #f59e0b; outline-offset: 2px; }
+
+/* ── Order timeline micro-animations (layout untouched) ────────────────────── */
+.micro-timeline-fill {
+  transform-origin: left center;
+  transition: transform 0.65s var(--micro-ease), background-color 0.4s ease;
+}
+.micro-step-done-icon { animation: microCheckPop 0.36s var(--micro-ease) both; }
+.micro-step-active-ring { animation: microStatusPulse 1.9s ease-out infinite; }
+.micro-step-label { transition: color 0.3s ease, opacity 0.3s ease; }
+.micro-step-circle { transition: background-color 0.35s ease, border-color 0.35s ease, color 0.35s ease, box-shadow 0.35s ease; }
+
+/* ── Order status pill transitions (ERP) ───────────────────────────────────── */
+.micro-status-pop { animation: microCheckPop 0.36s var(--micro-ease) both; }
+.micro-status-flash { animation: microStatusPulse 0.9s ease-out 1; }
+.micro-pin-btn svg { transition: transform 0.2s var(--micro-ease), color 0.2s ease, fill 0.2s ease; }
+.micro-pin-btn:active svg { transform: scale(0.84) rotate(-14deg); }
+.micro-pin-btn.is-pinned { color: #d97706; }
+.micro-pin-btn.is-pinned svg { animation: microPinDrop 0.4s var(--micro-ease); fill: currentColor; }
+
+/* ── Address selection ─────────────────────────────────────────────────────── */
+.micro-address-card { transition: transform 0.22s var(--micro-ease), border-color 0.22s ease, box-shadow 0.22s ease, background-color 0.22s ease; }
+.micro-address-card.is-selected { transform: translateY(-2px); box-shadow: 0 10px 24px rgba(42, 31, 20, 0.1); }
+.micro-pin-drop { animation: microPinDrop 0.44s var(--micro-ease) both; }
+
+/* ── Thread / message transitions (WhatsApp inbox) ─────────────────────────── */
+.wa-thread .micro-thread-item { animation: microThreadIn 0.26s var(--micro-ease) both; }
+.wa-conv { transition: background-color 0.2s ease, transform 0.2s var(--micro-ease), box-shadow 0.2s ease; }
+.micro-undo-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: rgba(42, 31, 20, 0.92);
+  color: #fffdf8;
+  font-size: 12px;
+  font-weight: 600;
+  animation: microFadeUp 0.26s var(--micro-ease) both;
+  box-shadow: 0 10px 26px rgba(42, 31, 20, 0.22);
+}
+.micro-undo-bar button {
+  border: 0;
+  background: rgba(255, 253, 248, 0.16);
+  color: #fff;
+  font: inherit;
+  font-weight: 800;
+  padding: 5px 12px;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: background-color 0.18s ease, transform 0.14s var(--micro-ease);
+}
+.micro-undo-bar button:hover { background: rgba(255, 253, 248, 0.26); }
+.micro-undo-bar button:active { transform: scale(0.95); }
+.micro-undo-bar button:focus-visible { outline: 2px solid #e8c56f; outline-offset: 2px; }
+
+/* ── Table status indicator ────────────────────────────────────────────────── */
+.micro-table-dot { display: inline-block; transition: transform 0.24s var(--micro-ease), background-color 0.24s ease; }
+.micro-table-dot.is-changing { animation: microTableDot 0.42s var(--micro-ease); }
+
+/* ── Reduced motion ────────────────────────────────────────────────────────── */
+@media (prefers-reduced-motion: reduce) {
+  .micro-num,
+  .micro-fade-up,
+  .micro-fade-in,
+  .micro-row-in,
+  .micro-shake,
+  .micro-badge-pop,
+  .micro-bell-swing,
+  .micro-icon-pop,
+  .bb-bag-pill.is-bump,
+  .bb-btn-add-cart,
+  .bb-btn-add-cart.is-added,
+  .bb-card-stepper span,
+  .bb-fav-btn,
+  .bb-fav-btn.is-fav svg,
+  .bb-fav-btn.is-unfav svg,
+  .bb-filter-tab,
+  .bb-filter-tab::after,
+  .bb-filter-tab.is-active .bb-filter-count,
+  .bb-star-btn.iter,
+  .bb-star-btn .bb-star-glyph,
+  .bb-star-burst,
+  .micro-check,
+  .micro-check__ring,
+  .micro-check__mark,
+  .micro-check__x,
+  .micro-ring--spin,
+  .micro-ring--done,
+  .micro-plane-wrap svg,
+  .micro-trail,
+  .micro-hold,
+  .micro-hold__fill,
+  .micro-switch__thumb,
+  .micro-status-pop,
+  .micro-status-flash,
+  .micro-pin-btn svg,
+  .micro-address-card,
+  .micro-pin-drop,
+  .wa-thread .micro-thread-item,
+  .micro-undo-bar,
+  .micro-table-dot,
+  .micro-timeline-fill,
+  .micro-step-done-icon,
+  .micro-step-active-ring,
+  .micro-step-label,
+  .micro-step-circle {
+    animation: none !important;
+    transition: none !important;
+  }
+  .micro-swipe__content { transition: none !important; }
+  .micro-plane-wrap { display: none; }
+}
+
+/* ─────────────────────────────────────────────────────────────────────────────
+   Global interaction layer (customer + ERP + WhatsApp + POS + rider)
+   Additive only — every rule animates or transitions existing controls, no
+   palette, spacing, sizing or shadow rewrite.
+   ───────────────────────────────────────────────────────────────────────────── */
+@keyframes microRipple {
+  from { transform: scale(0); opacity: 0.26; }
+  to   { transform: scale(1); opacity: 0; }
+}
+@keyframes microSpinOnce {
+  from { transform: rotate(0deg); }
+  to   { transform: rotate(360deg); }
+}
+@keyframes microCopiedPop {
+  0%   { opacity: 0; transform: translateY(5px) scale(0.9); }
+  100% { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes microOverlayIn {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+@keyframes microModalIn {
+  from { opacity: 0; transform: translateY(10px) scale(0.975); }
+  to   { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes microShakeSoft {
+  0%, 100% { transform: translateX(0); }
+  25% { transform: translateX(-3px); }
+  50% { transform: translateX(3px); }
+  75% { transform: translateX(-1.5px); }
+}
+@keyframes microControlPop {
+  0%   { transform: scale(1); }
+  45%  { transform: scale(1.18); }
+  100% { transform: scale(1); }
+}
+@keyframes microTabPop {
+  0%   { transform: scale(1); }
+  45%  { transform: scale(1.055); }
+  100% { transform: scale(1); }
+}
+@keyframes microBusyPulse {
+  0%, 100% { opacity: 0.85; }
+  50% { opacity: 0.55; }
+}
+@keyframes microIndicatorIn {
+  from { transform: scaleY(0); opacity: 0; }
+  to   { transform: scaleY(1); opacity: 1; }
+}
+@keyframes microDropIn {
+  from { opacity: 0; transform: translateY(-6px) scale(0.98); }
+  to   { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes microCardFlip {
+  0%   { transform: perspective(620px) rotateY(78deg) scale(0.94); opacity: 0.55; }
+  100% { transform: perspective(620px) rotateY(0deg) scale(1); opacity: 1; }
+}
+
+/* Runtime FX (utils/motionFX.js) */
+.micro-ripple {
+  position: fixed;
+  border-radius: 50%;
+  pointer-events: none;
+  background: currentColor;
+  z-index: 9998;
+  animation: microRipple 0.52s var(--micro-ease) forwards;
+  will-change: transform, opacity;
+}
+.micro-spin-once { animation: microSpinOnce 0.55s var(--micro-ease); }
+.micro-copied {
+  position: fixed;
+  z-index: 10000;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(42, 31, 20, 0.92);
+  color: #fffdf8;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  pointer-events: none;
+  box-shadow: 0 8px 20px rgba(42, 31, 20, 0.22);
+  animation: microCopiedPop 0.24s var(--micro-ease) both;
+}
+.micro-shake-soft { animation: microShakeSoft 0.36s var(--micro-ease-soft) both; }
+.micro-control-pop { animation: microControlPop 0.26s var(--micro-ease); }
+
+/* Shared feedback hooks */
+.micro-tab-active,
+.micro-choice-active,
+.micro-slot-active { animation: microTabPop 0.26s var(--micro-ease); }
+.micro-drop-in { animation: microDropIn 0.2s var(--micro-ease) both; transform-origin: top center; }
+.micro-choice {
+  transition: transform 0.16s var(--micro-ease), background-color 0.18s ease, border-color 0.18s ease, color 0.18s ease;
+}
+.micro-choice:active { transform: scale(0.95); }
+.micro-slot-option {
+  transition: background-color 0.16s ease, color 0.16s ease, transform 0.14s var(--micro-ease);
+}
+.micro-slot-option:active { transform: scale(0.985); }
+.micro-qty-btn {
+  transition: transform 0.14s var(--micro-ease), background-color 0.18s ease, color 0.18s ease;
+}
+.micro-qty-btn:active { transform: scale(0.86); }
+button[aria-busy="true"] { animation: microBusyPulse 0.9s ease-in-out infinite; }
+.micro-card-flipped { animation: microCardFlip 0.28s var(--micro-ease); }
+.micro-cell-glyph { display: inline-block; animation: microCheckPop 0.24s var(--micro-ease) both; }
+.micro-answer-right { animation: microCheckPop 0.28s var(--micro-ease); }
+.micro-answer-wrong { animation: microShakeSoft 0.36s var(--micro-ease-soft); }
+
+/* Checkboxes / radios */
+input[type="checkbox"],
+input[type="radio"] { transition: transform 0.14s var(--micro-ease); }
+input[type="checkbox"]:active,
+input[type="radio"]:active { transform: scale(0.88); }
+
+/* ── ERP shared controls ───────────────────────────────────────────────────── */
+.gl-btn:hover:not([disabled]):not(.is-disabled) { transform: translateY(-1px); }
+.gl-btn:active:not([disabled]):not(.is-disabled) { transform: translateY(1px) scale(0.985); }
+.gl-btn svg { transition: transform 0.18s var(--micro-ease); }
+.gl-btn:hover:not([disabled]):not(.is-disabled) svg { transform: scale(1.07); }
+.gl-btn:active:not([disabled]):not(.is-disabled) svg { transform: scale(0.9); }
+
+.gl-card--interactive:active,
+.gl-card.is-hoverable:active { transform: translateY(0) scale(0.995); }
+
+.gl-chip--interactive {
+  transition: background-color 0.18s ease, color 0.18s ease, border-color 0.18s ease, transform 0.16s var(--micro-ease);
+}
+.gl-chip--interactive:hover { transform: translateY(-1px); }
+.gl-chip--interactive:active { transform: scale(0.95); }
+.gl-chip.is-active { animation: microTabPop 0.24s var(--micro-ease); }
+
+.gl-kpi { transition: transform 0.2s var(--micro-ease), border-color 0.2s ease; }
+.gl-kpi:hover { transform: translateY(-1px); }
+
+.gl-modal-backdrop { animation: microOverlayIn 0.16s ease both; }
+.gl-modal { animation: microModalIn 0.22s var(--micro-ease) both; }
+
+.gl-input, .gl-select, .gl-textarea {
+  transition: border-color 0.16s ease, box-shadow 0.16s ease, background-color 0.16s ease;
+}
+.light-page input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="range"]),
+.light-page select,
+.light-page textarea {
+  transition: border-color 0.18s ease, box-shadow 0.18s ease, background-color 0.18s ease;
+}
+
+/* ERP sidebar active indicator */
+.admin-shell > aside nav button {
+  transition: background-color 0.18s ease, color 0.18s ease, transform 0.16s var(--micro-ease);
+}
+.admin-shell > aside nav button:active { transform: scale(0.985); }
+.admin-shell > aside nav button[aria-current="page"] { position: relative; }
+.admin-shell > aside nav button[aria-current="page"]::before {
+  content: "";
+  position: absolute;
+  left: -10px;
+  top: 22%;
+  bottom: 22%;
+  width: 3px;
+  border-radius: 999px;
+  background: var(--gl-accent, #ea580c);
+  animation: microIndicatorIn 0.26s var(--micro-ease) both;
+}
+
+/* ── Customer controls ─────────────────────────────────────────────────────── */
+.bb-menu-search {
+  transition: border-color 0.2s ease, box-shadow 0.2s ease, background-color 0.2s ease;
+}
+.bb-menu-search .bb-menu-search-icon {
+  transition: transform 0.2s var(--micro-ease), color 0.2s ease;
+}
+.bb-menu-search:focus-within .bb-menu-search-icon {
+  transform: scale(1.12);
+  color: var(--gold-saffron, #D9A441);
+}
+.bb-app .bb-menu-grid.is-refiltering { animation: microFadeIn 0.28s var(--micro-ease) both; }
+.bb-app .bb-diet-switch button.is-active { animation: microTabPop 0.24s var(--micro-ease); }
+
+/* ── WhatsApp Automation ───────────────────────────────────────────────────── */
+.wa-thread .wa-bubble { animation: microThreadIn 0.22s var(--micro-ease) both; }
+.wa-conv:active { transform: scale(0.992); }
+.wa-mode {
+  transition: background-color 0.18s ease, color 0.18s ease, border-color 0.18s ease, transform 0.16s var(--micro-ease);
+}
+.wa-mode:active { transform: scale(0.96); }
+.wa-mode.is-active { animation: microTabPop 0.24s var(--micro-ease); }
+.wa-composer__send {
+  transition: transform 0.16s var(--micro-ease), background-color 0.18s ease, opacity 0.18s ease;
+}
+.wa-composer__send:hover:not(:disabled) { transform: translateY(-1px); }
+.wa-composer__send:active:not(:disabled) { transform: scale(0.9); }
+.wa-composer__send svg { transition: transform 0.18s var(--micro-ease); }
+.wa-composer__send:hover:not(:disabled) svg { transform: translateX(1.5px) rotate(-6deg); }
+.wa-composer__attach { transition: transform 0.14s var(--micro-ease), color 0.18s ease; }
+.wa-composer__attach:active { transform: scale(0.9); }
+.wa-composer__file { animation: microFadeUp 0.22s var(--micro-ease) both; }
+.wa-react-pick { animation: microFadeUp 0.18s var(--micro-ease) both; }
+.wa-reaction { animation: microCheckPop 0.26s var(--micro-ease); }
+.wa-sheet__row { transition: background-color 0.16s ease, transform 0.14s var(--micro-ease); }
+.wa-sheet__row:active { transform: scale(0.992); }
+
+/* ── Reduced motion for the global layer ───────────────────────────────────── */
+@media (prefers-reduced-motion: reduce) {
+  .micro-ripple,
+  .micro-copied { display: none !important; }
+  .micro-spin-once,
+  .micro-shake-soft,
+  .micro-control-pop,
+  .micro-tab-active,
+  .micro-choice-active,
+  .micro-slot-active,
+  .micro-drop-in,
+  .micro-card-flipped,
+  .micro-cell-glyph,
+  .micro-answer-right,
+  .micro-answer-wrong,
+  .wa-thread .wa-bubble,
+  .wa-mode.is-active,
+  .wa-reaction,
+  .wa-composer__file,
+  .wa-react-pick,
+  .bb-app .bb-menu-grid.is-refiltering,
+  .bb-app .bb-diet-switch button.is-active,
+  .gl-chip.is-active,
+  .gl-modal,
+  .gl-modal-backdrop,
+  .admin-shell > aside nav button[aria-current="page"]::before,
+  button[aria-busy="true"] { animation: none !important; }
+  .gl-btn:hover, .gl-btn:active, .gl-btn:hover svg, .gl-btn:active svg,
+  .gl-card--interactive:active, .gl-card.is-hoverable:active,
+  .gl-chip--interactive:hover, .gl-chip--interactive:active,
+  .gl-kpi:hover,
+  .admin-shell > aside nav button, .admin-shell > aside nav button:active,
+  .micro-choice, .micro-choice:active,
+  .micro-slot-option, .micro-slot-option:active,
+  .micro-qty-btn, .micro-qty-btn:active,
+  .wa-conv:active, .wa-mode, .wa-mode:active,
+  .wa-composer__send, .wa-composer__send svg, .wa-composer__attach,
+  .wa-sheet__row, .wa-sheet__row:active,
+  input[type="checkbox"], input[type="radio"],
+  .bb-menu-search, .bb-menu-search .bb-menu-search-icon,
+  .gl-input, .gl-select, .gl-textarea,
+  .light-page input, .light-page select, .light-page textarea {
+    transition: none !important;
+    transform: none !important;
+  }
+}

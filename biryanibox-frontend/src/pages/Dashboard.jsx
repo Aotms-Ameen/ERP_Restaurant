@@ -13,7 +13,7 @@ import {
   Mail, User, Shield, AlertTriangle, Play, CheckSquare, Utensils,
   Timer, ToggleLeft, ToggleRight, Hash, Briefcase, CheckCircle, XCircle,
   Activity, BarChart2, TrendingUp as Trend, Truck, QrCode, Upload,
-  MessageCircle,
+  MessageCircle, Pin,
 } from 'lucide-react';
 import { useAuth, useOrders } from '../context/useContextHooks';
 import { useNavigate, useSearchParams } from 'react-router-dom';
@@ -27,6 +27,7 @@ import TableQRModal, { TableQRThumb } from '../components/TableQR';
 import { SpiceMeter, SpicePicker } from '../components/SpiceMeter';
 import TwoStepSecurity from '../components/TwoStepSecurity';
 import { resolveMenuImage } from '../utils/menuImage';
+import { useDownloadFX, DownloadStatusIcon, downloadStatusLabel } from '../components/micro/useDownloadFX';
 import '../styles/admin-theme.css';
 import '../styles/glass-system.css';
 
@@ -322,8 +323,26 @@ const NotificationBell = ({ userId, role, onOpenKitchen, onOpenOrders, isCounter
   // Chef "New Order in Kitchen" and waiter "Order Ready" alerts pop up once per
   // notification per dashboard session; they stay in the bell list either way.
   const [popupQueue, setPopupQueue] = useState([]);
+  // Popup mute preference (stored per browser) — the bell list still updates.
+  const [muted, setMuted] = useState(() => { try { return localStorage.getItem('aotms_notif_muted') === '1'; } catch { return false; } });
+  const [markingAll, setMarkingAll] = useState(false);
+  const [swing, setSwing] = useState(false);
+  const swingTimer = useRef(null);
+  const prevUnreadRef = useRef(0);
+  const firstLoadRef = useRef(true);
+  const mutedRef = useRef(muted);
   const seenPopupIds = useRef(new Set());
   const bellRef = useRef(null);
+
+  useEffect(() => { mutedRef.current = muted; }, [muted]);
+  useEffect(() => () => { if (swingTimer.current) clearTimeout(swingTimer.current); }, []);
+
+  const toggleMute = () => {
+    const next = !muted;
+    setMuted(next);
+    try { localStorage.setItem('aotms_notif_muted', next ? '1' : '0'); } catch {}
+    if (next) setPopupQueue([]);
+  };
 
   // Which unread notifications raise an ERP popup for this role:
   // chef → new / added items order in kitchen, or a customer change/cancel
@@ -348,11 +367,19 @@ const NotificationBell = ({ userId, role, onOpenKitchen, onOpenOrders, isCounter
       const r = await notificationsAPI.getAll();
       const items = r.data || [];
       setNotifs(items);
-      setUnread(r.unreadCount || 0);
+      const nextUnread = r.unreadCount || 0;
+      if (!firstLoadRef.current && nextUnread > prevUnreadRef.current) {
+        setSwing(true);
+        if (swingTimer.current) clearTimeout(swingTimer.current);
+        swingTimer.current = setTimeout(() => setSwing(false), 720);
+      }
+      firstLoadRef.current = false;
+      prevUnreadRef.current = nextUnread;
+      setUnread(nextUnread);
 
       // Fresh alerts → popup queue (oldest first). The ref guard keeps
       // overlapping polls from queueing the same notification twice.
-      const fresh = items
+      const fresh = mutedRef.current ? [] : items
         .filter(n => getPopupKind(n) && !seenPopupIds.current.has(n._id))
         .sort((a, b) => new Date(a.created_at) - new Date(b.created_at));
       if (fresh.length) {
@@ -373,12 +400,15 @@ const NotificationBell = ({ userId, role, onOpenKitchen, onOpenOrders, isCounter
   }, []);
 
   const markAllRead = async () => {
+    if (markingAll || unread === 0) return;
+    setMarkingAll(true);
     try {
       await notificationsAPI.markAllRead();
+      prevUnreadRef.current = 0;
       setUnread(0);
       setNotifs(prev => prev.map(n => ({ ...n, is_read: true })));
       setPopupQueue([]);
-    } catch {}
+    } catch {} finally { setMarkingAll(false); }
   };
 
   const clearAll = async () => {
@@ -517,10 +547,11 @@ const NotificationBell = ({ userId, role, onOpenKitchen, onOpenOrders, isCounter
     <>
     <div className="relative" ref={bellRef}>
       <button onClick={() => { setOpen(o => !o); if (!open) load(); }}
+        aria-label={unread > 0 ? `Notifications, ${unread} unread` : 'Notifications'}
         className="relative w-9 h-9 rounded-xl bg-white border border-slate-200 flex items-center justify-center text-slate-600 hover:text-amber-600 hover:border-amber-300 shadow-sm transition-all">
-        <Bell size={16} />
+        <span className={`inline-flex ${swing ? 'micro-bell-swing' : ''}`}><Bell size={16} /></span>
         {unread > 0 && (
-          <span className="absolute -top-1 -right-1 w-5 h-5 bg-rose-500 text-white text-[9px] font-black rounded-full flex items-center justify-center border-2 border-white admin-on-solid">
+          <span key={unread} className="micro-badge-pop micro-num absolute -top-1 -right-1 w-5 h-5 bg-rose-500 text-white text-[9px] font-black rounded-full flex items-center justify-center border-2 border-white admin-on-solid">
             {unread > 9 ? '9+' : unread}
           </span>
         )}
@@ -533,27 +564,35 @@ const NotificationBell = ({ userId, role, onOpenKitchen, onOpenOrders, isCounter
               <span className="text-xs font-extrabold uppercase tracking-wider text-slate-600">Notifications</span>
               <div className="flex items-center gap-3">
                 {unread > 0 && (
-                  <button onClick={markAllRead} className="text-[11px] text-amber-600 hover:text-amber-700 hover:underline font-bold">Mark all read</button>
+                  <button onClick={markAllRead} disabled={markingAll} className="text-[11px] text-amber-600 hover:text-amber-700 hover:underline font-bold disabled:opacity-60">
+                    {markingAll ? 'Marking…' : 'Mark all read'}
+                  </button>
                 )}
                 {notifs.length > 0 && (
                   <button onClick={clearAll} className="text-[11px] text-rose-500 hover:text-rose-600 hover:underline font-bold">Clear all</button>
                 )}
               </div>
             </div>
+            <div className="flex items-center justify-between px-4 py-2 border-b border-slate-100 bg-white">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">{muted ? 'Popups muted' : 'Alert popups'}</span>
+              <button type="button" role="switch" aria-checked={muted} aria-label={muted ? 'Unmute alert popups' : 'Mute alert popups'} title={muted ? 'Unmute alert popups' : 'Mute alert popups'} onClick={toggleMute} className="micro-switch">
+                <span className="micro-switch__thumb" />
+              </button>
+            </div>
             <div className="max-h-80 overflow-y-auto">
               {notifs.length === 0 ? (
                 <div className="py-10 text-center text-slate-400 text-xs font-semibold">No notifications</div>
               ) : (
                 notifs.slice(0, 20).map(n => (
-                  <div key={n._id} onClick={() => handleNotifClick(n)}
-                    className={`flex items-start gap-3 px-4 py-3 border-b border-slate-100 cursor-pointer hover:bg-slate-50 transition-all ${!n.is_read ? 'bg-amber-50/50' : ''}`}>
+                  <div key={`${n._id}-${n.is_read ? 'r' : 'u'}`} onClick={() => handleNotifClick(n)}
+                    className={`micro-fade-in flex items-start gap-3 px-4 py-3 border-b border-slate-100 cursor-pointer hover:bg-slate-50 transition-all ${!n.is_read ? 'bg-amber-50/50' : ''}`}>
                     <span className="text-base mt-0.5 flex-shrink-0">{n.type === 'new_order' && role === 'chef' ? '👨‍🍳' : (NOTIF_ICON[n.type] || '🔔')}</span>
                     <div className="flex-1 min-w-0">
                       <p className={`text-xs font-bold ${!n.is_read ? 'text-slate-900' : 'text-slate-600'}`}>{n.title}</p>
                       <p className="text-[11px] text-slate-500 mt-0.5 leading-relaxed">{n.message}</p>
                       <p className="text-[10px] text-slate-400 mt-1">{new Date(n.created_at).toLocaleString()}</p>
                     </div>
-                    {!n.is_read && <span className="w-2 h-2 bg-amber-500 rounded-full flex-shrink-0 mt-1.5" />}
+                    {!n.is_read && <span className="micro-badge-pop w-2 h-2 bg-amber-500 rounded-full flex-shrink-0 mt-1.5" />}
                     <button type="button" onClick={(e) => deleteOne(e, n._id)}
                       aria-label="Delete notification" title="Remove notification"
                       className="w-6 h-6 -mr-1 rounded-lg text-slate-300 hover:text-rose-500 hover:bg-rose-50 flex items-center justify-center flex-shrink-0 transition-all">
@@ -1010,7 +1049,7 @@ const OrderDetailModal = ({ order, onClose }) => {
           <div className="min-w-0">
             <div className="flex items-center gap-2 flex-wrap">
               <h3 className="gl-h3" style={{ fontSize: 17 }}>{order.order_number || 'Order'}</h3>
-              <span className={`text-[9px] font-black px-2.5 py-1 rounded-full uppercase border ${STATUS_COLORS[order.status] || 'bg-slate-100 text-slate-500 border-slate-200'}`}>
+              <span key={order.status} className={`micro-status-pop text-[9px] font-black px-2.5 py-1 rounded-full uppercase border ${STATUS_COLORS[order.status] || 'bg-slate-100 text-slate-500 border-slate-200'}`}>
                 {STATUS_LABELS[order.status] || order.status}
               </span>
             </div>
@@ -1346,6 +1385,28 @@ const OrderTable = ({ orders, user, onStatusUpdate, onConfirmOrder, onDelete, st
   const [statusBusy, setStatusBusy] = useState({}); // { [orderId]: nextStatus }
   const [statusErr, setStatusErr] = useState({});   // { [orderId]: message }
   const statusBusyRef = useRef({});                 // synchronous lock against double taps
+  // Orders staff marked as important (pinned per browser). They sort to the
+  // top of the table, keeping the existing order inside each group.
+  const [pinnedIds, setPinnedIds] = useState(() => {
+    try {
+      const raw = JSON.parse(localStorage.getItem('aotms_pinned_orders_v1') || '[]');
+      return Array.isArray(raw) ? raw.filter((x) => typeof x === 'string') : [];
+    } catch { return []; }
+  });
+  const pinnedSet = useMemo(() => new Set(pinnedIds), [pinnedIds]);
+  const togglePin = (id) => {
+    if (!id) return;
+    setPinnedIds((prev) => {
+      const next = prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id];
+      try { localStorage.setItem('aotms_pinned_orders_v1', JSON.stringify(next)); } catch {}
+      return next;
+    });
+  };
+  const sortedOrders = useMemo(() => {
+    const list = orders || [];
+    if (!pinnedIds.length) return list;
+    return [...list].sort((a, b) => Number(pinnedSet.has(b._id || b.id)) - Number(pinnedSet.has(a._id || a.id)));
+  }, [orders, pinnedIds, pinnedSet]);
 
   // Opening a ready alert lands on that order: scroll it into view and
   // highlight the row briefly so the waiter can serve / dispatch at once.
@@ -1557,18 +1618,19 @@ const OrderTable = ({ orders, user, onStatusUpdate, onConfirmOrder, onDelete, st
           </tr>
         </thead>
         <tbody>
-          {orders.map(ord => {
+          {sortedOrders.map(ord => {
             const id = ord._id || ord.id;
             const items = ord.items || [];
             const total = typeof ord.total === 'number' ? ord.total : 0;
             const inZone = isWaiterOrderInZone(ord);
             const isHighlightedRow = highlightOrderId === id;
+            const isPinned = pinnedSet.has(id);
             return (
               <tr key={id} id={`order-row-${id}`}
                 className={`${user.role === 'waiter' && !inZone ? 'opacity-60' : ''} ${isHighlightedRow ? 'order-row-highlight' : ''}`}
                 style={isHighlightedRow
                   ? { background: '#fffbeb', boxShadow: 'inset 0 0 0 2px #f59e0b' }
-                  : (ord.status === 'cancelled' ? { background: '#fff5f5' } : undefined)}>
+                  : (ord.status === 'cancelled' ? { background: '#fff5f5' } : (isPinned ? { background: '#fffdf3' } : undefined))}>
                 <td className="px-4 py-3">
                   {/* Long order numbers wrap after the dash rather than forcing the
                       whole table into horizontal scroll. */}
@@ -1636,7 +1698,7 @@ const OrderTable = ({ orders, user, onStatusUpdate, onConfirmOrder, onDelete, st
                 </td>
                 <td className="px-4 py-3 font-bold text-primary">₹{total.toFixed(0)}</td>
                 <td className="px-4 py-3">
-                  <span className={`px-2 py-1 rounded-full uppercase border font-bold text-[9px] whitespace-nowrap ${statusColors[ord.status] || ''}`}>
+                  <span key={ord.status} className={`micro-status-pop px-2 py-1 rounded-full uppercase border font-bold text-[9px] whitespace-nowrap ${statusColors[ord.status] || ''}`}>
                     {STATUS_LABELS[ord.status] || ord.status}
                   </span>
                   {ord.status === 'cancelled' && (
@@ -1727,6 +1789,12 @@ const OrderTable = ({ orders, user, onStatusUpdate, onConfirmOrder, onDelete, st
                 </td>
                 <td className="px-4 py-3">
                   <div className="flex items-center justify-end gap-1.5">
+                    <button type="button" onClick={() => togglePin(id)} aria-pressed={isPinned}
+                      aria-label={isPinned ? 'Unpin order' : 'Pin order as important'}
+                      title={isPinned ? 'Unpin order' : 'Pin order as important'}
+                      className={`micro-pin-btn p-1.5 border rounded-lg transition-all ${isPinned ? 'is-pinned bg-amber-50 border-amber-200' : 'text-slate-400 hover:text-amber-600 hover:bg-amber-50 border-slate-200'}`}>
+                      <Pin size={13} />
+                    </button>
                     <button onClick={() => setDetailOrder(ord)} title="View order details"
                       className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-100 border border-slate-200 rounded-lg transition-all">
                       <Eye size={13} />
@@ -2336,7 +2404,7 @@ const ChefKitchenModule = ({ orders, updateOrderStatus, ingredients, onEstimate,
                     <h3 className="gl-h3" style={{ fontSize: 18 }}>{ord.order_number || `#${id?.slice(-5).toUpperCase()}`}</h3>
                   </div>
                   <div className="flex flex-col items-end gap-1">
-                    <span className={`gl-badge ${isPending ? 'gl-badge--warning' : 'gl-badge--accent'}`}>
+                    <span key={ord.status} className={`micro-status-pop gl-badge ${isPending ? 'gl-badge--warning' : 'gl-badge--accent'}`}>
                       {STATUS_LABELS[ord.status]}
                     </span>
                     <SpiceMeter level={ord.spiceness} size={11} />
@@ -2843,7 +2911,7 @@ const ChefOrderHistory = ({ user, allOrders }) => {
                     Table {ord.table_number || '—'} · {new Date(ord.created_at || ord.timestamp).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
                   </p>
                 </div>
-                <span className={`gl-badge border ${STATUS_COLORS[ord.status] || 'gl-badge--neutral'}`}>
+                <span key={ord.status} className={`micro-status-pop gl-badge border ${STATUS_COLORS[ord.status] || 'gl-badge--neutral'}`}>
                   {STATUS_LABELS[ord.status] || ord.status}
                 </span>
               </div>
@@ -3414,7 +3482,7 @@ const WaiterMyOrders = ({ user, allOrders, waiterTableNumbers }) => {
                     <p style={{ fontSize: 14, fontWeight: 800, color: 'var(--gl-ink-strong)' }}>
                       {ord.order_number || `#${(ord._id || '').slice(-6).toUpperCase()}`}
                     </p>
-                    <span className={`gl-badge border ${STATUS_COLORS[ord.status] || 'gl-badge--neutral'}`}>
+                    <span key={ord.status} className={`micro-status-pop gl-badge border ${STATUS_COLORS[ord.status] || 'gl-badge--neutral'}`}>
                       {STATUS_LABELS[ord.status] || ord.status}
                     </span>
                   </div>
@@ -4250,7 +4318,7 @@ const TableStatus = ({ user }) => {
                 className="admin-card admin-card-hover rounded-2xl overflow-hidden flex flex-col relative"
               >
                 {/* Top Status Color Bar */}
-                <div className={`h-1.5 w-full ${cfg.accentBar}`} />
+                <div key={t.status} className={`h-1.5 w-full micro-fade-in ${cfg.accentBar}`} />
 
                 <div className="p-4 sm:p-5 flex-1 flex flex-col gap-3.5">
                   {/* Card Header: Name + Capacity + QR & Edit Actions */}
@@ -4300,8 +4368,8 @@ const TableStatus = ({ user }) => {
 
                   {/* Status Pill & Assigned Waiter Row */}
                   <div className="flex items-center justify-between gap-2 flex-wrap">
-                    <span className={`inline-flex items-center gap-1.5 text-[11px] font-extrabold px-2.5 py-1 rounded-full border ${cfg.badge}`}>
-                      <span className={`w-2 h-2 rounded-full ${cfg.dot} ${t.status === 'available' || t.status === 'occupied' ? 'animate-pulse' : ''}`} />
+                    <span key={t.status} className={`micro-status-pop inline-flex items-center gap-1.5 text-[11px] font-extrabold px-2.5 py-1 rounded-full border ${cfg.badge}`}>
+                      <span className={`micro-table-dot w-2 h-2 rounded-full ${cfg.dot} ${isUpdating ? 'is-changing' : ''} ${t.status === 'available' || t.status === 'occupied' ? 'animate-pulse' : ''}`} />
                       {cfg.label}
                     </span>
 
@@ -9058,7 +9126,7 @@ const Overview = ({ orders }) => {
                     </div>
                     <div style={{ textAlign: 'right', flexShrink: 0 }}>
                       <p style={{ fontSize: 14, fontWeight: 800, color: 'var(--gl-accent-hover)', fontVariantNumeric: 'tabular-nums' }}>₹{(o.total || 0).toFixed(0)}</p>
-                      <span className={`gl-badge border ${STATUS_COLORS[o.status] || 'gl-badge--neutral'}`} style={{ marginTop: 3 }}>
+                      <span key={o.status} className={`micro-status-pop gl-badge border ${STATUS_COLORS[o.status] || 'gl-badge--neutral'}`} style={{ marginTop: 3 }}>
                         {STATUS_LABELS[o.status] || o.status}
                       </span>
                     </div>
@@ -9210,6 +9278,7 @@ const FinanceCenter = ({ orders }) => {
   const [xlsxResult,    setXlsxResult]    = useState(null); // { imported, skipped, errors }
   const [period, setPeriod] = useState('all');
   const [loadingFinance, setLoadingFinance] = useState(true);
+  const budgetCsvDl = useDownloadFX();
 
   const flash = (text, type = 'success') => { setMsg({ text, type }); setTimeout(() => setMsg({ text: '', type: 'success' }), 3500); };
 
@@ -9352,7 +9421,7 @@ const FinanceCenter = ({ orders }) => {
               <p className="gl-eyebrow" style={{ color: '#1d4ed8', marginBottom: 4 }}>Step 1 — Download template</p>
               <p className="gl-muted" style={{ fontSize: 12, marginBottom: 12 }}>Download the CSV template, fill it in, then upload it back.</p>
               <button
-                onClick={() => {
+                onClick={() => budgetCsvDl.run(async () => {
                   // Generate CSV template
                   const headers = ['title','amount','entry_type','category','date','period','notes'];
                   const sample = [
@@ -9368,9 +9437,12 @@ const FinanceCenter = ({ orders }) => {
                   a.download = 'aotms_erp_budget_template.csv';
                   document.body.appendChild(a); a.click();
                   document.body.removeChild(a); URL.revokeObjectURL(url);
-                }}
+                  return true;
+                })}
+                disabled={budgetCsvDl.status === 'busy'}
+                aria-live="polite"
                 className="gl-btn gl-btn-secondary gl-btn-sm">
-                ⬇ Download CSV template
+                <DownloadStatusIcon status={budgetCsvDl.status} size={14} /> {downloadStatusLabel(budgetCsvDl.status, 'Download CSV template')}
               </button>
               {/* Column guide */}
               <div className="grid grid-cols-2 gap-2" style={{ marginTop: 12 }}>
@@ -11204,7 +11276,7 @@ const StaffProfileView = ({ staffUser, onBack }) => {
                             <span className="gl-badge gl-badge--accent" style={{ textTransform: 'uppercase', whiteSpace: 'nowrap' }}>{roleLabel}</span>
                           </div>
                           <div className="w-[18%]">
-                            <span className={`gl-badge border ${STATUS_COLORS[o.status] || 'gl-badge--neutral'}`} style={{ whiteSpace: 'nowrap' }}>{STATUS_LABELS[o.status] || o.status}</span>
+                            <span key={o.status} className={`micro-status-pop gl-badge border ${STATUS_COLORS[o.status] || 'gl-badge--neutral'}`} style={{ whiteSpace: 'nowrap' }}>{STATUS_LABELS[o.status] || o.status}</span>
                           </div>
                         </div>
                       );
@@ -11236,6 +11308,7 @@ const CustomersPanel = () => {
   const [selected,    setSelected]    = useState(null);
   const [custOrders,  setCustOrders]  = useState([]);
   const [ordLoading,  setOrdLoading]  = useState(false);
+  const custCsvDl = useDownloadFX();
 
   const loadCustomers = (silent = false) => {
     if (!silent) setLoading(true);
@@ -11275,7 +11348,7 @@ const CustomersPanel = () => {
   );
 
   // CSV export is a client-side blob download — no server round-trip needed.
-  const downloadCsv = () => {
+  const downloadCsv = () => custCsvDl.run(async () => {
     const headers = ['Name', 'Email', 'Phone', 'Orders', 'Loyalty Points', 'Status', 'Joined'];
     const rows = customers.map(u => [
       u.name || '',
@@ -11296,7 +11369,8 @@ const CustomersPanel = () => {
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
-  };
+    return true;
+  });
 
   if (selected) {
     const totalSpent = custOrders.filter(o => o.status === 'paid').reduce((s, o) => s + (o.total || 0), 0);
@@ -11433,9 +11507,9 @@ const CustomersPanel = () => {
           <button onClick={loadCustomers} className="gl-btn gl-btn-secondary gl-btn-sm">
             <RefreshCw size={13} /> Refresh
           </button>
-          <button onClick={downloadCsv}
+          <button onClick={downloadCsv} disabled={custCsvDl.status === 'busy'} aria-live="polite"
             className="gl-btn gl-btn-sm" style={{ background: 'var(--gl-success-soft)', color: '#15803d', borderColor: 'rgba(22, 163, 74, 0.26)' }}>
-            Export CSV
+            <DownloadStatusIcon status={custCsvDl.status} size={13} /> {downloadStatusLabel(custCsvDl.status, 'Export CSV')}
           </button>
         </div>
       </div>

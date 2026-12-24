@@ -258,7 +258,7 @@ const TicTacToe = ({ record, onResult }) => {
               ${cell === 'X' ? 'text-primary' : 'text-white'}
               disabled:cursor-default`}
           >
-            {cell}
+            {cell && <span key={cell} className="micro-cell-glyph">{cell}</span>}
           </button>
         ))}
       </div>
@@ -391,6 +391,7 @@ const MemoryMatch = ({ record, onComplete }) => {
                   : faceUp
                     ? 'border-primary/40 bg-primary/10'
                     : 'border-white/20 bg-secondary/60 hover:border-primary/40 hover:bg-primary/10'}
+                ${faceUp ? 'micro-card-flipped' : ''}
                 disabled:cursor-default`}
             >
               {faceUp ? card.emoji : <span className="text-sm font-black text-white/30">?</span>}
@@ -527,6 +528,7 @@ const Quiz = ({ record, onFinish }) => {
               disabled={picked !== null}
               aria-pressed={isPicked}
               className={`flex w-full items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-left text-sm font-bold transition-colors
+                ${showRight ? 'micro-answer-right' : ''} ${showWrong ? 'micro-answer-wrong' : ''}
                 ${showRight
                   ? 'border-green-500/40 bg-green-500/10 text-green-400'
                   : showWrong
@@ -537,7 +539,7 @@ const Quiz = ({ record, onFinish }) => {
                 disabled:cursor-default`}
             >
               {option}
-              {showRight && <CheckCircle2 size={15} className="shrink-0" />}
+              {showRight && <CheckCircle2 size={15} className="micro-icon-pop shrink-0" />}
             </button>
           );
         })}
@@ -704,7 +706,9 @@ const Games = ({ embedded = false }) => {
                     onClick={copyPartyLink}
                     className="inline-flex items-center gap-2 rounded-full border border-primary/30 px-4 py-3 text-[10px] font-black uppercase tracking-widest text-text-muted transition-colors hover:border-primary hover:text-primary"
                   >
-                    {partyCopied ? <CheckCircle2 size={14} /> : <QrCode size={14} />}
+                    <span key={partyCopied ? 'copied' : 'copy'} className="micro-icon-pop" style={{ display: 'inline-flex' }}>
+                      {partyCopied ? <CheckCircle2 size={14} /> : <QrCode size={14} />}
+                    </span>
                     {partyCopied ? 'Link copied' : 'Copy link'}
                   </button>
                 </div>
@@ -741,7 +745,7 @@ const Games = ({ embedded = false }) => {
                   onClick={() => setGame(id)}
                   className={`flex flex-col items-center gap-2 rounded-2xl border px-2 py-3 text-[9px] font-black uppercase tracking-widest transition-colors sm:flex-row sm:justify-center sm:px-4 sm:text-[10px]
                     ${selected
-                      ? 'border-primary/40 bg-primary/10 text-primary'
+                      ? 'micro-tab-active border-primary/40 bg-primary/10 text-primary'
                       : 'border-white/10 bg-secondary/40 text-white/50 hover:border-primary/30 hover:text-primary'}`}
                 >
                   <Icon size={15} />

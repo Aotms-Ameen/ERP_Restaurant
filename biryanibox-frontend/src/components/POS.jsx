@@ -948,14 +948,16 @@ const POS = ({ user, onBack }) => {
                     <div className="gl-row" style={{ gap: 4, flexWrap: 'nowrap', padding: 2, borderRadius: 'var(--gl-r-pill)', border: '1px solid var(--gl-line)', background: 'var(--gl-surface)' }}>
                       <button onClick={e => { e.stopPropagation(); removeFromCart(item.id); }}
                         aria-label={`Remove one ${item.name}`}
+                        className="micro-qty-btn"
                         style={{ width: 24, height: 24, display: 'grid', placeItems: 'center', borderRadius: 'var(--gl-r-pill)', color: 'var(--gl-ink-muted)' }}>
                         <Minus size={11} />
                       </button>
-                      <span style={{ minWidth: 14, textAlign: 'center', fontSize: 12, fontWeight: 800, color: 'var(--gl-ink-strong)', fontVariantNumeric: 'tabular-nums' }}>
+                      <span key={item.quantity} className="micro-num" style={{ minWidth: 14, textAlign: 'center', fontSize: 12, fontWeight: 800, color: 'var(--gl-ink-strong)', fontVariantNumeric: 'tabular-nums' }}>
                         {item.quantity}
                       </span>
                       <button onClick={e => { e.stopPropagation(); addToCart(item); }}
                         aria-label={`Add one ${item.name}`}
+                        className="micro-qty-btn"
                         style={{ width: 24, height: 24, display: 'grid', placeItems: 'center', borderRadius: 'var(--gl-r-pill)', color: 'var(--gl-ink-muted)' }}>
                         <Plus size={11} />
                       </button>
@@ -977,6 +979,7 @@ const POS = ({ user, onBack }) => {
                     return (
                       <button key={id} onClick={() => setPaymentMethod(id)}
                         aria-pressed={active}
+                        className={`micro-choice ${active ? 'micro-choice-active' : ''}`}
                         style={{
                           display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4,
                           padding: '9px 4px', borderRadius: 'var(--gl-r-sm)',

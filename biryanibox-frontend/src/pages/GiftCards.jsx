@@ -91,7 +91,7 @@ const GiftCardItem = ({ card, copyCode, copied, onRefresh }) => {
         <span className="flex-1">{card.code}</span>
         {!isFullyUsed && (
           <button onClick={() => copyCode(card.code)} className="text-white/40 hover:text-primary transition-colors">
-            {copied === card.code ? <CheckCircle size={14} className="text-green-400" /> : <Copy size={14} />}
+            {copied === card.code ? <CheckCircle size={14} className="text-green-400 micro-icon-pop" /> : <Copy size={14} />}
           </button>
         )}
       </div>
@@ -117,7 +117,7 @@ const GiftCardItem = ({ card, copyCode, copied, onRefresh }) => {
             <Gift size={12} /> {showUse ? 'Hide' : 'Redeem Amount Now'}
           </button>
           {showUse && (
-            <div className="mt-3 space-y-2">
+            <div className="micro-fade-up mt-3 space-y-2">
               <div className="flex gap-2">
                 <input
                   type="number"
@@ -139,16 +139,16 @@ const GiftCardItem = ({ card, copyCode, copied, onRefresh }) => {
               <div className="flex gap-2 flex-wrap">
                 {[25, 50, 100].filter(v => v <= card.balance).map(v => (
                   <button key={v} onClick={() => setUseAmount(String(v))}
-                    className="px-3 py-1 bg-white/5 border border-white/10 rounded-lg text-[10px] font-black text-text-muted hover:text-primary hover:border-primary/30 transition-all">
+                    className="micro-choice px-3 py-1 bg-white/5 border border-white/10 rounded-lg text-[10px] font-black text-text-muted hover:text-primary hover:border-primary/30 transition-all">
                     ₹{v}
                   </button>
                 ))}
                 <button onClick={() => setUseAmount(String(card.balance))}
-                  className="px-3 py-1 bg-white/5 border border-white/10 rounded-lg text-[10px] font-black text-text-muted hover:text-primary hover:border-primary/30 transition-all">
+                  className="micro-choice px-3 py-1 bg-white/5 border border-white/10 rounded-lg text-[10px] font-black text-text-muted hover:text-primary hover:border-primary/30 transition-all">
                   Full (₹{card.balance})
                 </button>
               </div>
-              {redeemMsg && <p className={`text-[11px] font-bold ${redeemMsg.startsWith('✓') ? 'text-green-400' : 'text-red-400'}`}>{redeemMsg}</p>}
+              {redeemMsg && <p key={redeemMsg} className={`text-[11px] font-bold ${redeemMsg.startsWith('✓') ? 'text-green-400 micro-fade-up' : 'text-red-400 micro-shake'}`}>{redeemMsg}</p>}
             </div>
           )}
         </div>
@@ -265,7 +265,7 @@ const GiftCards = ({ embedded = false }) => {
             ['sent', Send, 'Sent Cards'],
           ].map(([t, Icon, label]) => (
             <button key={t} onClick={() => setViewTab(t)}
-              className={`flex items-center gap-2 px-6 py-3 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${viewTab === t ? 'bg-primary text-white shadow-lg' : 'text-white/40 hover:text-white'}`}>
+              className={`flex items-center gap-2 px-6 py-3 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${viewTab === t ? 'bg-primary text-white shadow-lg micro-tab-active' : 'text-white/40 hover:text-white'}`}>
               <Icon size={13} /> {label}
             </button>
           ))}
@@ -332,7 +332,7 @@ const GiftCards = ({ embedded = false }) => {
                     <div className="flex items-center gap-2 font-mono text-sm font-black text-white/70 tracking-widest bg-white/5 px-4 py-3 rounded-xl mb-2">
                       <span className="flex-1">{card.code}</span>
                       <button onClick={() => copyCode(card.code)} className="text-white/40 hover:text-primary transition-colors">
-                        {copied === card.code ? <CheckCircle size={14} className="text-green-400" /> : <Copy size={14} />}
+                        {copied === card.code ? <CheckCircle size={14} className="text-green-400 micro-icon-pop" /> : <Copy size={14} />}
                       </button>
                     </div>
                     <p className="text-[10px] text-white/20">Status: {card.status === 'used' ? 'Redeemed ✗' : 'Not yet used ✓'}</p>
@@ -396,7 +396,7 @@ const GiftCards = ({ embedded = false }) => {
             {/* Purchase flow */}
             <div className="bg-secondary/40 border border-white/10 rounded-[40px] p-10 shadow-3xl">
               {error && (
-                <div className="mb-4 p-3 bg-red-500/10 border border-red-500/30 rounded-xl text-red-400 text-xs font-bold flex items-center gap-2">
+                <div key={error} className="micro-shake mb-4 p-3 bg-red-500/10 border border-red-500/30 rounded-xl text-red-400 text-xs font-bold flex items-center gap-2">
                   <AlertCircle size={13} /> {error}
                 </div>
               )}
@@ -410,7 +410,7 @@ const GiftCards = ({ embedded = false }) => {
                     <div className="flex flex-wrap gap-3 mb-8">
                       {amounts.map(val => (
                         <button key={val} onClick={() => setAmount(val)}
-                          className={`px-6 py-3 rounded-2xl border font-black text-xs uppercase tracking-widest transition-all ${amount === val ? 'bg-primary border-primary text-white shadow-xl' : 'bg-white/5 border-white/10 text-white/40 hover:border-white/30'}`}>
+                          className={`micro-choice px-6 py-3 rounded-2xl border font-black text-xs uppercase tracking-widest transition-all ${amount === val ? 'bg-primary border-primary text-white shadow-xl micro-choice-active' : 'bg-white/5 border-white/10 text-white/40 hover:border-white/30'}`}>
                           ₹{val}
                         </button>
                       ))}
@@ -522,7 +522,7 @@ const GiftCards = ({ embedded = false }) => {
                 {step === 4 && (
                   <motion.div key="s4" initial={{ opacity: 0, scale: 0.95 }} animate={{ opacity: 1, scale: 1 }} className="text-center">
                     <div className="w-20 h-20 bg-green-500/20 border border-green-500/30 rounded-full flex items-center justify-center mx-auto mb-6">
-                      <CheckCircle size={36} className="text-green-400" />
+                      <CheckCircle size={36} className="text-green-400 micro-icon-pop" />
                     </div>
                     <h3 className="text-2xl font-black mb-3">Gift Card Sent! 🎉</h3>
                     <p className="text-white/50 text-sm mb-6">
@@ -533,7 +533,7 @@ const GiftCards = ({ embedded = false }) => {
                       <p className="text-xl font-black font-mono tracking-widest text-primary mb-4">{cardCode}</p>
                       <button onClick={() => copyCode(cardCode)}
                         className="flex items-center gap-2 mx-auto text-xs font-black uppercase tracking-widest text-white/40 hover:text-white transition-colors">
-                        {copied === cardCode ? <CheckCircle size={14} className="text-green-400" /> : <Copy size={14} />}
+                        {copied === cardCode ? <CheckCircle size={14} className="text-green-400 micro-icon-pop" /> : <Copy size={14} />}
                         {copied === cardCode ? 'Copied!' : 'Copy Code'}
                       </button>
                     </div>

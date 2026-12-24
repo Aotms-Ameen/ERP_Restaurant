@@ -556,3 +556,253 @@
   .micro-swipe__content { transition: none !important; }
   .micro-plane-wrap { display: none; }
 }
+
+/* ─────────────────────────────────────────────────────────────────────────────
+   Global interaction layer (customer + ERP + WhatsApp + POS + rider)
+   Additive only — every rule animates or transitions existing controls, no
+   palette, spacing, sizing or shadow rewrite.
+   ───────────────────────────────────────────────────────────────────────────── */
+@keyframes microRipple {
+  from { transform: scale(0); opacity: 0.26; }
+  to   { transform: scale(1); opacity: 0; }
+}
+@keyframes microSpinOnce {
+  from { transform: rotate(0deg); }
+  to   { transform: rotate(360deg); }
+}
+@keyframes microCopiedPop {
+  0%   { opacity: 0; transform: translateY(5px) scale(0.9); }
+  100% { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes microOverlayIn {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+@keyframes microModalIn {
+  from { opacity: 0; transform: translateY(10px) scale(0.975); }
+  to   { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes microShakeSoft {
+  0%, 100% { transform: translateX(0); }
+  25% { transform: translateX(-3px); }
+  50% { transform: translateX(3px); }
+  75% { transform: translateX(-1.5px); }
+}
+@keyframes microControlPop {
+  0%   { transform: scale(1); }
+  45%  { transform: scale(1.18); }
+  100% { transform: scale(1); }
+}
+@keyframes microTabPop {
+  0%   { transform: scale(1); }
+  45%  { transform: scale(1.055); }
+  100% { transform: scale(1); }
+}
+@keyframes microBusyPulse {
+  0%, 100% { opacity: 0.85; }
+  50% { opacity: 0.55; }
+}
+@keyframes microIndicatorIn {
+  from { transform: scaleY(0); opacity: 0; }
+  to   { transform: scaleY(1); opacity: 1; }
+}
+@keyframes microDropIn {
+  from { opacity: 0; transform: translateY(-6px) scale(0.98); }
+  to   { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes microCardFlip {
+  0%   { transform: perspective(620px) rotateY(78deg) scale(0.94); opacity: 0.55; }
+  100% { transform: perspective(620px) rotateY(0deg) scale(1); opacity: 1; }
+}
+
+/* Runtime FX (utils/motionFX.js) */
+.micro-ripple {
+  position: fixed;
+  border-radius: 50%;
+  pointer-events: none;
+  background: currentColor;
+  z-index: 9998;
+  animation: microRipple 0.52s var(--micro-ease) forwards;
+  will-change: transform, opacity;
+}
+.micro-spin-once { animation: microSpinOnce 0.55s var(--micro-ease); }
+.micro-copied {
+  position: fixed;
+  z-index: 10000;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(42, 31, 20, 0.92);
+  color: #fffdf8;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  pointer-events: none;
+  box-shadow: 0 8px 20px rgba(42, 31, 20, 0.22);
+  animation: microCopiedPop 0.24s var(--micro-ease) both;
+}
+.micro-shake-soft { animation: microShakeSoft 0.36s var(--micro-ease-soft) both; }
+.micro-control-pop { animation: microControlPop 0.26s var(--micro-ease); }
+
+/* Shared feedback hooks */
+.micro-tab-active,
+.micro-choice-active,
+.micro-slot-active { animation: microTabPop 0.26s var(--micro-ease); }
+.micro-drop-in { animation: microDropIn 0.2s var(--micro-ease) both; transform-origin: top center; }
+.micro-choice {
+  transition: transform 0.16s var(--micro-ease), background-color 0.18s ease, border-color 0.18s ease, color 0.18s ease;
+}
+.micro-choice:active { transform: scale(0.95); }
+.micro-slot-option {
+  transition: background-color 0.16s ease, color 0.16s ease, transform 0.14s var(--micro-ease);
+}
+.micro-slot-option:active { transform: scale(0.985); }
+.micro-qty-btn {
+  transition: transform 0.14s var(--micro-ease), background-color 0.18s ease, color 0.18s ease;
+}
+.micro-qty-btn:active { transform: scale(0.86); }
+button[aria-busy="true"] { animation: microBusyPulse 0.9s ease-in-out infinite; }
+.micro-card-flipped { animation: microCardFlip 0.28s var(--micro-ease); }
+.micro-cell-glyph { display: inline-block; animation: microCheckPop 0.24s var(--micro-ease) both; }
+.micro-answer-right { animation: microCheckPop 0.28s var(--micro-ease); }
+.micro-answer-wrong { animation: microShakeSoft 0.36s var(--micro-ease-soft); }
+
+/* Checkboxes / radios */
+input[type="checkbox"],
+input[type="radio"] { transition: transform 0.14s var(--micro-ease); }
+input[type="checkbox"]:active,
+input[type="radio"]:active { transform: scale(0.88); }
+
+/* ── ERP shared controls ───────────────────────────────────────────────────── */
+.gl-btn:hover:not([disabled]):not(.is-disabled) { transform: translateY(-1px); }
+.gl-btn:active:not([disabled]):not(.is-disabled) { transform: translateY(1px) scale(0.985); }
+.gl-btn svg { transition: transform 0.18s var(--micro-ease); }
+.gl-btn:hover:not([disabled]):not(.is-disabled) svg { transform: scale(1.07); }
+.gl-btn:active:not([disabled]):not(.is-disabled) svg { transform: scale(0.9); }
+
+.gl-card--interactive:active,
+.gl-card.is-hoverable:active { transform: translateY(0) scale(0.995); }
+
+.gl-chip--interactive {
+  transition: background-color 0.18s ease, color 0.18s ease, border-color 0.18s ease, transform 0.16s var(--micro-ease);
+}
+.gl-chip--interactive:hover { transform: translateY(-1px); }
+.gl-chip--interactive:active { transform: scale(0.95); }
+.gl-chip.is-active { animation: microTabPop 0.24s var(--micro-ease); }
+
+.gl-kpi { transition: transform 0.2s var(--micro-ease), border-color 0.2s ease; }
+.gl-kpi:hover { transform: translateY(-1px); }
+
+.gl-modal-backdrop { animation: microOverlayIn 0.16s ease both; }
+.gl-modal { animation: microModalIn 0.22s var(--micro-ease) both; }
+
+.gl-input, .gl-select, .gl-textarea {
+  transition: border-color 0.16s ease, box-shadow 0.16s ease, background-color 0.16s ease;
+}
+.light-page input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="range"]),
+.light-page select,
+.light-page textarea {
+  transition: border-color 0.18s ease, box-shadow 0.18s ease, background-color 0.18s ease;
+}
+
+/* ERP sidebar active indicator */
+.admin-shell > aside nav button {
+  transition: background-color 0.18s ease, color 0.18s ease, transform 0.16s var(--micro-ease);
+}
+.admin-shell > aside nav button:active { transform: scale(0.985); }
+.admin-shell > aside nav button[aria-current="page"] { position: relative; }
+.admin-shell > aside nav button[aria-current="page"]::before {
+  content: "";
+  position: absolute;
+  left: -10px;
+  top: 22%;
+  bottom: 22%;
+  width: 3px;
+  border-radius: 999px;
+  background: var(--gl-accent, #ea580c);
+  animation: microIndicatorIn 0.26s var(--micro-ease) both;
+}
+
+/* ── Customer controls ─────────────────────────────────────────────────────── */
+.bb-menu-search {
+  transition: border-color 0.2s ease, box-shadow 0.2s ease, background-color 0.2s ease;
+}
+.bb-menu-search .bb-menu-search-icon {
+  transition: transform 0.2s var(--micro-ease), color 0.2s ease;
+}
+.bb-menu-search:focus-within .bb-menu-search-icon {
+  transform: scale(1.12);
+  color: var(--gold-saffron, #D9A441);
+}
+.bb-app .bb-menu-grid.is-refiltering { animation: microFadeIn 0.28s var(--micro-ease) both; }
+.bb-app .bb-diet-switch button.is-active { animation: microTabPop 0.24s var(--micro-ease); }
+
+/* ── WhatsApp Automation ───────────────────────────────────────────────────── */
+.wa-thread .wa-bubble { animation: microThreadIn 0.22s var(--micro-ease) both; }
+.wa-conv:active { transform: scale(0.992); }
+.wa-mode {
+  transition: background-color 0.18s ease, color 0.18s ease, border-color 0.18s ease, transform 0.16s var(--micro-ease);
+}
+.wa-mode:active { transform: scale(0.96); }
+.wa-mode.is-active { animation: microTabPop 0.24s var(--micro-ease); }
+.wa-composer__send {
+  transition: transform 0.16s var(--micro-ease), background-color 0.18s ease, opacity 0.18s ease;
+}
+.wa-composer__send:hover:not(:disabled) { transform: translateY(-1px); }
+.wa-composer__send:active:not(:disabled) { transform: scale(0.9); }
+.wa-composer__send svg { transition: transform 0.18s var(--micro-ease); }
+.wa-composer__send:hover:not(:disabled) svg { transform: translateX(1.5px) rotate(-6deg); }
+.wa-composer__attach { transition: transform 0.14s var(--micro-ease), color 0.18s ease; }
+.wa-composer__attach:active { transform: scale(0.9); }
+.wa-composer__file { animation: microFadeUp 0.22s var(--micro-ease) both; }
+.wa-react-pick { animation: microFadeUp 0.18s var(--micro-ease) both; }
+.wa-reaction { animation: microCheckPop 0.26s var(--micro-ease); }
+.wa-sheet__row { transition: background-color 0.16s ease, transform 0.14s var(--micro-ease); }
+.wa-sheet__row:active { transform: scale(0.992); }
+
+/* ── Reduced motion for the global layer ───────────────────────────────────── */
+@media (prefers-reduced-motion: reduce) {
+  .micro-ripple,
+  .micro-copied { display: none !important; }
+  .micro-spin-once,
+  .micro-shake-soft,
+  .micro-control-pop,
+  .micro-tab-active,
+  .micro-choice-active,
+  .micro-slot-active,
+  .micro-drop-in,
+  .micro-card-flipped,
+  .micro-cell-glyph,
+  .micro-answer-right,
+  .micro-answer-wrong,
+  .wa-thread .wa-bubble,
+  .wa-mode.is-active,
+  .wa-reaction,
+  .wa-composer__file,
+  .wa-react-pick,
+  .bb-app .bb-menu-grid.is-refiltering,
+  .bb-app .bb-diet-switch button.is-active,
+  .gl-chip.is-active,
+  .gl-modal,
+  .gl-modal-backdrop,
+  .admin-shell > aside nav button[aria-current="page"]::before,
+  button[aria-busy="true"] { animation: none !important; }
+  .gl-btn:hover, .gl-btn:active, .gl-btn:hover svg, .gl-btn:active svg,
+  .gl-card--interactive:active, .gl-card.is-hoverable:active,
+  .gl-chip--interactive:hover, .gl-chip--interactive:active,
+  .gl-kpi:hover,
+  .admin-shell > aside nav button, .admin-shell > aside nav button:active,
+  .micro-choice, .micro-choice:active,
+  .micro-slot-option, .micro-slot-option:active,
+  .micro-qty-btn, .micro-qty-btn:active,
+  .wa-conv:active, .wa-mode, .wa-mode:active,
+  .wa-composer__send, .wa-composer__send svg, .wa-composer__attach,
+  .wa-sheet__row, .wa-sheet__row:active,
+  input[type="checkbox"], input[type="radio"],
+  .bb-menu-search, .bb-menu-search .bb-menu-search-icon,
+  .gl-input, .gl-select, .gl-textarea,
+  .light-page input, .light-page select, .light-page textarea {
+    transition: none !important;
+    transform: none !important;
+  }
+}

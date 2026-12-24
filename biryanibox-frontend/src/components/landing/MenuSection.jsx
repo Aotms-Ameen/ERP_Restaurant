@@ -55,6 +55,7 @@ export default function MenuSection({ orderSummary, onChangeOrderMode } = {}) {
   const [recentlyAdded, setRecentlyAdded] = useState(null);
   const addLocksRef = useRef({});
   const addedTimersRef = useRef({});
+  const gridRef = useRef(null);
 
   const activeCategory = searchParams.get('category') || 'All';
 
@@ -171,6 +172,18 @@ export default function MenuSection({ orderSummary, onChangeOrderMode } = {}) {
     Object.values(addedTimersRef.current).forEach((t) => window.clearTimeout(t));
   }, []);
 
+  // Replay a soft fade whenever the active category, diet filter or search
+  // changes so results feel like they transition in instead of snapping.
+  useEffect(() => {
+    const grid = gridRef.current;
+    if (!grid) return undefined;
+    grid.classList.remove('is-refiltering');
+    void grid.offsetWidth;
+    grid.classList.add('is-refiltering');
+    const timer = window.setTimeout(() => grid.classList.remove('is-refiltering'), 360);
+    return () => window.clearTimeout(timer);
+  }, [activeCategory, dietFilter, searchQuery]);
+
   return (
     <section id="menu" className="bb-section bb-menu">
       <div className="bb-container">
@@ -260,7 +273,7 @@ export default function MenuSection({ orderSummary, onChangeOrderMode } = {}) {
           ))}
         </div>
 
-        <div className="bb-menu-grid">
+        <div className="bb-menu-grid" ref={gridRef}>
           {visibleItems.length > 0 ? (
             visibleItems.map((item) => {
               const id = item._id || item.id;

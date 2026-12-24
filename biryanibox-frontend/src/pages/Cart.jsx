@@ -2017,11 +2017,11 @@ const Cart = () => {
                           <p className="text-primary font-black">₹{(item.price * item.quantity).toFixed(2)}</p>
                         </div>
                         <div className="flex items-center gap-2 bg-white/5 border border-white/10 rounded-xl p-1">
-                          <button onClick={() => removeFromCart(item._id || item.id)} className="w-8 h-8 rounded-lg hover:bg-white/10 flex items-center justify-center transition-all text-text-muted hover:text-white">
+                          <button onClick={() => removeFromCart(item._id || item.id)} className="micro-qty-btn w-8 h-8 rounded-lg hover:bg-white/10 flex items-center justify-center transition-all text-text-muted hover:text-white">
                             <Minus size={14} />
                           </button>
-                          <span className="w-6 text-center font-black text-sm">{item.quantity}</span>
-                          <button onClick={() => addToCart(item)} className="w-8 h-8 rounded-lg hover:bg-primary/20 flex items-center justify-center transition-all text-text-muted hover:text-primary">
+                          <span key={item.quantity} className="micro-num w-6 text-center font-black text-sm">{item.quantity}</span>
+                          <button onClick={() => addToCart(item)} className="micro-qty-btn w-8 h-8 rounded-lg hover:bg-primary/20 flex items-center justify-center transition-all text-text-muted hover:text-primary">
                             <Plus size={14} />
                           </button>
                         </div>

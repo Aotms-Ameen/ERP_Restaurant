@@ -3,9 +3,21 @@ import { ShoppingBag, X } from 'lucide-react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth, useCart, useOrders } from '../context/useContextHooks';
 import LandingNavbar from '../components/landing/LandingNavbar';
-import ScrollytellingStage from '../components/landing/ScrollytellingStage';
-import IngredientsSection from '../components/landing/IngredientsSection';
-import CraftSection from '../components/landing/CraftSection';
+import TurntableNavbar from '../components/landing/TurntableNavbar';
+import TurntableHero from '../components/landing/TurntableHero';
+import ReelPreloader from '../components/landing/ReelPreloader';
+import TableBuilderSection from '../components/landing/TableBuilderSection';
+import {
+  ReelCraftBanner,
+  ReelDeliciousFanCarousel,
+  ReelExperiencesStrip,
+  ReelFeaturedSpecialCard,
+  ReelFooter,
+  ReelIngredientsEditorial,
+  ReelMarqueeBand,
+  ReelMenuFlipbook,
+  ReelSplitSlider,
+} from '../components/landing/ReelSections';
 import MenuSection from '../components/landing/MenuSection';
 import QrAccessSection from '../components/landing/QrAccessSection';
 import ContactSection from '../components/landing/ContactSection';
@@ -28,6 +40,8 @@ import {
   setSavedPaymentMethod,
 } from '../utils/orderPreference';
 import '../styles/landing.css';
+import '../styles/turntable.css';
+import '../styles/reel.css';
 
 function useLandingBodyClass() {
   useEffect(() => {
@@ -316,9 +330,9 @@ function TableMenuView({ tableParam, qrToken, addOrderId }) {
 export default function Home() {
   useLandingBodyClass();
 
-  const { cart, addToCart, tableNumber, releaseTableSession } = useCart();
+  const { addToCart, tableNumber, releaseTableSession } = useCart();
   const { user } = useAuth();
-  const { menu, orders } = useOrders();
+  const { orders } = useOrders();
   const navigate = useNavigate();
   const location = useLocation();
   const [searchParams] = useSearchParams();
@@ -450,50 +464,9 @@ export default function Home() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [location.state]);
 
-  function openChooser(action) {
-    pendingActionRef.current = action;
-    setChooserOpen(true);
-  }
-
   const closeChooser = () => {
     pendingActionRef.current = null;
     setChooserOpen(false);
-  };
-
-  // Adds the signature dish to the cart; returns true when one was added.
-  const addSignatureToCart = () => {
-    const signature =
-      menu.find(
-        (item) =>
-          (item.is_available ?? item.available ?? true) &&
-          /chicken.*biryani/i.test(item.name || '')
-      ) ||
-      menu.find((item) => item.is_available ?? item.available ?? true);
-
-    if (!signature) return false;
-    const id = signature._id || signature.id;
-    addToCart({
-      id,
-      _id: id,
-      name: signature.name,
-      category: signature.category,
-      price: Number(signature.price || 0),
-      image: signature.image,
-      image_url: signature.image_url,
-    });
-    return true;
-  };
-
-  const handleHeroOrderNow = () => {
-    if (cart.length > 0) {
-      navigate('/cart');
-      return;
-    }
-    if (addSignatureToCart()) {
-      navigate('/cart');
-      return;
-    }
-    scrollToSection('menu');
   };
 
   const handleConfirmOrderSetup = (choice) => {
@@ -565,12 +538,18 @@ export default function Home() {
     return <TableMenuView tableParam={scannedTable} qrToken={scannedQr} addOrderId={scannedAdd} />;
   }
 
+  const [introDone, setIntroDone] = useState(false);
+
   return (
     <div className="bb-app">
-      <LandingNavbar onScrollToSection={scrollToSection} />
+      <ReelPreloader onComplete={() => setIntroDone(true)} />
+      <TurntableNavbar
+        onScrollToSection={scrollToSection}
+        onReserveClick={() => scrollToSection('reservations')}
+      />
 
       {scannedAdd && !scannedTable && !scannedQr && (
-        <div className="bb-table-banner">
+        <div className="bb-table-banner" style={{ marginTop: 68 }}>
           <div className="bb-table-banner-inner">
             <div className="bb-table-status">
               <span className="bb-table-dot" />
@@ -591,42 +570,72 @@ export default function Home() {
       )}
 
       <main>
-        <ScrollytellingStage
-          onOrderNow={handleHeroOrderNow}
-          onExploreMenu={() => scrollToSection('menu')}
-        />
+        <TurntableHero introComplete={introDone} />
 
-        <MenuSection
+        <TableBuilderSection
           orderSummary={menuOrderSummary}
           onChangeOrderMode={() => setChooserOpen(true)}
         />
 
-        <section id="reservations" className="bb-embed bb-embed-section">
+        <ReelCraftBanner onOrderNow={() => scrollToSection('menu')} />
+
+        <ReelMenuFlipbook />
+
+        <section id="reservations" className="bb-embed bb-embed-section rl-embed-dark">
           <Reservations embedded />
         </section>
 
-        <CraftSection onOrderNow={() => scrollToSection('menu')} />
+        <ReelMarqueeBand
+          variant="solid"
+          items={[
+            'ROYAL DUM BIRYANI',
+            'RESERVE YOUR TABLE',
+            'HEIRLOOM SPICES',
+            'FRESHLY SEALED HANDI',
+            'VIJAYAWADA · MG ROAD',
+          ]}
+        />
 
-        <IngredientsSection />
+        <ReelDeliciousFanCarousel />
 
-        <section id="gift-cards" className="bb-embed bb-embed-section is-alt">
+        <ReelFeaturedSpecialCard />
+
+        <ReelIngredientsEditorial />
+
+        <ReelExperiencesStrip onJump={scrollToSection} />
+
+        <ReelMarqueeBand variant="outline" />
+
+        <section id="gift-cards" className="bb-embed bb-embed-section rl-embed-dark">
           <GiftCards embedded />
         </section>
 
-        <section id="games" className="bb-embed bb-embed-section">
+        <section id="games" className="bb-embed bb-embed-section rl-embed-maroon">
           <Games embedded />
         </section>
 
-        <section id="catering" className="bb-embed bb-embed-section is-alt">
+        <section id="catering" className="bb-embed bb-embed-section rl-embed-dark">
           <Catering embedded />
         </section>
+
+        <ReelSplitSlider />
+
+        <ReelMarqueeBand
+          variant="outline"
+          items={[
+            'ORDER FRESH',
+            'SEALED TO ORDER',
+            'DINE IN · DELIVERY',
+            'AOTMS ERP',
+          ]}
+        />
 
         <QrAccessSection />
         <ReviewsSection />
         <ContactSection />
       </main>
 
-      <LandingFooter onScrollToSection={scrollToSection} />
+      <ReelFooter onScrollToSection={scrollToSection} />
 
       <OrderModeChooser
         open={chooserOpen}

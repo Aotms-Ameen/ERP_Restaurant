@@ -65,17 +65,15 @@
   display: flex;
   align-items: center;
   padding: 0 28px;
-  background: rgba(98, 12, 24, 0.86);
-  backdrop-filter: blur(18px) saturate(140%);
-  -webkit-backdrop-filter: blur(18px) saturate(140%);
-  border-bottom: 1px solid rgba(242, 196, 56, 0.22);
-  box-shadow: 0 10px 30px rgba(24, 2, 6, 0.3);
+  background: linear-gradient(90deg, #4b0712 0%, #5c0a17 55%, #3d050e 100%);
+  border-bottom: 1px solid rgba(242, 196, 56, 0.24);
+  box-shadow: 0 10px 30px rgba(24, 2, 6, 0.36);
   transition: background-color 0.35s ease, box-shadow 0.35s ease;
 }
 
 .tw-nav.is-scrolled {
-  background: rgba(68, 7, 17, 0.94);
-  box-shadow: 0 12px 34px rgba(18, 2, 5, 0.45);
+  background: #3d050e;
+  box-shadow: 0 12px 34px rgba(18, 2, 5, 0.48);
 }
 
 .tw-nav-inner {
@@ -1030,6 +1028,33 @@
   z-index: 14;
 }
 
+@keyframes twSelectedPulse {
+  0%, 100% {
+    transform: scale(1);
+    opacity: 0.65;
+  }
+  50% {
+    transform: scale(1.1);
+    opacity: 0.92;
+  }
+}
+
+.tw-plate-slot.is-active::before,
+.tw-plate-slot.is-hovered::before {
+  content: '';
+  position: absolute;
+  inset: -12px;
+  border-radius: 50%;
+  background: radial-gradient(
+    circle,
+    color-mix(in srgb, var(--plate-ring, #f2c438) 54%, transparent) 0%,
+    transparent 70%
+  );
+  z-index: -1;
+  pointer-events: none;
+  animation: twSelectedPulse 2.4s ease-in-out infinite;
+}
+
 .tw-plate-button {
   position: relative;
   width: 100%;
@@ -1043,16 +1068,33 @@
     0 3px 8px rgba(48, 22, 10, 0.22);
   cursor: pointer;
   overflow: hidden;
-  transition: border-color 0.3s ease, box-shadow 0.3s ease;
+  transition:
+    opacity 0.28s ease,
+    filter 0.28s ease,
+    border-color 0.3s ease,
+    box-shadow 0.3s ease;
+}
+
+/* Softly recess non-selected revolving dishes so the active dish stands out */
+.tw-plate-slot:not(.is-active):not(.is-hovered) .tw-plate-button {
+  opacity: 0.62;
+  filter: saturate(0.6) brightness(0.84);
+  border-color: rgba(255, 250, 240, 0.68);
+  box-shadow:
+    0 6px 14px rgba(48, 22, 10, 0.2),
+    0 2px 5px rgba(48, 22, 10, 0.12);
 }
 
 .tw-plate-slot.is-active .tw-plate-button,
 .tw-plate-slot.is-hovered .tw-plate-button {
-  border-color: var(--plate-ring, #84cc16);
+  opacity: 1;
+  filter: saturate(1.14) brightness(1.05) contrast(1.05);
+  border: 3px solid var(--plate-ring, #84cc16);
   box-shadow:
-    0 0 0 6px color-mix(in srgb, var(--plate-ring, #84cc16) 42%, transparent),
-    0 0 0 14px color-mix(in srgb, var(--plate-ring, #84cc16) 18%, transparent),
-    0 22px 46px rgba(34, 8, 6, 0.56);
+    0 0 0 4px #fff9ed,
+    0 0 0 9px color-mix(in srgb, var(--plate-ring, #84cc16) 72%, transparent),
+    0 0 26px 8px color-mix(in srgb, var(--plate-ring, #84cc16) 44%, transparent),
+    0 24px 48px rgba(34, 8, 6, 0.56);
 }
 
 .tw-plate-button img {
@@ -1091,15 +1133,29 @@
   pointer-events: none;
   border: 1px solid rgba(255, 240, 224, 0.22);
   box-shadow: 0 6px 14px rgba(0, 0, 0, 0.38);
-  transition: background-color 0.22s ease, color 0.22s ease, transform 0.22s ease;
+  transition:
+    opacity 0.22s ease,
+    background-color 0.22s ease,
+    color 0.22s ease,
+    transform 0.22s ease;
+}
+
+.tw-plate-slot:not(.is-active):not(.is-hovered) .tw-plate-tag {
+  opacity: 0.72;
+  background: rgba(46, 5, 11, 0.78);
 }
 
 .tw-plate-slot.is-hovered .tw-plate-tag,
 .tw-plate-slot.is-active .tw-plate-tag {
+  bottom: -24px;
+  padding: 4px 11px;
+  font-weight: 800;
+  opacity: 1;
   background: #f2c438;
   color: #2c070c;
   border-color: #2c070c;
-  transform: translateX(-50%) translateY(-2px) scale(1.04);
+  box-shadow: 0 8px 18px rgba(0, 0, 0, 0.42);
+  transform: translateX(-50%) translateY(-2px) scale(1.08);
 }
 
 /* ── ZOOMED DISH DETAIL VIEW (PIC 1) ── */
@@ -1694,7 +1750,9 @@
 
 @media (prefers-reduced-motion: reduce) {
   .tw-marquee-track,
-  .tw-status-dot {
+  .tw-status-dot,
+  .tw-plate-slot.is-active::before,
+  .tw-plate-slot.is-hovered::before {
     animation: none !important;
   }
 }

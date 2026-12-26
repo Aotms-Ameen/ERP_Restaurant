@@ -29,7 +29,6 @@ import {
 import {
   FLAVOR_AXES,
   MARQUEE_MESSAGES,
-  WHEEL_RING_TEXT,
   getDishMeta,
   getKitchenStatus,
   getShortDishLabel,
@@ -76,20 +75,19 @@ function DishPlateItem({
 }) {
   const baseDeg = (360 / count) * index;
   const rad = (baseDeg * Math.PI) / 180;
-  // On the desktop quarter-table the orbit is wider so plates sit well inside
-  // the visible wedge; mobile keeps the original tighter orbit.
-  const radiusPct = quarterTable ? 36 : 31.5;
+  // Balanced 33% orbit inside the clean cream semicircle (matching the reference pic)
+  const radiusPct = quarterTable ? 33 : 31.5;
   const left = `${50 + radiusPct * Math.cos(rad)}%`;
   const top = `${50 + radiusPct * Math.sin(rad)}%`;
 
   // Keep every dish photo AND its name tag upright as the table rotates rightward
   const counterRotate = useTransform(wheelAngle, (a) => -a);
-  // Quarter-table: the pivot sits on the hero's bottom-right corner, so only
-  // the upper-left quadrant (angles 180°–270°) is on screen. Dishes fade out as
-  // they drift past the right edge; the ticker hides the bottom cut.
-  const quarterVisibility = useTransform(wheelAngle, (a) => {
+  // Desktop half-table: the pivot sits on the right edge of the hero, so the
+  // entire left semicircle (angles 90°–270°, cos < 0) is visible. Dishes fade
+  // out smoothly only as they sweep behind the right edge.
+  const halfVisibility = useTransform(wheelAngle, (a) => {
     const cos = Math.cos(((baseDeg + a) * Math.PI) / 180);
-    return Math.min(1, Math.max(0, -cos / 0.22));
+    return Math.min(1, Math.max(0, -cos / 0.14));
   });
   const dishLabel = getShortDishLabel(dish.name);
 
@@ -100,12 +98,13 @@ function DishPlateItem({
         left,
         top,
         rotate: counterRotate,
-        opacity: quarterTable ? quarterVisibility : 1,
+        opacity: quarterTable ? halfVisibility : 1,
         '--plate-ring': ringColor,
       }}
       animate={{
-        // Chosen / active dish pops significantly larger than the other dishes
-        scale: isHovered ? 1.46 : isActive ? 1.42 : 0.8,
+        // Dramatic size contrast like the reference pic: active bowl is ~2.2× bigger
+        // than the clean, smaller revolving bowls inside the semicircle.
+        scale: isHovered ? 1.84 : isActive ? 1.78 : 0.8,
       }}
       transition={{ type: 'spring', stiffness: 260, damping: 21 }}
       onMouseEnter={() => onHoverStart(index)}
@@ -161,8 +160,8 @@ export default function TurntableHero({ introComplete = true }) {
   );
 
   const sourceMenu = menu && menu.length > 0 ? menu : MOCK_MENU;
-  // 10 dishes on the turntable (36° spacing) — a calm, readable rotation
-  // with a few plates riding the visible quarter at once.
+  // 10 dishes (36° spacing) around the full circle so exactly 3 well-spaced bowls
+  // frame cleanly inside the right-side semicircle (1 huge lower-left + 2 smaller above).
   const dishes = useMemo(() => selectDomainShowcaseItems(sourceMenu, 10), [sourceMenu]);
   const count = dishes.length || 1;
   const stepDeg = 360 / count;
@@ -191,9 +190,9 @@ export default function TurntableHero({ introComplete = true }) {
     return () => clearTimeout(timer);
   }, [introComplete, prefersReducedMotion]);
 
-  // Spotlight sits in the middle of the visible wedge: the up-left diagonal
-  // (225°) on the desktop quarter-table and top centre (270°) on mobile
-  const spotlightDeg = isMobile ? 270 : 225;
+  // Highlight the dish once it reaches the middle-left (180°) of the circle
+  // so 1 small dish frames cleanly above (216°) and 1 below (144°).
+  const spotlightDeg = isMobile ? 270 : 180;
 
   const wheelAngle = useMotionValue(spotlightDeg);
   const wheelRef = useRef(null);
@@ -241,11 +240,11 @@ export default function TurntableHero({ introComplete = true }) {
     [spotlightDeg, stepDeg, count]
   );
 
-  // Slow, unhurried continuous rightward (clockwise) auto-rotation when idle
+  // Balanced continuous rightward (clockwise) auto-rotation when idle
   useAnimationFrame((_, delta) => {
     if (prefersReducedMotion || pauseAutoRef.current || dragStateRef.current.dragging) return;
     const clampedDelta = Math.min(delta, 50);
-    const nextAngle = wheelAngle.get() + (clampedDelta / 1000) * 11; // gentle 11 deg/sec rightward spin
+    const nextAngle = wheelAngle.get() + (clampedDelta / 1000) * 16; // ~2.25s per dish (1s calmer than 28 deg/s)
     wheelAngle.set(nextAngle);
 
     const nearest = angleToNearestIndex(nextAngle);
@@ -743,40 +742,7 @@ export default function TurntableHero({ introComplete = true }) {
                   className="tw-turntable-surface"
                   style={{ rotate: wheelAngle }}
                 >
-                  <div className="tw-turntable-inner-ring" aria-hidden="true" />
                   <div className="tw-turntable-center-ring" aria-hidden="true" />
-
-                  <svg className="tw-ring-svg" viewBox="0 0 220 220" aria-hidden="true">
-                    <defs>
-                      <path
-                        id="twCircleTextPath"
-                        d="M 110,110 m -84,0 a 84,84 0 1,1 168,0 a 84,84 0 1,1 -168,0"
-                      />
-                    </defs>
-                    <text className="tw-ring-text">
-                      <textPath href="#twCircleTextPath" startOffset="0%">
-                        {WHEEL_RING_TEXT}
-                      </textPath>
-                    </text>
-                  </svg>
-
-                  {/* Engraved rim lettering that follows the outer edge of the
-                      quarter-table (shown by the desktop quarter-table CSS) */}
-                  <svg className="tw-rim-ring" viewBox="0 0 1000 1000" aria-hidden="true">
-                    <defs>
-                      <path
-                        id="twRimCirclePath"
-                        d="M 500,500 m -472,0 a 472,472 0 1,1 944,0 a 472,472 0 1,1 -944,0"
-                      />
-                    </defs>
-                    {[0, 20, 40, 60, 80].map((offset) => (
-                      <text className="tw-rim-text" key={offset}>
-                        <textPath href="#twRimCirclePath" startOffset={`${offset}%`}>
-                          {WHEEL_RING_TEXT}
-                        </textPath>
-                      </text>
-                    ))}
-                  </svg>
 
                   {dishes.map((dish, idx) => (
                     <DishPlateItem

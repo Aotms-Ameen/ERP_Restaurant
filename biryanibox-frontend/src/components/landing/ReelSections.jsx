@@ -464,7 +464,7 @@ export function ReelMenuFlipbook({ embedded = false } = {}) {
 
                       <div className="rl-book-page-foot-row">
                         <span className="rl-book-foot-meta">
-                          PAGE {String(safeIdx * 2 + 2).padStart(2, '0')} · AOTMS ERP
+                          PAGE {String(safeIdx * 2 + 2).padStart(2, '0')}
                         </span>
                         {chapters.length > 1 && (
                           <div className="rl-book-foot-nav">
@@ -479,12 +479,11 @@ export function ReelMenuFlipbook({ embedded = false } = {}) {
                             <button
                               type="button"
                               className="rl-book-inline-btn is-next"
+                              title={`Next: ${chapters[(safeIdx + 1) % chapters.length]?.category}`}
                               aria-label={`Next page: ${chapters[(safeIdx + 1) % chapters.length]?.category}`}
                               onClick={() => turnPage(1)}
                             >
-                              <span>
-                                Next: {chapters[(safeIdx + 1) % chapters.length]?.category}
-                              </span>
+                              <span>Next</span>
                               <ChevronRight size={13} strokeWidth={2.6} />
                             </button>
                           </div>

@@ -709,6 +709,14 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.rl-receipt-list::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
 }
 
 .rl-receipt-item {
@@ -2011,58 +2019,16 @@
   color: rgba(255, 240, 224, 0.65);
 }
 
-/* Realistic Open Hardcover Book with stacked paper edges & soft cover lip */
+/* Clean 3D Open Book (no preserve-3d on container so text renders razor-sharp!) */
 .rl-book-open {
   position: relative;
   width: min(860px, 100%);
-  border-radius: 10px 12px 12px 10px;
-  background: linear-gradient(180deg, #4b0711 0%, #310309 100%);
-  padding: 10px 14px 14px 14px;
-  box-shadow:
-    /* bottom & side hardcover board lip */
-    0 2px 0 #5b0916,
-    0 6px 0 #260207,
-    /* soft tabletop contact & elevation shadows */
-    0 18px 34px rgba(42, 4, 10, 0.28),
-    0 34px 70px rgba(42, 4, 10, 0.22),
-    inset 0 1px 0 rgba(242, 196, 56, 0.35);
-  transform-style: preserve-3d;
-}
-
-/* Stacked cream paper sheets peeking along the outer left & right edges */
-.rl-book-open::before,
-.rl-book-open::after {
-  content: '';
-  position: absolute;
-  top: 14px;
-  bottom: 16px;
-  width: 7px;
-  pointer-events: none;
-  z-index: 2;
-}
-
-.rl-book-open::before {
-  left: 7px;
-  border-radius: 2px 0 0 2px;
-  background: repeating-linear-gradient(
-    90deg,
-    #dfd0b8 0px,
-    #f6ebda 1px,
-    #cbb89a 2px
-  );
-  box-shadow: -1px 0 4px rgba(0, 0, 0, 0.22);
-}
-
-.rl-book-open::after {
-  right: 7px;
-  border-radius: 0 2px 2px 0;
-  background: repeating-linear-gradient(
-    90deg,
-    #cbb89a 0px,
-    #f6ebda 1px,
-    #dfd0b8 2px
-  );
-  box-shadow: 1px 0 4px rgba(0, 0, 0, 0.22);
+  border-radius: 16px;
+  background: #3a040c;
+  padding: 12px;
+  box-shadow: 0 32px 72px rgba(42, 4, 10, 0.34);
+  -webkit-font-smoothing: subpixel-antialiased;
+  -moz-osx-font-smoothing: auto;
 }
 
 .rl-book-spine {
@@ -2070,42 +2036,25 @@
 }
 
 .rl-book-spread {
-  position: relative;
-  z-index: 3;
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  border-radius: 4px;
+  border-radius: 10px;
   overflow: hidden;
   background: #f6ebda;
-  box-shadow:
-    /* subtle stacked bottom paper edges */
-    0 3px 0 #eadbc3,
-    0 6px 0 #dcc8a8,
-    0 8px 16px rgba(24, 2, 6, 0.28);
 }
 
 .rl-book-page {
   position: relative;
-  padding: 26px 26px 40px;
+  padding: 26px 26px 14px;
   min-height: 390px;
   display: flex;
   flex-direction: column;
+  background: linear-gradient(180deg, #faf2e4 0%, #f1e2c8 100%);
   color: #2c070c;
-  /* Warm natural cotton/parchment paper texture */
-  background-color: #fbf3e6;
-  background-image:
-    radial-gradient(circle at 20% 20%, rgba(255, 255, 255, 0.55), transparent 60%),
-    linear-gradient(180deg, #fcf5ea 0%, #f3e6cf 100%);
 }
 
-/* Soft natural page-binding curvature ONLY along the inner seam (no harsh black bar!) */
 .rl-book-page.is-left {
   border-right: none;
-  box-shadow: inset -18px 0 26px -14px rgba(48, 22, 12, 0.28);
-}
-
-.rl-book-page.is-right {
-  box-shadow: inset 18px 0 24px -18px rgba(72, 36, 18, 0.16);
 }
 
 .rl-book-page-head {
@@ -2159,17 +2108,19 @@
 .rl-book-item-info strong {
   display: block;
   font-family: 'Barlow Condensed', sans-serif;
-  font-size: 18px;
-  font-weight: 800;
+  font-size: 19px;
+  font-weight: 700;
   text-transform: uppercase;
-  color: #2c070c;
-  line-height: 1.05;
+  color: #1f0407;
+  line-height: 1.08;
+  letter-spacing: 0.02em;
 }
 
 .rl-book-item-info span {
   display: block;
-  font-size: 10.5px;
-  color: #4f2326;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: #3c181d;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2308,7 +2259,7 @@
   position: absolute;
   left: 22px;
   right: 22px;
-  bottom: 34px;
+  bottom: 54px;
   z-index: 3;
   display: flex;
   flex-direction: column;
@@ -2350,19 +2301,25 @@
 .rl-book-photo-num {
   position: absolute;
   left: 22px;
-  bottom: 12px;
+  bottom: 14px;
   z-index: 3;
+  height: 30px;
+  line-height: 30px;
   font-size: 9px;
   font-weight: 800;
-  letter-spacing: 0.22em;
-  color: rgba(255, 240, 224, 0.84);
+  letter-spacing: 0.18em;
+  color: rgba(255, 240, 224, 0.9);
+  white-space: nowrap;
 }
 
 /* RIGHT PAGE: Scrollable Menu Text w/ Live +/- Stepper */
 .rl-book-page.is-right {
   min-height: 430px;
   max-height: 470px;
-  padding: 24px 24px 16px;
+  padding: 24px 24px 14px;
+  background: #fbf3e6;
+  backface-visibility: visible;
+  -webkit-font-smoothing: subpixel-antialiased;
 }
 
 /* Hide scrollbar cleanly while keeping smooth scrolling active */
@@ -2480,15 +2437,18 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
+  gap: 8px;
+  flex-wrap: nowrap;
+  min-height: 30px;
 }
 
 .rl-book-foot-meta {
   font-size: 9px;
   font-weight: 800;
-  letter-spacing: 0.18em;
+  letter-spacing: 0.16em;
   color: #6b3328;
+  white-space: nowrap;
+  line-height: 30px;
 }
 
 .rl-book-foot-nav {
@@ -2529,6 +2489,8 @@
   font-weight: 800;
   letter-spacing: 0.08em;
   text-transform: uppercase;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .rl-book-inline-btn.is-next:hover {

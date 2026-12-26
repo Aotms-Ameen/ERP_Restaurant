@@ -1,0 +1,88 @@
+services:
+  backend-1:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    # One Node process per container; 4 containers = 4 backend servers.
+    command: ["node", "server.js"]
+    env_file:
+      - .env
+    environment:
+      # Coolify proxy + nginx = 2 proxy hops.
+      TRUST_PROXY_HOPS: "2"
+      RUN_BACKGROUND_JOBS: "true"
+    expose:
+      - "5000"
+    volumes:
+      # Persist ingredient uploads (multer writes to ./uploads).
+      - backend_uploads:/app/uploads
+
+  backend-2:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    command: ["node", "server.js"]
+    env_file:
+      - .env
+    environment:
+      TRUST_PROXY_HOPS: "2"
+      RUN_BACKGROUND_JOBS: "false"
+    expose:
+      - "5000"
+    volumes:
+      - backend_uploads:/app/uploads
+
+  backend-3:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    command: ["node", "server.js"]
+    env_file:
+      - .env
+    environment:
+      TRUST_PROXY_HOPS: "2"
+      RUN_BACKGROUND_JOBS: "false"
+    expose:
+      - "5000"
+    volumes:
+      - backend_uploads:/app/uploads
+
+  backend-4:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    command: ["node", "server.js"]
+    env_file:
+      - .env
+    environment:
+      TRUST_PROXY_HOPS: "2"
+      RUN_BACKGROUND_JOBS: "false"
+    expose:
+      - "5000"
+    volumes:
+      - backend_uploads:/app/uploads
+
+  # Public entrypoint: Coolify domain should point to this service on port 80.
+  proxy:
+    build:
+      context: .
+      dockerfile: nginx.Dockerfile
+    restart: unless-stopped
+    depends_on:
+      backend-1:
+        condition: service_healthy
+      backend-2:
+        condition: service_healthy
+      backend-3:
+        condition: service_healthy
+      backend-4:
+        condition: service_healthy
+    expose:
+      - "80"
+
+volumes:
+  backend_uploads:

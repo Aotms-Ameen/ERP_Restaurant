@@ -27,9 +27,10 @@ const escapeHtml = (value) => String(value ?? '')
   .replace(/'/g, '&#39;');
 
 app.disable('x-powered-by');
-// Cloudflare and Render both proxy the app: without trusting one hop every
-// request would share the proxy's address and a single rate-limit bucket.
-app.set('trust proxy', 1);
+// Cloudflare, Coolify and the nginx load balancer proxy the app: without
+// trusting the right number of hops every request could share the proxy's
+// address and a single rate-limit bucket. TRUST_PROXY_HOPS defaults to 1.
+app.set('trust proxy', Math.max(1, parseInt(process.env.TRUST_PROXY_HOPS || '1', 10) || 1));
 app.use(securityHeaders);
 
 // ── CORS ──────────────────────────────────────────────────────────────────────

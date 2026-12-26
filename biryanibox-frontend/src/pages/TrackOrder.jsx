@@ -2,10 +2,9 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import {
   Package, ChefHat, Utensils, Truck, Home, MapPin, Phone,
-  RefreshCw, Clock, CreditCard, CheckCircle, AlertCircle, Navigation, Check,
+  RefreshCw, Clock, CreditCard, CheckCircle, AlertCircle, Navigation, Check, Gamepad2,
 } from 'lucide-react';
 import { ordersAPI } from '../services/api';
-import Games from './Games';
 import '../styles/cart-light.css';
 
 const STEPS = [
@@ -347,11 +346,14 @@ const TrackOrder = () => {
               )}
             </div>
 
-            {/* Play quick games while your order is being prepared / on the way */}
             {order.status !== 'cancelled' && stepOf(order) < 4 && (
-              <div className="pt-4 border-t border-white/10">
-                <Games embedded />
-              </div>
+              <Link
+                to="/games"
+                state={{ returnTo: `/track/${orderId}` }}
+                className="w-full py-3.5 rounded-2xl border border-primary/40 bg-primary/10 text-primary text-xs font-black uppercase tracking-widest hover:bg-primary/20 transition-all flex items-center justify-center gap-2"
+              >
+                <Gamepad2 size={15} /> Play Games While You Wait
+              </Link>
             )}
 
             <div className="text-center">

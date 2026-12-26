@@ -8,13 +8,12 @@ import {
   Tag, CheckCircle, XCircle, Gift, Copy, TrendingUp, Loader, Package,
   MapPin, RefreshCw, Clock, ChefHat, Star, Utensils, CheckSquare, CreditCard,
   UtensilsCrossed, Truck, ChevronsDown, ChevronDown, ChevronUp,
-  User, Phone, Mail, X, FileText, Check, Send,
+  User, Phone, Mail, X, FileText, Check, Send, Gamepad2,
 } from 'lucide-react';
 
 import { resolveMenuImage, getLocalMenuImage } from '../utils/menuImage';
 import OrderCountdown from '../components/OrderCountdown';
 import CancelWindow from '../components/CancelWindow';
-import Games from './Games';
 import { openRazorpayCheckout } from '../utils/razorpay';
 import { rupees } from '../utils/orderBooking';
 import SuccessCheck from '../components/micro/SuccessCheck';
@@ -789,23 +788,24 @@ const LiveOrderTracker = ({ orderId, orderNumber, placedItems, grandTotal, newCo
           </div>
         )}
 
-        <div className="flex gap-3">
+        <div className="flex flex-wrap gap-3">
           {onAddItems && !isTerminal && (ot === 'pickup' || ot === 'delivery') && (
             <button onClick={onAddItems} className="flex-1 whitespace-nowrap py-4 bg-white/5 border border-white/10 rounded-2xl text-xs font-black uppercase tracking-widest text-white hover:bg-white/10 transition-all flex items-center justify-center gap-2">
               <Plus size={14} /> Add Items
+            </button>
+          )}
+          {!isCancelled && !isDone && (
+            <button
+              onClick={() => navigate('/games', { state: { returnTo: orderId ? `/track/${orderId}` : '/cart' } })}
+              className="flex-1 whitespace-nowrap py-4 bg-white/5 border border-primary/40 rounded-2xl text-xs font-black uppercase tracking-widest text-primary hover:bg-primary/10 transition-all flex items-center justify-center gap-2"
+            >
+              <Gamepad2 size={14} /> Games
             </button>
           )}
           <button onClick={() => navigate(menuHref)} className="flex-1 whitespace-nowrap py-4 btn-primary rounded-2xl text-xs font-black uppercase tracking-widest flex items-center justify-center gap-2">
             Back to Menu <ArrowRight size={14} />
           </button>
         </div>
-
-        {/* Play quick games while waiting for your placed order */}
-        {!isCancelled && !isDone && (
-          <div className="pt-4 border-t border-white/10">
-            <Games embedded />
-          </div>
-        )}
 
         {showBill && order && (
           <OrderBillModal order={order} fallbackOrderNumber={displayOrderNum} fallbackTotal={grandTotal} onClose={() => setShowBill(false)} />
@@ -822,7 +822,7 @@ const ORDER_TYPE_STYLES = {
   delivery: { label: '🚗 Delivery',  bg: 'bg-blue-500/20',   border: 'border-blue-500/40',   text: 'text-blue-300'   },
 };
 
-const OrderSuccessBanner = ({ orderNum, orderType = 'dinein', knockBell = true, order, onTrack, onAddItems, payment, paying, onPay, onOrderChanged, awaitingPayment = false }) => {
+const OrderSuccessBanner = ({ orderNum, orderType = 'dinein', knockBell = true, order, onTrack, onAddItems, onGames, payment, paying, onPay, onOrderChanged, awaitingPayment = false }) => {
   const typeStyle = ORDER_TYPE_STYLES[orderType] || ORDER_TYPE_STYLES.dinein;
   return (
   <motion.div initial={{ opacity: 0, y: -20 }} animate={{ opacity: 1, y: 0 }}
@@ -889,16 +889,21 @@ const OrderSuccessBanner = ({ orderNum, orderType = 'dinein', knockBell = true, 
       </div>
     ))}
 
-    {/* Only the two next steps: add more items to this table's bill, or track it.
+    {/* Next steps: add more items, track order, or play games while waiting.
         Hidden while a prepaid payment is pending — the order is not placed yet. */}
     {!awaitingPayment && (
       <div className="flex gap-3 justify-center mt-4 flex-wrap">
-        <button onClick={onAddItems} className="px-8 py-3 whitespace-nowrap bg-white/5 border border-white/10 text-white font-black text-xs uppercase tracking-widest rounded-full hover:bg-white/10 transition-all flex items-center gap-1.5">
+        <button onClick={onAddItems} className="px-6 py-3 whitespace-nowrap bg-white/5 border border-white/10 text-white font-black text-xs uppercase tracking-widest rounded-full hover:bg-white/10 transition-all flex items-center gap-1.5">
           <Plus size={14} /> Add Items
         </button>
-        <button onClick={onTrack} className="px-8 py-3 whitespace-nowrap bg-primary text-white font-black text-xs uppercase tracking-widest rounded-full hover:bg-primary-hover transition-all">
+        <button onClick={onTrack} className="px-7 py-3 whitespace-nowrap bg-primary text-white font-black text-xs uppercase tracking-widest rounded-full hover:bg-primary-hover transition-all">
           Track Order
         </button>
+        {onGames && (
+          <button onClick={onGames} className="px-6 py-3 whitespace-nowrap bg-white/5 border border-primary/40 text-primary font-black text-xs uppercase tracking-widest rounded-full hover:bg-primary/10 transition-all flex items-center gap-1.5">
+            <Gamepad2 size={14} /> Games
+          </button>
+        )}
       </div>
     )}
   </motion.div>
@@ -1831,6 +1836,7 @@ const Cart = () => {
             }}
             onTrack={() => { setShowSuccess(false); setShowTracker(true); }}
             onAddItems={handleAddItems}
+            onGames={placedOrderId ? () => navigate('/games', { state: { returnTo: `/track/${placedOrderId}` } }) : () => navigate('/games')}
             onOrderChanged={handleOrderChanged}
             payment={placedPayment || (awaitingPrepay ? {
               status: 'pending',

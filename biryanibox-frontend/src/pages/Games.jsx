@@ -1,26 +1,14 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import {
-  ArrowLeft, ArrowRight, ChefHat, Download, Grid3X3, HelpCircle, Layers,
-  QrCode, RotateCcw, Trophy, CheckCircle2,
+  ArrowLeft, ArrowRight, ChefHat, Grid3X3, HelpCircle, Layers,
+  RotateCcw, Trophy, CheckCircle2,
 } from 'lucide-react';
-import QRCode from 'qrcode';
 import Navbar from '../components/Navbar';
 import Footer from '../components/Footer';
 import OrderCountdown from '../components/OrderCountdown';
 import { ordersAPI } from '../services/api';
 import '../styles/cart-light.css';
-
-// ── Party Animal QR ─────────────────────────────────────────────────────────
-// The party games are their own app at /party, so a phone that scans this code
-// is handed straight to the game (a full page load, not a react-router route).
-// VITE_PUBLIC_URL keeps a printed card pointing at the live storefront when the
-// code is generated from a local dashboard.
-const partyUrl = () => {
-  const configured = import.meta.env?.VITE_PUBLIC_URL;
-  const base = (configured || window.location.origin).replace(/\/+$/, '');
-  return `${base}/party`;
-};
 
 // ── Persisted records ────────────────────────────────────────────────────────
 // Scores live on the device only. There is no account-level leaderboard yet, so
@@ -574,43 +562,12 @@ const GAMES = [
 
 const Games = ({ embedded = false }) => {
   const navigate = useNavigate();
+  const location = useLocation();
   const [game, setGame] = useState('tictactoe');
   const [scores, setScores] = useState(loadScores);
   const [active] = useState(loadActiveOrder);
-  const [partyQr, setPartyQr] = useState('');
-  const [partyCopied, setPartyCopied] = useState(false);
 
   useEffect(() => { saveScores(scores); }, [scores]);
-
-  // Table card QR. Ink-on-white keeps it scannable from a printed sheet; if the
-  // encoder fails the Play button below still opens the games.
-  useEffect(() => {
-    let cancelled = false;
-    QRCode.toDataURL(partyUrl(), { width: 512, margin: 1, color: { dark: '#111111', light: '#FFFFFF' } })
-      .then((url) => { if (!cancelled) setPartyQr(url); })
-      .catch(() => {});
-    return () => { cancelled = true; };
-  }, []);
-
-  const copyPartyLink = async () => {
-    try {
-      await navigator.clipboard.writeText(partyUrl());
-      setPartyCopied(true);
-      setTimeout(() => setPartyCopied(false), 2000);
-    } catch {
-      window.location.assign('/party');
-    }
-  };
-
-  const downloadPartyQr = () => {
-    if (!partyQr) return;
-    const a = document.createElement('a');
-    a.href = partyQr;
-    a.download = 'biryani-box-party-games-qr.png';
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-  };
 
   const recordTtt = useCallback((outcome) => {
     setScores((prev) => ({
@@ -646,12 +603,16 @@ const Games = ({ embedded = false }) => {
 
   const activeMeta = GAMES.find((g) => g.id === game) || GAMES[0];
 
-  // Inside the single-page landing the hero is the home section, so "Back to
-  // Menu" scrolls up to the menu instead of leaving the page.
+  // When opened from an order (or while an active order exists), leaving Games
+  // returns straight to the Track Order screen instead of the landing page.
+  const returnToOrder = location.state?.returnTo || (active?.orderId ? `/track/${active.orderId}` : null);
+
   const goToMenu = () => {
     if (embedded) {
       window.dispatchEvent(new CustomEvent('bb_menu_reset'));
       document.getElementById('menu')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    } else if (returnToOrder) {
+      navigate(returnToOrder);
     } else {
       navigate('/');
     }
@@ -666,7 +627,7 @@ const Games = ({ embedded = false }) => {
         <div className="container relative z-10">
           <button onClick={goToMenu}
             className="mb-8 flex items-center gap-2 text-[10px] font-black uppercase tracking-widest text-white/50 transition-colors hover:text-primary">
-            <ArrowLeft size={14} /> Back to Menu
+            <ArrowLeft size={14} /> {returnToOrder && !embedded ? 'Back to Track Order' : 'Back to Menu'}
           </button>
           <span className="mb-6 block text-[10px] font-black uppercase tracking-[0.4em] text-primary">Play while you wait</span>
           <h1 className="mb-5 font-heading text-4xl font-black leading-none sm:text-5xl md:text-6xl">
@@ -682,55 +643,6 @@ const Games = ({ embedded = false }) => {
       <section className="pb-16">
         <div className="container max-w-4xl space-y-6">
           {active?.orderId && <ActiveOrderStrip active={active} />}
-
-          {/* Party Animal — the multi-player games app mounted at /party on this
-              origin. A full navigation: it is not a react-router route. The QR is
-              what a customer scans off the table card to land in the game. */}
-          <div className="relative overflow-hidden rounded-3xl border border-primary/25 bg-secondary/40 p-5 sm:p-6">
-            <div className="flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
-              <div className="min-w-0">
-                <span className="text-[10px] font-black uppercase tracking-[0.3em] text-primary">2–16 players · one phone</span>
-                <h2 className="mt-2 text-xl font-black text-white sm:text-2xl">Party Animal — pass the phone</h2>
-                <p className="mt-2 max-w-xl text-sm leading-relaxed text-text-muted">
-                  Truth or Dare, Animal Race and Dragon Gate, with a room code so the whole table can
-                  watch. Your order keeps cooking while you play.
-                </p>
-                <div className="mt-4 flex flex-wrap items-center gap-2">
-                  <button
-                    onClick={() => window.location.assign('/party')}
-                    className="inline-flex items-center gap-2 rounded-full bg-primary px-5 py-3 text-[10px] font-black uppercase tracking-widest text-white transition-transform hover:scale-[1.02]"
-                  >
-                    Play Party Animal <ArrowRight size={14} />
-                  </button>
-                  <button
-                    onClick={copyPartyLink}
-                    className="inline-flex items-center gap-2 rounded-full border border-primary/30 px-4 py-3 text-[10px] font-black uppercase tracking-widest text-text-muted transition-colors hover:border-primary hover:text-primary"
-                  >
-                    <span key={partyCopied ? 'copied' : 'copy'} className="micro-icon-pop" style={{ display: 'inline-flex' }}>
-                      {partyCopied ? <CheckCircle2 size={14} /> : <QrCode size={14} />}
-                    </span>
-                    {partyCopied ? 'Link copied' : 'Copy link'}
-                  </button>
-                </div>
-              </div>
-
-              <div className="shrink-0 self-start text-center sm:self-center">
-                <div className="mx-auto w-[128px] rounded-2xl border border-primary/25 bg-white p-2">
-                  {partyQr
-                    ? <img src={partyQr} alt="QR code that opens the Party Animal games" className="block h-auto w-full" />
-                    : <div className="aspect-square w-full rounded-lg bg-slate-100" />}
-                </div>
-                <p className="mt-2 text-[10px] font-bold uppercase tracking-[0.2em] text-text-muted">Scan to play</p>
-                <button
-                  onClick={downloadPartyQr}
-                  disabled={!partyQr}
-                  className="mt-1 inline-flex items-center gap-1.5 text-[10px] font-black uppercase tracking-widest text-primary disabled:opacity-40"
-                >
-                  <Download size={12} /> Save for print
-                </button>
-              </div>
-            </div>
-          </div>
 
           <div role="tablist" aria-label="Games" className="grid grid-cols-3 gap-2 sm:gap-3">
             {GAMES.map(({ id, name, icon: Icon }) => {

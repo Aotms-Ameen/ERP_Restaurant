@@ -4,11 +4,10 @@ import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth, useCart, useOrders } from '../context/useContextHooks';
 import LandingNavbar from '../components/landing/LandingNavbar';
 import TurntableNavbar from '../components/landing/TurntableNavbar';
-import TurntableHero from '../components/landing/TurntableHero';
 import ReelPreloader from '../components/landing/ReelPreloader';
 import TableBuilderSection from '../components/landing/TableBuilderSection';
+import DishOrbitSection from '../components/landing/DishOrbitSection';
 import {
-  ReelFeaturedSpecialCard,
   ReelFooter,
   ReelIngredientsEditorial,
   ReelMarqueeBand,
@@ -565,14 +564,12 @@ export default function Home() {
       )}
 
       <main>
-        <TurntableHero introComplete={introDone} />
+        <DishOrbitSection onExploreMenu={() => scrollToSection('menu')} />
 
         <TableBuilderSection
           orderSummary={menuOrderSummary}
           onChangeOrderMode={() => setChooserOpen(true)}
         />
-
-        <ReelFeaturedSpecialCard />
 
         <ReelIngredientsEditorial />
 

@@ -75,8 +75,8 @@ function DishPlateItem({
 }) {
   const baseDeg = (360 / count) * index;
   const rad = (baseDeg * Math.PI) / 180;
-  // Balanced 33% orbit inside the clean cream semicircle (matching the reference pic)
-  const radiusPct = quarterTable ? 33 : 31.5;
+  // Balanced 35% orbit inside the half-moon curve so larger bowls stay cleanly spaced
+  const radiusPct = quarterTable ? 35 : 31.5;
   const left = `${50 + radiusPct * Math.cos(rad)}%`;
   const top = `${50 + radiusPct * Math.sin(rad)}%`;
 
@@ -102,9 +102,8 @@ function DishPlateItem({
         '--plate-ring': ringColor,
       }}
       animate={{
-        // Dramatic size contrast like the reference pic: active bowl is ~2.2× bigger
-        // than the clean, smaller revolving bowls inside the semicircle.
-        scale: isHovered ? 1.84 : isActive ? 1.78 : 0.8,
+        // Generous larger bowls sized for the spacious 8-dish (3-per-frame) half-moon
+        scale: isHovered ? 1.5 : isActive ? 1.44 : 0.78,
       }}
       transition={{ type: 'spring', stiffness: 260, damping: 21 }}
       onMouseEnter={() => onHoverStart(index)}
@@ -160,9 +159,9 @@ export default function TurntableHero({ introComplete = true }) {
   );
 
   const sourceMenu = menu && menu.length > 0 ? menu : MOCK_MENU;
-  // 10 dishes (36° spacing) around the full circle so exactly 3 well-spaced bowls
-  // frame cleanly inside the right-side semicircle (1 huge lower-left + 2 smaller above).
-  const dishes = useMemo(() => selectDomainShowcaseItems(sourceMenu, 10), [sourceMenu]);
+  // 8 dishes (45° spacing) so EXACTLY 3 spacious, larger bowls frame cleanly
+  // inside the right half-moon (1 huge center + 1 above + 1 below).
+  const dishes = useMemo(() => selectDomainShowcaseItems(sourceMenu, 8), [sourceMenu]);
   const count = dishes.length || 1;
   const stepDeg = 360 / count;
 
@@ -244,7 +243,7 @@ export default function TurntableHero({ introComplete = true }) {
   useAnimationFrame((_, delta) => {
     if (prefersReducedMotion || pauseAutoRef.current || dragStateRef.current.dragging) return;
     const clampedDelta = Math.min(delta, 50);
-    const nextAngle = wheelAngle.get() + (clampedDelta / 1000) * 16; // ~2.25s per dish (1s calmer than 28 deg/s)
+    const nextAngle = wheelAngle.get() + (clampedDelta / 1000) * 20; // ~2.25s per dish for 8 dishes (45° step)
     wheelAngle.set(nextAngle);
 
     const nearest = angleToNearestIndex(nextAngle);
@@ -435,27 +434,20 @@ export default function TurntableHero({ introComplete = true }) {
                   <span>{activeDish?.category?.toUpperCase() || meta.eyebrow}</span>
                 </motion.div>
 
-                <h1 className="tw-headline">
-                  {titleParts.topLine && (
-                    <span className="tw-line-mask">
-                      <motion.span
-                        className="tw-headline-top tw-line-inner"
-                        initial={{ y: '105%', opacity: 0 }}
-                        animate={{ y: '0%', opacity: 1 }}
-                        transition={{ duration: 0.42, delay: 0.09, ease: LINE_EASE }}
-                      >
-                        {titleParts.topLine}
-                      </motion.span>
-                    </span>
-                  )}
+                <h1 className="tw-headline tw-headline-single">
                   <span className="tw-line-mask">
                     <motion.span
-                      className="tw-headline-bottom tw-line-inner"
+                      className="tw-line-inner"
                       initial={{ y: '105%', opacity: 0 }}
                       animate={{ y: '0%', opacity: 1 }}
-                      transition={{ duration: 0.44, delay: 0.17, ease: LINE_EASE }}
+                      transition={{ duration: 0.42, delay: 0.1, ease: LINE_EASE }}
                     >
-                      {titleParts.bottomLine}
+                      {titleParts.topLine && (
+                        <>
+                          <span className="tw-headline-top">{titleParts.topLine}</span>{' '}
+                        </>
+                      )}
+                      <span className="tw-headline-bottom">{titleParts.bottomLine}</span>
                     </motion.span>
                   </span>
                 </h1>
@@ -761,6 +753,97 @@ export default function TurntableHero({ introComplete = true }) {
                     />
                   ))}
                 </motion.div>
+
+                {/* 3 Orbiting Key Ingredients fanning cleanly around the highlighted active dish */}
+                {!isMobile && heroStage === 'docked' && meta.callouts?.length > 0 && (() => {
+                  const orbitSpots = [
+                    { x: 17.5, y: -11.5 }, // upper-right
+                    { x: 20.5, y: 0 },     // dead right
+                    { x: 17.5, y: 11.5 },  // lower-right
+                  ];
+                  const topIngredients = meta.callouts.slice(0, 3);
+                  return (
+                    <div
+                      className="tw-wheel-orbit-ing"
+                      aria-label={`Key ingredients for ${activeDish?.name}`}
+                      onPointerDown={(e) => e.stopPropagation()}
+                    >
+                      <AnimatePresence mode="wait">
+                        <motion.div
+                          key={`wheel-ing-${activeId}`}
+                          className="tw-wheel-orbit-stage"
+                          initial={{ opacity: 0 }}
+                          animate={{ opacity: 1 }}
+                          exit={{ opacity: 0 }}
+                          transition={{ duration: 0.2 }}
+                        >
+                          {/* Delicate dashed leader lines from the active dish rim to each of the 3 pills */}
+                          <svg
+                            className="tw-wheel-ing-svg"
+                            viewBox="-50 -50 100 100"
+                            aria-hidden="true"
+                          >
+                            {topIngredients.map((c, idx) => {
+                              const spot = orbitSpots[idx] || orbitSpots[1];
+                              const len = Math.hypot(spot.x, spot.y) || 1;
+                              const startX = (spot.x / len) * 13.6;
+                              const startY = (spot.y / len) * 13.6;
+                              return (
+                                <motion.line
+                                  key={c.name}
+                                  x1={startX}
+                                  y1={startY}
+                                  x2={spot.x}
+                                  y2={spot.y}
+                                  stroke="rgba(194, 29, 45, 0.48)"
+                                  strokeWidth="0.26"
+                                  strokeDasharray="0.9 0.9"
+                                  initial={{ pathLength: 0, opacity: 0 }}
+                                  animate={{ pathLength: 1, opacity: 1 }}
+                                  transition={{ duration: 0.34, delay: idx * 0.06, ease: LINE_EASE }}
+                                />
+                              );
+                            })}
+                          </svg>
+
+                          {topIngredients.map((c, idx) => {
+                            const spot = orbitSpots[idx] || orbitSpots[1];
+                            return (
+                              <motion.div
+                                key={c.name}
+                                className="tw-wheel-orbit-chip"
+                                style={{
+                                  left: `calc(${spot.x}%)`,
+                                  top: `calc(${spot.y}%)`,
+                                }}
+                                initial={{ opacity: 0, scale: 0.72, x: -10 }}
+                                animate={{ opacity: 1, scale: 1, x: 0 }}
+                                transition={{
+                                  type: 'spring',
+                                  stiffness: 260,
+                                  damping: 22,
+                                  delay: 0.08 + idx * 0.065,
+                                }}
+                              >
+                                <span
+                                  className="tw-wheel-ing-orb"
+                                  style={{ background: c.tint }}
+                                  aria-hidden="true"
+                                >
+                                  {c.icon}
+                                </span>
+                                <div className="tw-wheel-ing-copy">
+                                  <strong>{c.name}</strong>
+                                  <small>{c.note}</small>
+                                </div>
+                              </motion.div>
+                            );
+                          })}
+                        </motion.div>
+                      </AnimatePresence>
+                    </div>
+                  );
+                })()}
               </motion.div>
             ) : (
               <motion.div

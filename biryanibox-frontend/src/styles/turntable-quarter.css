@@ -20,15 +20,15 @@
     max-height: 100svh;
   }
 
-  /* Left side: dish info & controls · Right side: clean half-circle turntable */
+  /* Balanced 48 / 52 split: left text sits right beside the ivory half-moon table */
   .tw-stage:not(.is-detail) {
-    grid-template-columns: minmax(0, 52%) minmax(0, 48%);
+    grid-template-columns: minmax(0, 48%) minmax(0, 52%);
     padding-top: var(--tw-pad-top);
     padding-bottom: var(--tw-pad-bottom);
   }
 
   .tw-stage:not(.is-detail) .tw-info-col {
-    padding-right: clamp(24px, 4.5vw, 110px);
+    padding-right: clamp(20px, 2.5vw, 48px);
   }
 
   .tw-stage:not(.is-detail) .tw-info-col p.tw-desc {
@@ -43,8 +43,11 @@
   }
 
   .tw-visual-col {
-    --tw-wheel-size: clamp(620px, min(82vw, max(74vw, 152svh)), 1560px);
+    /* Big enough to fill the entire right half right up to the left text (~48–51%
+       from left edge), while keeping clear rounded top & bottom half-moon curves. */
+    --tw-wheel-size: clamp(560px, min(68vw, calc(var(--tw-content-h) * 1.62)), 1180px);
     --tw-wheel-top: calc((var(--tw-content-h) - var(--tw-wheel-size)) / 2);
+    --tw-wheel-right: calc(-0.18 * var(--tw-wheel-size) - max(0px, (100vw - 1560px) / 2));
     justify-content: flex-end;
     min-height: 0;
   }
@@ -53,46 +56,154 @@
     flex-shrink: 0;
     width: var(--tw-wheel-size);
     margin-left: 0;
-    /* outer height == --tw-content-h, centering the semicircle vertically between
-       the opaque 68px navbar (top curve hidden behind it) and the 36px ticker */
+    /* outer height == --tw-content-h, centering the half-moon vertically between
+       the opaque 68px navbar and the 36px ticker */
     margin-top: var(--tw-wheel-top);
     margin-bottom: var(--tw-wheel-top);
-    margin-right: calc(-0.5 * var(--tw-wheel-size) - max(0px, (100vw - 1560px) / 2));
+    margin-right: var(--tw-wheel-right);
   }
 
   .tw-ambient-glow {
     left: auto;
-    right: calc(-0.5 * var(--tw-wheel-size) - max(0px, (100vw - 1560px) / 2));
+    right: var(--tw-wheel-right);
     top: var(--tw-wheel-top);
     width: var(--tw-wheel-size);
     height: var(--tw-wheel-size);
   }
 
-  /* Crisp, clean ivory porcelain semicircle matching the reference pic */
-  .tw-turntable-surface {
-    background: radial-gradient(
-      circle at 42% 38%,
-      #f8f4ec 0%,
-      #f1ece1 55%,
-      #e5ddd0 88%,
-      #d6ccb9 100%
-    );
+  /* Stationary bone-china porcelain base so the specular sheen stays realistic
+     while the dishes spin cleanly on top of the full-table logo watermark */
+  .tw-wheel-wrapper::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: 50%;
+    z-index: 0;
+    pointer-events: none;
+    background:
+      radial-gradient(
+        ellipse 62% 54% at 32% 28%,
+        rgba(255, 255, 255, 0.88) 0%,
+        rgba(255, 252, 245, 0.28) 48%,
+        transparent 72%
+      ),
+      radial-gradient(
+        circle at 46% 42%,
+        #fffdf9 0%,
+        #f8f2e7 46%,
+        #efe4d2 78%,
+        #e1cfb3 100%
+      );
+    border: 2px solid rgba(242, 196, 56, 0.5);
     box-shadow:
-      0 30px 80px rgba(18, 1, 5, 0.56),
-      0 6px 22px rgba(18, 1, 5, 0.36),
-      inset 0 2px 10px rgba(255, 255, 255, 0.8),
-      inset 0 -8px 22px rgba(120, 96, 68, 0.14);
+      -18px 26px 68px rgba(18, 1, 5, 0.52),
+      0 8px 24px rgba(18, 1, 5, 0.34),
+      inset 0 0 0 14px rgba(255, 253, 248, 0.65),
+      inset 0 0 0 15.5px rgba(208, 168, 72, 0.34),
+      inset 0 4px 18px rgba(255, 255, 255, 0.9),
+      inset 0 -14px 32px rgba(140, 102, 58, 0.14);
   }
 
-  /* Small baseline plates so the active bowl pops ~2.2× larger with airy spacing */
+  .tw-turntable-surface {
+    background: transparent;
+    border: none;
+    box-shadow: none;
+    z-index: 2;
+  }
+
+  /* Bigger, bolder bowls sized for the 8-item (3-per-frame) half-moon */
   .tw-plate-slot {
-    width: 10%;
-    margin-left: -5%;
-    margin-top: -5%;
+    width: 18.5%;
+    margin-left: -9.25%;
+    margin-top: -9.25%;
   }
 
   .tw-plate-tag {
-    font-size: 10px;
+    font-size: 10.5px;
+    max-width: 190px;
+  }
+
+  /* Orbiting ingredients anchored directly to the exact center of the 180° active dish */
+  .tw-wheel-orbit-ing {
+    position: absolute;
+    left: 15%;
+    top: 50%;
+    width: var(--tw-wheel-size);
+    height: var(--tw-wheel-size);
+    transform: translate(-50%, -50%);
+    pointer-events: none;
+    z-index: 16;
+  }
+
+  .tw-wheel-orbit-stage {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    transform: translate(50%, 50%);
+  }
+
+  .tw-wheel-ing-svg {
+    position: absolute;
+    left: -50%;
+    top: -50%;
+    width: 100%;
+    height: 100%;
+    overflow: visible;
+    pointer-events: none;
+  }
+
+  .tw-wheel-orbit-chip {
+    position: absolute;
+    transform: translate(0, -50%);
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 12px 6px 6px;
+    border-radius: 999px;
+    background: rgba(255, 251, 243, 0.96);
+    border: 1px solid rgba(194, 29, 45, 0.22);
+    box-shadow:
+      0 10px 22px rgba(42, 10, 10, 0.16),
+      0 2px 6px rgba(194, 29, 45, 0.08);
+    backdrop-filter: blur(6px);
+    white-space: nowrap;
+    pointer-events: auto;
+  }
+
+  .tw-wheel-ing-orb {
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 11px;
+    color: #fff;
+    box-shadow: 0 3px 8px rgba(0, 0, 0, 0.2);
+  }
+
+  .tw-wheel-ing-copy {
+    display: flex;
+    flex-direction: column;
+    line-height: 1.08;
+  }
+
+  .tw-wheel-ing-copy strong {
+    font-family: var(--tw-font-display);
+    font-size: 14px;
+    font-weight: 800;
+    letter-spacing: 0.03em;
+    text-transform: uppercase;
+    color: #2c070c;
+  }
+
+  .tw-wheel-ing-copy small {
+    font-size: 8px;
+    font-weight: 700;
+    letter-spacing: 0.13em;
+    text-transform: uppercase;
+    color: #8f1d28;
   }
 
   /* Keep orbit line & engraved text hidden on the half-table */
@@ -166,8 +277,9 @@
     margin-bottom: 12px;
   }
 
+  .bb-app .tw-root .tw-stage:not(.is-detail) h1.tw-headline.tw-headline-single,
   .bb-app .tw-root .tw-stage:not(.is-detail) h1.tw-headline {
-    font-size: clamp(44px, 5vw, 64px);
+    font-size: clamp(28px, 3.45vw, 52px);
     margin-bottom: 12px;
   }
 

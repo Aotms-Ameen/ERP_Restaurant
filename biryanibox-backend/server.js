@@ -216,17 +216,24 @@ app.listen(PORT, () => {
     console.warn('[Push] Firebase service account missing — rider push disabled (set FIREBASE_SERVICE_ACCOUNT, FIREBASE_SERVICE_ACCOUNT_PATH or place mobile app/firebase-service-account.json)');
   }
 
-  // Start reservation auto-reserve background job
-  startReservationJob();
-  // Start catering 24-hour reminder job
-  startCateringReminderJob();
-  // Start the WhatsApp delivery-receipt repair sweep
-  startWhatsAppReceiptJob();
-  // Start the review-request retry sweep (WhatsApp thank-you + feedback link)
-  startReviewRetryJob();
-  // Start the campaign runner: resumes interrupted sends and drains scheduled
-  // campaigns. Nothing waits on it — the send route answers 202.
-  require('./services/whatsappCampaignRunner').start();
+  // Background schedulers run only on the designated worker when launched
+  // through cluster.js (the other workers get RUN_BACKGROUND_JOBS=false), so
+  // reminder jobs and WhatsApp campaign ticks are not duplicated per process.
+  if (process.env.RUN_BACKGROUND_JOBS !== 'false') {
+    // Start reservation auto-reserve background job
+    startReservationJob();
+    // Start catering 24-hour reminder job
+    startCateringReminderJob();
+    // Start the WhatsApp delivery-receipt repair sweep
+    startWhatsAppReceiptJob();
+    // Start the review-request retry sweep (WhatsApp thank-you + feedback link)
+    startReviewRetryJob();
+    // Start the campaign runner: resumes interrupted sends and drains scheduled
+    // campaigns. Nothing waits on it — the send route answers 202.
+    require('./services/whatsappCampaignRunner').start();
+  } else {
+    console.log('[Jobs] Background schedulers disabled on this worker');
+  }
 });
 
 // ── Background job: review-request retries ────────────────────────────────────

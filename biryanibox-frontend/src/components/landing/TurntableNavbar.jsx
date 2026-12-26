@@ -228,9 +228,6 @@ export default function TurntableNavbar({ onScrollToSection, onReserveClick }) {
             <button type="button" onClick={() => handleNav('gift-cards')}>
               Gift Cards
             </button>
-            <button type="button" onClick={() => handleNav('games')}>
-              Games
-            </button>
             <button type="button" onClick={() => handleNav('contact')}>
               Contact Us
             </button>

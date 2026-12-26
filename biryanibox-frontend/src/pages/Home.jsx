@@ -9,14 +9,11 @@ import ReelPreloader from '../components/landing/ReelPreloader';
 import TableBuilderSection from '../components/landing/TableBuilderSection';
 import {
   ReelCraftBanner,
-  ReelDeliciousFanCarousel,
-  ReelExperiencesStrip,
   ReelFeaturedSpecialCard,
   ReelFooter,
   ReelIngredientsEditorial,
   ReelMarqueeBand,
   ReelMenuFlipbook,
-  ReelSplitSlider,
 } from '../components/landing/ReelSections';
 import MenuSection from '../components/landing/MenuSection';
 import QrAccessSection from '../components/landing/QrAccessSection';
@@ -26,7 +23,6 @@ import LandingFooter from '../components/landing/LandingFooter';
 import OrderModeChooser from '../components/landing/OrderModeChooser';
 import Reservations from './Reservations';
 import GiftCards from './GiftCards';
-import Games from './Games';
 import Catering from './Catering';
 import { tablesAPI } from '../services/api';
 import {
@@ -535,11 +531,11 @@ export default function Home() {
     };
   })();
 
+  const [introDone, setIntroDone] = useState(false);
+
   if (scannedTable || scannedQr) {
     return <TableMenuView tableParam={scannedTable} qrToken={scannedQr} addOrderId={scannedAdd} />;
   }
-
-  const [introDone, setIntroDone] = useState(false);
 
   return (
     <div className="bb-app">
@@ -580,8 +576,6 @@ export default function Home() {
 
         <ReelMenuFlipbook />
 
-        <ReelDeliciousFanCarousel />
-
         <ReelFeaturedSpecialCard />
 
         <ReelCraftBanner onOrderNow={() => scrollToSection('menu')} />
@@ -603,33 +597,15 @@ export default function Home() {
           ]}
         />
 
-        <ReelExperiencesStrip onJump={scrollToSection} />
-
         <ReelMarqueeBand variant="outline" />
 
         <section id="gift-cards" className="bb-embed bb-embed-section rl-embed-dark">
           <GiftCards embedded />
         </section>
 
-        <section id="games" className="bb-embed bb-embed-section rl-embed-maroon">
-          <Games embedded />
-        </section>
-
         <section id="catering" className="bb-embed bb-embed-section rl-embed-dark">
           <Catering embedded />
         </section>
-
-        <ReelSplitSlider />
-
-        <ReelMarqueeBand
-          variant="outline"
-          items={[
-            'ORDER FRESH',
-            'SEALED TO ORDER',
-            'DINE IN · DELIVERY',
-            'AOTMS ERP',
-          ]}
-        />
 
         <QrAccessSection />
         <ReviewsSection />

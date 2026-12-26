@@ -73,22 +73,6 @@ export default function TableBuilderSection({ orderSummary, onChangeOrderMode } 
     return () => window.removeEventListener('bb_menu_reset', handleReset);
   }, [setActiveCategory]);
 
-  const categories = useMemo(() => {
-    const unique = Array.from(new Set(menu.map((item) => item.category).filter(Boolean)));
-    return ['All', ...unique];
-  }, [menu]);
-
-  const categoryThumbs = useMemo(() => {
-    return categories.map((cat) => {
-      const sample =
-        cat === 'All'
-          ? menu.find((i) => /chicken.*biryani/i.test(i.name || '')) || menu[0]
-          : menu.find((i) => i.category === cat);
-      const count = cat === 'All' ? menu.length : menu.filter((i) => i.category === cat).length;
-      return { cat, sample, count };
-    });
-  }, [categories, menu]);
-
   const visibleItems = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return menu.filter((item) => {
@@ -467,40 +451,6 @@ export default function TableBuilderSection({ orderSummary, onChangeOrderMode } 
               </div>
             </div>
           </aside>
-        </div>
-
-        {/* Bottom Horizontal Circular Category Strip */}
-        <div className="rl-cat-strip-wrap">
-          <p className="rl-cat-strip-label">WHAT ARE YOU CRAVING?</p>
-          <div className="rl-cat-strip" role="tablist" aria-label="Dish categories">
-            {categoryThumbs.map(({ cat, sample, count }) => {
-              const isActive = activeCategory === cat;
-              return (
-                <button
-                  key={cat}
-                  type="button"
-                  role="tab"
-                  aria-selected={isActive}
-                  className={`rl-cat-chip ${isActive ? 'is-active' : ''}`}
-                  onClick={() => setActiveCategory(cat)}
-                >
-                  <span className="rl-cat-avatar">
-                    <img
-                      src={sample ? resolveMenuImage(sample) : HERO_FALLBACK_FRAME}
-                      alt={cat}
-                      loading="lazy"
-                      onError={(e) => {
-                        e.currentTarget.onerror = null;
-                        e.currentTarget.src = HERO_FALLBACK_FRAME;
-                      }}
-                    />
-                  </span>
-                  <span className="rl-cat-name">{cat}</span>
-                  <span className="rl-cat-count">{count}</span>
-                </button>
-              );
-            })}
-          </div>
         </div>
       </div>
 

@@ -14,6 +14,7 @@ import {
 import { resolveMenuImage, getLocalMenuImage } from '../utils/menuImage';
 import OrderCountdown from '../components/OrderCountdown';
 import CancelWindow from '../components/CancelWindow';
+import Games from './Games';
 import { openRazorpayCheckout } from '../utils/razorpay';
 import { rupees } from '../utils/orderBooking';
 import SuccessCheck from '../components/micro/SuccessCheck';
@@ -798,6 +799,14 @@ const LiveOrderTracker = ({ orderId, orderNumber, placedItems, grandTotal, newCo
             Back to Menu <ArrowRight size={14} />
           </button>
         </div>
+
+        {/* Play quick games while waiting for your placed order */}
+        {!isCancelled && !isDone && (
+          <div className="pt-4 border-t border-white/10">
+            <Games embedded />
+          </div>
+        )}
+
         {showBill && order && (
           <OrderBillModal order={order} fallbackOrderNumber={displayOrderNum} fallbackTotal={grandTotal} onClose={() => setShowBill(false)} />
         )}

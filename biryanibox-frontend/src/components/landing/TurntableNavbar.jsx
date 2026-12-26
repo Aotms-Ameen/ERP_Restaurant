@@ -30,7 +30,7 @@ export default function TurntableNavbar({ onScrollToSection, onReserveClick }) {
     const onScroll = () => {
       setScrolled(window.scrollY > 36);
       const scrollPos = window.scrollY + 180;
-      const order = ['contact', 'craft', 'catering', 'reservations', 'menu', 'top'];
+      const order = ['contact', 'catering', 'reservations', 'craft', 'menu', 'top'];
       for (const id of order) {
         const el = document.getElementById(id);
         if (el && el.offsetTop <= scrollPos) {

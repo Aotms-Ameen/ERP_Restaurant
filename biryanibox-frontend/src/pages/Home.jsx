@@ -8,7 +8,6 @@ import TurntableHero from '../components/landing/TurntableHero';
 import ReelPreloader from '../components/landing/ReelPreloader';
 import TableBuilderSection from '../components/landing/TableBuilderSection';
 import {
-  ReelCraftBanner,
   ReelFeaturedSpecialCard,
   ReelFooter,
   ReelIngredientsEditorial,
@@ -574,8 +573,6 @@ export default function Home() {
         />
 
         <ReelFeaturedSpecialCard />
-
-        <ReelCraftBanner onOrderNow={() => scrollToSection('menu')} />
 
         <ReelIngredientsEditorial />
 

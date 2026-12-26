@@ -21,7 +21,7 @@ import {
   Utensils,
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
-import { CRAFT_PILLARS, INGREDIENT_LAYERS } from '../../data/landingData';
+import { INGREDIENT_LAYERS } from '../../data/landingData';
 import { useCart, useOrders } from '../../context/useContextHooks';
 import { MOCK_MENU } from '../../context/menuData';
 import { HERO_FALLBACK_FRAME, getLocalMenuImage, resolveMenuImage } from '../../utils/menuImage';
@@ -42,21 +42,6 @@ const MARQUEE_DEFAULT = [
 ];
 
 const DELICIOUS_WORDS = ['DANGEROUSLY', 'MUCH TOO', 'WILDLY', 'SERIOUSLY'];
-
-/* ── Fixed pillar metric (e.g., 18h, 24m, 55m) — rendered directly so values never reset or drift ── */
-function AnimatedMetric({ value }) {
-  return (
-    <motion.span
-      className="rl-pillar-num"
-      initial={{ opacity: 0, y: 10 }}
-      whileInView={{ opacity: 1, y: 0 }}
-      viewport={{ once: true, amount: 0.4 }}
-      transition={{ duration: 0.4, ease: [0.22, 1, 0.36, 1] }}
-    >
-      {value}
-    </motion.span>
-  );
-}
 
 /* ── Scroll-linked Marquee Band (matches reel's shifting giant outlined bands) ── */
 export function ReelMarqueeBand({
@@ -93,81 +78,6 @@ export function ReelMarqueeBand({
         </div>
       </motion.div>
     </div>
-  );
-}
-
-/* ── Dark Craft Banner with scroll parallax & animated counters ── */
-export function ReelCraftBanner({ onOrderNow }) {
-  const sectionRef = useRef(null);
-  const prefersReducedMotion = useReducedMotion();
-  const { scrollYProgress } = useScroll({
-    target: sectionRef,
-    offset: ['start end', 'end start'],
-  });
-  const bgY = useTransform(scrollYProgress, [0, 1], prefersReducedMotion ? [0, 0] : [-30, 40]);
-
-  return (
-    <section ref={sectionRef} id="craft" className="rl-craft-section" aria-label="Our Craft">
-      <div className="rl-container">
-        <motion.div
-          className="rl-craft-banner"
-          initial={{ opacity: 0, y: 28, scale: 0.98 }}
-          whileInView={{ opacity: 1, y: 0, scale: 1 }}
-          viewport={{ once: true, amount: 0.25 }}
-          transition={{ duration: 0.65, ease: [0.22, 1, 0.36, 1] }}
-        >
-          <div className="rl-craft-banner-glow" aria-hidden="true" />
-          <motion.img
-            style={{ y: bgY }}
-            src={assetUrl('frames/desktop/frame_000.webp')}
-            alt=""
-            className="rl-craft-bg-img"
-            aria-hidden="true"
-            onError={(e) => { e.currentTarget.style.display = 'none'; }}
-          />
-          <div className="rl-craft-banner-inner">
-            <span className="rl-craft-eyebrow">OUR CRAFT · DUM PUKHT</span>
-            <h2 className="rl-craft-headline">
-              CLEAN FLAVOURS.
-              <span> FIERCE FIRE.</span>
-              <br />
-              HONEST INGREDIENTS.
-            </h2>
-            <p className="rl-craft-quote">
-              “Flavour you can see. Craft you can feel. Biryani, revealed.”
-            </p>
-            <motion.button
-              type="button"
-              whileHover={{ scale: 1.04 }}
-              whileTap={{ scale: 0.96 }}
-              className="rl-btn-gold"
-              onClick={onOrderNow}
-            >
-              <span>Reserve a Freshly Sealed Handi</span>
-              <ArrowRight size={14} strokeWidth={2.4} />
-            </motion.button>
-          </div>
-
-          <div className="rl-craft-pillars-grid">
-            {CRAFT_PILLARS.map((pillar, idx) => (
-              <motion.div
-                key={pillar.title}
-                className="rl-craft-pillar"
-                initial={{ opacity: 0, y: 20 }}
-                whileInView={{ opacity: 1, y: 0 }}
-                viewport={{ once: true, amount: 0.3 }}
-                whileHover={{ y: -5, borderColor: 'rgba(242,196,56,0.52)' }}
-                transition={{ duration: 0.45, delay: idx * 0.1 }}
-              >
-                <AnimatedMetric value={pillar.number} />
-                <h3>{pillar.title}</h3>
-                <p>{pillar.body}</p>
-              </motion.div>
-            ))}
-          </div>
-        </motion.div>
-      </div>
-    </section>
   );
 }
 
@@ -1132,7 +1042,6 @@ export function ReelFooter({ onScrollToSection }) {
             <ul>
               <li><a href="#top" onClick={(e) => handleJump(e, 'top')}>Home</a></li>
               <li><a href="#menu" onClick={(e) => handleJump(e, 'menu')}>Menu</a></li>
-              <li><a href="#craft" onClick={(e) => handleJump(e, 'craft')}>Our Craft</a></li>
               <li><a href="#ingredients" onClick={(e) => handleJump(e, 'ingredients')}>Ingredients</a></li>
             </ul>
           </div>

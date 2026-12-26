@@ -5,6 +5,7 @@ import {
   RefreshCw, Clock, CreditCard, CheckCircle, AlertCircle, Navigation, Check,
 } from 'lucide-react';
 import { ordersAPI } from '../services/api';
+import Games from './Games';
 import '../styles/cart-light.css';
 
 const STEPS = [
@@ -345,6 +346,13 @@ const TrackOrder = () => {
                 </div>
               )}
             </div>
+
+            {/* Play quick games while your order is being prepared / on the way */}
+            {order.status !== 'cancelled' && stepOf(order) < 4 && (
+              <div className="pt-4 border-t border-white/10">
+                <Games embedded />
+              </div>
+            )}
 
             <div className="text-center">
               <Link to="/" className="text-xs font-bold text-primary hover:underline">← Back to AOTMS ERP</Link>

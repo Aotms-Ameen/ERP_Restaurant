@@ -1105,7 +1105,6 @@ export function ReelFooter({ onScrollToSection }) {
             <ul>
               <li><a href="#reservations" onClick={(e) => handleJump(e, 'reservations')}>Reservations</a></li>
               <li><a href="#gift-cards" onClick={(e) => handleJump(e, 'gift-cards')}>Gift Cards</a></li>
-              <li><a href="#games" onClick={(e) => handleJump(e, 'games')}>Games</a></li>
               <li><a href="#catering" onClick={(e) => handleJump(e, 'catering')}>Catering</a></li>
             </ul>
           </div>

@@ -309,13 +309,6 @@ export function DishOrbitCarousel({
         body: bodies.current[i],
       };
     };
-    const drawArc = () =>
-      arcRef.current?.setAttribute(
-        "d",
-        arcPath(arc.current.a0, arc.current.a1, ORBIT_X, ORBIT_Y, ORBIT_R, 118)
-      );
-    const rest = arcRest(to);
-    const tint = dishes[to] ? dishes[to].accent : "transparent";
     if (tlRef.current) tlRef.current.progress(1).kill();
     const b = parts(to);
     if (from === -1 || from === to || reducedRef.current) {
@@ -332,10 +325,6 @@ export function DishOrbitCarousel({
       });
       if (b.t1) gsap.set(b.t1, { clipPath: SHOW });
       if (b.t2) gsap.set(b.t2, { clipPath: SHOW });
-      arc.current.a0 = rest[0];
-      arc.current.a1 = rest[1];
-      drawArc();
-      if (arcRef.current) gsap.set(arcRef.current, { fill: tint });
       shown.current = to;
       return;
     }
@@ -402,19 +391,6 @@ export function DishOrbitCarousel({
         { autoAlpha: 1, y: 0, duration: 0.5, stagger: 0.06, ease: "power2.out" },
         0.4
       );
-    }
-    // arc stretches along the orbit with the plates, then settles & morphs colour
-    tl.to(
-      arc.current,
-      { a0: ARC_SWEEP[0], a1: ARC_SWEEP[1], duration: 0.6, ease: "power2.inOut", onUpdate: drawArc },
-      0
-    ).to(
-      arc.current,
-      { a0: rest[0], a1: rest[1], duration: 0.85, ease: "power3.out", onUpdate: drawArc },
-      0.6
-    );
-    if (arcRef.current) {
-      tl.to(arcRef.current, { fill: tint, duration: 1.1, ease: "power1.inOut" }, 0.1);
     }
     shown.current = to;
   }, [index, n, dishes]);
@@ -547,10 +523,6 @@ export function DishOrbitCarousel({
         {backdrop ? <div className="dsh-wash" /> : null}
 
         <div className="dsh-canvas">
-          <svg className="dsh-arc" viewBox="0 0 960 520" aria-hidden="true">
-            <path ref={arcRef} style={{ opacity: 0.36 }} />
-          </svg>
-
           {!hideTopBar && (
             <div className="dsh-top">
               <button type="button" className="dsh-btn" aria-label="Search">

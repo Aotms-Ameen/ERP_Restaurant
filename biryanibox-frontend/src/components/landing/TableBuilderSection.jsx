@@ -1,7 +1,7 @@
 import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion, useAnimationControls, useReducedMotion } from 'framer-motion';
-import { ArrowRight, ShoppingBag, Trash2 } from 'lucide-react';
+import { ArrowRight, Minus, Plus, ShoppingBag, Trash2 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useCart, useOrders } from '../../context/useContextHooks';
 import { ReelMenuFlipbook } from './ReelSections';
@@ -16,42 +16,78 @@ const formatINR = (amount) => {
   return `₹${Number.isInteger(num) ? num : num.toFixed(0)}`;
 };
 
-// Places items hugging the inside of the brown circular rim, starting at LEFT (180°)
-// and stepping clockwise UPWARD toward RIGHT (180° -> 225° -> 270° -> 315° -> 360° -> ...).
-// Every existing item stays anchored in its spot while new items trace the upper arc!
+// Dynamic count-aware layout strictly INSIDE the inner dotted circle (.rl-tray-ring, r = 39%).
+// 1 item = center · 2 items = side-by-side · 3+ = balanced ring starting LEFT -> UP -> RIGHT.
 function getTrayPositions(count) {
   if (count <= 0) return [];
-  const positions = [];
-  const outerMax = 8;
-  const outerRadius = 33; // keeps outer bowl edge strictly inside the 50% brown rim
-  const outerSize = count <= 6 ? 25 : 22; // large & clear, zero rim cutoff (33 + 12.5 = 45.5% <= 50%)
-  const outerStep = 360 / outerMax; // 45° clockwise step: L -> UL -> T -> UR -> R -> BR -> B -> BL
-
-  for (let i = 0; i < count; i += 1) {
-    if (i < outerMax) {
-      const deg = 180 + i * outerStep;
-      const rad = (deg * Math.PI) / 180;
-      positions.push({
-        left: `${50 + outerRadius * Math.cos(rad)}%`,
-        top: `${50 + outerRadius * Math.sin(rad)}%`,
-        size: `${outerSize}%`,
-      });
-    } else {
-      // 9+ items continue on a clean inner ring, also LEFT -> UP -> RIGHT
-      const innerIdx = i - outerMax;
-      const innerTotal = Math.max(4, count - outerMax);
-      const innerRadius = 15;
-      const innerSize = Math.max(15, Math.min(20, Math.floor((2 * Math.PI * innerRadius) / innerTotal) + 2));
-      const deg = 180 + (innerIdx * 360) / innerTotal;
-      const rad = (deg * Math.PI) / 180;
-      positions.push({
-        left: `${50 + innerRadius * Math.cos(rad)}%`,
-        top: `${50 + innerRadius * Math.sin(rad)}%`,
-        size: `${innerSize}%`,
-      });
-    }
+  if (count === 1) {
+    return [{ left: '50%', top: '50%', size: '46%' }];
   }
-  return positions;
+  if (count === 2) {
+    return [
+      { left: '32%', top: '50%', size: '33%' },
+      { left: '68%', top: '50%', size: '33%' },
+    ];
+  }
+  if (count <= 6) {
+    const cfg = {
+      3: { radius: 20, size: 29 },
+      4: { radius: 21, size: 27 },
+      5: { radius: 23, size: 24 },
+      6: { radius: 24, size: 22 },
+    }[count];
+    return Array.from({ length: count }, (_, i) => {
+      const deg = 180 + (i * 360) / count;
+      const rad = (deg * Math.PI) / 180;
+      return {
+        left: `${50 + cfg.radius * Math.cos(rad)}%`,
+        top: `${50 + cfg.radius * Math.sin(rad)}%`,
+        size: `${cfg.size}%`,
+      };
+    });
+  }
+  if (count <= 9) {
+    const outerCount = count - 1;
+    const outerRadius = 25;
+    const size = count === 7 ? 20 : count === 8 ? 19 : 18;
+    return [
+      { left: '50%', top: '50%', size: `${size}%` },
+      ...Array.from({ length: outerCount }, (_, i) => {
+        const deg = 180 + (i * 360) / outerCount;
+        const rad = (deg * Math.PI) / 180;
+        return {
+          left: `${50 + outerRadius * Math.cos(rad)}%`,
+          top: `${50 + outerRadius * Math.sin(rad)}%`,
+          size: `${size}%`,
+        };
+      }),
+    ];
+  }
+  // 10+ items: neat inner ring + outer ring inside the dotted circle
+  const innerCount = Math.min(3, Math.floor(count / 3));
+  const outerCount = count - innerCount;
+  const innerRadius = 13;
+  const outerRadius = 27;
+  const size = Math.max(13, Math.min(17, Math.floor((2 * Math.PI * outerRadius) / outerCount) - 1));
+  const inner = Array.from({ length: innerCount }, (_, i) => {
+    const deg = 180 + (i * 360) / innerCount;
+    const rad = (deg * Math.PI) / 180;
+    return {
+      left: `${50 + innerRadius * Math.cos(rad)}%`,
+      top: `${50 + innerRadius * Math.sin(rad)}%`,
+      size: `${size}%`,
+    };
+  });
+  const outer = Array.from({ length: outerCount }, (_, i) => {
+    const deg = 180 + (i * 360) / outerCount;
+    const rad = (deg * Math.PI) / 180;
+    return {
+      left: `${50 + outerRadius * Math.cos(rad)}%`,
+      top: `${50 + outerRadius * Math.sin(rad)}%`,
+      size: `${size}%`,
+    };
+  });
+  return [...inner, ...outer];
 }
 
 // Build smooth quadratic Bezier arc waypoints from left book photo -> wooden plate preview
@@ -70,50 +106,70 @@ function buildArcKeyframes(p0, p1, p2, steps = 12) {
 export default function TableBuilderSection() {
   const prefersReducedMotion = useReducedMotion();
   const { menu } = useOrders();
-  const { cart, removeFromCart, total } = useCart();
+  const { cart, addToCart, removeFromCart, total } = useCart();
   const navigate = useNavigate();
 
   const trayRef = useRef(null);
   const trayControls = useAnimationControls();
   const flyCounterRef = useRef(0);
+  const pendingIdsRef = useRef(new Set());
+  const commitMapRef = useRef(new Map());
   const [flyingDishes, setFlyingDishes] = useState([]);
 
   const handleDishAdded = useCallback(
-    (item, sourceRect, imgSrc) => {
-      if (prefersReducedMotion || !sourceRect || !trayRef.current) return;
+    (item, sourceRect, imgSrc, commitAdd) => {
+      if (prefersReducedMotion || !sourceRect || !trayRef.current) {
+        commitAdd?.();
+        return;
+      }
       const targetRect = trayRef.current.getBoundingClientRect();
-      const size = 96; // base circle diameter in px before scaling
+      const size = 96;
       const half = size / 2;
 
-      // Determine exact slot inside the circular brown rim (LEFT -> UP -> RIGHT)
       const itemId = item._id || item.id;
       const existingIdx = cart.findIndex((c) => (c._id || c.id) === itemId);
-      const nextCount = existingIdx !== -1 ? cart.length : cart.length + 1;
-      const slotIdx = existingIdx !== -1 ? existingIdx : cart.length;
+      const isAlreadyQueued = pendingIdsRef.current.has(itemId);
+      const pendingNewCount = [...pendingIdsRef.current].filter(
+        (pid) => !cart.some((c) => (c._id || c.id) === pid)
+      ).length;
+
+      let nextCount = cart.length + pendingNewCount;
+      let slotIdx;
+      if (existingIdx !== -1) {
+        slotIdx = existingIdx;
+      } else if (isAlreadyQueued) {
+        slotIdx = Math.max(0, nextCount - 1);
+      } else {
+        slotIdx = nextCount;
+        nextCount += 1;
+        pendingIdsRef.current.add(itemId);
+      }
+
       const slot = getTrayPositions(nextCount)[slotIdx] || { left: '50%', top: '50%' };
       const slotLeftFrac = parseFloat(slot.left) / 100;
       const slotTopFrac = parseFloat(slot.top) / 100;
 
-      // Start at the exact center of the big left-page photo inside the Menu Book
+      // Start at center of the big left-page photo in the Menu Book
       const p0 = {
         x: sourceRect.left + sourceRect.width * 0.5 - half,
         y: sourceRect.top + sourceRect.height * 0.48 - half,
       };
-      // Land directly onto that item's exact slot along the brown circular rim
+      // Land on the exact calculated slot inside the inner dotted circle
       const p2 = {
         x: targetRect.left + targetRect.width * slotLeftFrac - half,
         y: targetRect.top + targetRect.height * slotTopFrac - half,
       };
-      // High graceful upward arc curving from book -> exact rim slot
+      // High graceful upward arc curving from book -> platter slot
       const dx = Math.abs(p0.x - p2.x);
       const p1 = {
         x: (p0.x + p2.x) * 0.5,
-        y: Math.min(p0.y, p2.y) - Math.max(115, dx * 0.4),
+        y: Math.min(p0.y, p2.y) - Math.max(118, dx * 0.42),
       };
 
-      const { xs, ys } = buildArcKeyframes(p0, p1, p2, 12);
+      const { xs, ys } = buildArcKeyframes(p0, p1, p2, 14);
       flyCounterRef.current += 1;
       const key = `fly-${itemId}-${flyCounterRef.current}`;
+      commitMapRef.current.set(key, { itemId, commitAdd });
 
       setFlyingDishes((prev) => [
         ...prev,
@@ -131,10 +187,17 @@ export default function TableBuilderSection() {
 
   const handleFlyComplete = useCallback(
     (key) => {
+      const pending = commitMapRef.current.get(key);
+      commitMapRef.current.delete(key);
+      if (pending) {
+        pendingIdsRef.current.delete(pending.itemId);
+        // Dish lands on the plate RIGHT as the flying circle arrives!
+        pending.commitAdd?.();
+      }
       setFlyingDishes((prev) => prev.filter((f) => f.key !== key));
       trayControls.start({
-        scale: [1, 1.08, 0.97, 1],
-        transition: { duration: 0.36, ease: [0.22, 1, 0.36, 1] },
+        scale: [1, 1.07, 0.97, 1],
+        transition: { duration: 0.34, ease: [0.22, 1, 0.36, 1] },
       });
     },
     [trayControls]
@@ -210,6 +273,8 @@ export default function TableBuilderSection() {
                           left: pos.left,
                           top: pos.top,
                           width: pos.size,
+                          x: '-50%',
+                          y: '-50%',
                         }}
                         initial={{ scale: 0.25, opacity: 0, rotate: -18 }}
                         animate={{ scale: 1, opacity: isPreview ? 0.55 : 1, rotate: 0 }}
@@ -278,16 +343,41 @@ export default function TableBuilderSection() {
                   <ul className="rl-receipt-list">
                     {cart.map((entry) => {
                       const id = entry._id || entry.id;
+                      const qty = entry.quantity || 1;
                       return (
                         <li key={id} className="rl-receipt-item">
-                          <div>
+                          <div className="rl-receipt-item-left">
                             <span className="rl-receipt-item-name">{entry.name}</span>
-                            <span className="rl-receipt-item-qty">
-                              × {entry.quantity || 1}
-                            </span>
+                            <div className="rl-receipt-stepper" aria-label={`Quantity for ${entry.name}`}>
+                              <button
+                                type="button"
+                                aria-label={`Decrease quantity of ${entry.name}`}
+                                onClick={() => removeFromCart(id)}
+                              >
+                                <Minus size={10} strokeWidth={2.8} />
+                              </button>
+                              <span>{qty}</span>
+                              <button
+                                type="button"
+                                aria-label={`Increase quantity of ${entry.name}`}
+                                onClick={() =>
+                                  addToCart({
+                                    id,
+                                    _id: id,
+                                    name: entry.name,
+                                    category: entry.category,
+                                    price: Number(entry.price || 0),
+                                    image: entry.image,
+                                    image_url: entry.image_url,
+                                  })
+                                }
+                              >
+                                <Plus size={10} strokeWidth={2.8} />
+                              </button>
+                            </div>
                           </div>
                           <span className="rl-receipt-item-price">
-                            {formatINR((entry.price || 0) * (entry.quantity || 1))}
+                            {formatINR((entry.price || 0) * qty)}
                           </span>
                         </li>
                       );
@@ -354,19 +444,19 @@ export default function TableBuilderSection() {
                 initial={{
                   x: fly.xs[0],
                   y: fly.ys[0],
-                  scale: 0.45,
-                  opacity: 0.9,
+                  scale: 0.32,
+                  opacity: 0,
                   rotate: -18,
                 }}
                 animate={{
                   x: fly.xs,
                   y: fly.ys,
-                  scale: [0.45, 1.08, 1.0, 0.72, 0.56],
-                  opacity: [0.95, 1, 1, 0.96, 0.85],
+                  scale: [0.32, 1.12, 1.04, 0.78, 0.58],
+                  opacity: [0, 1, 1, 1, 0.92],
                   rotate: [-18, -6, 6, 12, 0],
                 }}
                 transition={{
-                  duration: 0.72,
+                  duration: 0.78,
                   ease: [0.22, 0.61, 0.36, 1],
                 }}
                 onAnimationComplete={() => handleFlyComplete(fly.key)}

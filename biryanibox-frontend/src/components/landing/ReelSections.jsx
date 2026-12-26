@@ -253,12 +253,7 @@ export function ReelMenuFlipbook({ embedded = false, onDishAdded } = {}) {
 
   const handleAdd = (item) => {
     const id = item._id || item.id;
-    setPreviewDish(item);
-    if (onDishAdded && photoPageRef.current) {
-      const rect = photoPageRef.current.getBoundingClientRect();
-      onDishAdded(item, rect, resolveMenuImage(item, { preferLocal: true }));
-    }
-    addToCart({
+    const payload = {
       id,
       _id: id,
       name: item.name,
@@ -266,7 +261,23 @@ export function ReelMenuFlipbook({ embedded = false, onDishAdded } = {}) {
       price: Number(item.price || 0),
       image: item.image,
       image_url: item.image_url,
-    });
+    };
+    setPreviewDish(item);
+
+    // If embedded inside Set Your Own Table, wait for the extracted circular photo
+    // to finish its curved flight & land on the plate before committing the dish!
+    if (onDishAdded && photoPageRef.current) {
+      const rect = photoPageRef.current.getBoundingClientRect();
+      onDishAdded(
+        item,
+        rect,
+        resolveMenuImage(item, { preferLocal: true }),
+        () => addToCart(payload)
+      );
+      return;
+    }
+
+    addToCart(payload);
   };
 
   const bookBody = (
@@ -332,25 +343,30 @@ export function ReelMenuFlipbook({ embedded = false, onDishAdded } = {}) {
                 exit={{ rotateY: 75, scale: 0.88, opacity: 0 }}
                 transition={{ type: 'spring', stiffness: 130, damping: 18 }}
               >
-                <div className="rl-book-spine" aria-hidden="true" />
+                <div className="rl-book-binding" aria-hidden="true">
+                  {Array.from({ length: 26 }, (_, ring) => (
+                    <span key={ring} className="rl-binding-link" />
+                  ))}
+                </div>
 
                 <AnimatePresence mode="wait" custom={direction}>
                   <motion.div
                     key={`chapter-${safeIdx}-${activeChapter?.category}`}
                     className="rl-book-spread"
                     custom={direction}
+                    style={{ transformOrigin: 'center center' }}
                     initial={{
-                      opacity: 0,
-                      rotateY: direction > 0 ? 16 : -16,
-                      x: direction > 0 ? 22 : -22,
+                      opacity: 0.15,
+                      rotateY: direction > 0 ? 28 : -28,
+                      scale: 0.96,
                     }}
-                    animate={{ opacity: 1, rotateY: 0, x: 0 }}
+                    animate={{ opacity: 1, rotateY: 0, scale: 1 }}
                     exit={{
-                      opacity: 0,
-                      rotateY: direction > 0 ? -20 : 20,
-                      x: direction > 0 ? -22 : 22,
+                      opacity: 0.15,
+                      rotateY: direction > 0 ? -28 : 28,
+                      scale: 0.96,
                     }}
-                    transition={{ duration: 0.4, ease: [0.22, 1, 0.36, 1] }}
+                    transition={{ duration: 0.48, ease: [0.22, 1, 0.36, 1] }}
                   >
                     {/* LEFT PAGE: Full-bleed Photo Matching the Right Page Category / Hovered Dish */}
                     <div ref={photoPageRef} className="rl-book-page is-left is-photo-page">

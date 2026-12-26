@@ -1,5 +1,6 @@
-import React, { useMemo } from 'react';
-import { AnimatePresence, motion } from 'framer-motion';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { AnimatePresence, motion, useAnimationControls, useReducedMotion } from 'framer-motion';
 import { ArrowRight, ShoppingBag, Trash2 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useCart, useOrders } from '../../context/useContextHooks';
@@ -15,42 +16,137 @@ const formatINR = (amount) => {
   return `₹${Number.isInteger(num) ? num : num.toFixed(0)}`;
 };
 
+// Places items hugging the inside of the brown circular rim, starting at LEFT (180°)
+// and stepping clockwise UPWARD toward RIGHT (180° -> 225° -> 270° -> 315° -> 360° -> ...).
+// Every existing item stays anchored in its spot while new items trace the upper arc!
 function getTrayPositions(count) {
   if (count <= 0) return [];
-  if (count === 1) return [{ left: '50%', top: '50%', size: '54%' }];
-  if (count === 2) {
-    return [
-      { left: '34%', top: '50%', size: '42%' },
-      { left: '66%', top: '50%', size: '42%' },
-    ];
+  const positions = [];
+  const outerMax = 8;
+  const outerRadius = 33; // keeps outer bowl edge strictly inside the 50% brown rim
+  const outerSize = count <= 6 ? 25 : 22; // large & clear, zero rim cutoff (33 + 12.5 = 45.5% <= 50%)
+  const outerStep = 360 / outerMax; // 45° clockwise step: L -> UL -> T -> UR -> R -> BR -> B -> BL
+
+  for (let i = 0; i < count; i += 1) {
+    if (i < outerMax) {
+      const deg = 180 + i * outerStep;
+      const rad = (deg * Math.PI) / 180;
+      positions.push({
+        left: `${50 + outerRadius * Math.cos(rad)}%`,
+        top: `${50 + outerRadius * Math.sin(rad)}%`,
+        size: `${outerSize}%`,
+      });
+    } else {
+      // 9+ items continue on a clean inner ring, also LEFT -> UP -> RIGHT
+      const innerIdx = i - outerMax;
+      const innerTotal = Math.max(4, count - outerMax);
+      const innerRadius = 15;
+      const innerSize = Math.max(15, Math.min(20, Math.floor((2 * Math.PI * innerRadius) / innerTotal) + 2));
+      const deg = 180 + (innerIdx * 360) / innerTotal;
+      const rad = (deg * Math.PI) / 180;
+      positions.push({
+        left: `${50 + innerRadius * Math.cos(rad)}%`,
+        top: `${50 + innerRadius * Math.sin(rad)}%`,
+        size: `${innerSize}%`,
+      });
+    }
   }
-  const shown = Math.min(count, 6);
-  const radius = shown <= 3 ? 25 : 29;
-  const size = shown <= 3 ? '36%' : shown === 4 ? '33%' : '29%';
-  return Array.from({ length: shown }, (_, i) => {
-    const angle = ((360 / shown) * i - 90) * (Math.PI / 180);
-    return {
-      left: `${50 + radius * Math.cos(angle)}%`,
-      top: `${50 + radius * Math.sin(angle)}%`,
-      size,
-    };
-  });
+  return positions;
+}
+
+// Build smooth quadratic Bezier arc waypoints from left book photo -> wooden plate preview
+function buildArcKeyframes(p0, p1, p2, steps = 12) {
+  const xs = [];
+  const ys = [];
+  for (let i = 0; i <= steps; i += 1) {
+    const t = i / steps;
+    const inv = 1 - t;
+    xs.push(inv * inv * p0.x + 2 * inv * t * p1.x + t * t * p2.x);
+    ys.push(inv * inv * p0.y + 2 * inv * t * p1.y + t * t * p2.y);
+  }
+  return { xs, ys };
 }
 
 export default function TableBuilderSection() {
+  const prefersReducedMotion = useReducedMotion();
   const { menu } = useOrders();
   const { cart, removeFromCart, total } = useCart();
   const navigate = useNavigate();
+
+  const trayRef = useRef(null);
+  const trayControls = useAnimationControls();
+  const flyCounterRef = useRef(0);
+  const [flyingDishes, setFlyingDishes] = useState([]);
+
+  const handleDishAdded = useCallback(
+    (item, sourceRect, imgSrc) => {
+      if (prefersReducedMotion || !sourceRect || !trayRef.current) return;
+      const targetRect = trayRef.current.getBoundingClientRect();
+      const size = 96; // base circle diameter in px before scaling
+      const half = size / 2;
+
+      // Determine exact slot inside the circular brown rim (LEFT -> UP -> RIGHT)
+      const itemId = item._id || item.id;
+      const existingIdx = cart.findIndex((c) => (c._id || c.id) === itemId);
+      const nextCount = existingIdx !== -1 ? cart.length : cart.length + 1;
+      const slotIdx = existingIdx !== -1 ? existingIdx : cart.length;
+      const slot = getTrayPositions(nextCount)[slotIdx] || { left: '50%', top: '50%' };
+      const slotLeftFrac = parseFloat(slot.left) / 100;
+      const slotTopFrac = parseFloat(slot.top) / 100;
+
+      // Start at the exact center of the big left-page photo inside the Menu Book
+      const p0 = {
+        x: sourceRect.left + sourceRect.width * 0.5 - half,
+        y: sourceRect.top + sourceRect.height * 0.48 - half,
+      };
+      // Land directly onto that item's exact slot along the brown circular rim
+      const p2 = {
+        x: targetRect.left + targetRect.width * slotLeftFrac - half,
+        y: targetRect.top + targetRect.height * slotTopFrac - half,
+      };
+      // High graceful upward arc curving from book -> exact rim slot
+      const dx = Math.abs(p0.x - p2.x);
+      const p1 = {
+        x: (p0.x + p2.x) * 0.5,
+        y: Math.min(p0.y, p2.y) - Math.max(115, dx * 0.4),
+      };
+
+      const { xs, ys } = buildArcKeyframes(p0, p1, p2, 12);
+      flyCounterRef.current += 1;
+      const key = `fly-${itemId}-${flyCounterRef.current}`;
+
+      setFlyingDishes((prev) => [
+        ...prev,
+        {
+          key,
+          src: imgSrc || resolveMenuImage(item, { preferLocal: true }),
+          fallback: getLocalMenuImage(item),
+          xs,
+          ys,
+        },
+      ]);
+    },
+    [prefersReducedMotion, cart]
+  );
+
+  const handleFlyComplete = useCallback(
+    (key) => {
+      setFlyingDishes((prev) => prev.filter((f) => f.key !== key));
+      trayControls.start({
+        scale: [1, 1.08, 0.97, 1],
+        transition: { duration: 0.36, ease: [0.22, 1, 0.36, 1] },
+      });
+    },
+    [trayControls]
+  );
 
   const cartCount = useMemo(
     () => cart.reduce((sum, entry) => sum + (entry.quantity || 1), 0),
     [cart]
   );
 
-  const trayItems = useMemo(() => {
-    if (cart.length > 0) return cart.slice(0, 6);
-    return [];
-  }, [cart]);
+  // Show ALL added cart items inside the circular platter preview
+  const trayItems = useMemo(() => (cart.length > 0 ? cart : []), [cart]);
 
   const emptyPreview = useMemo(() => {
     if (cart.length > 0) return [];
@@ -98,8 +194,8 @@ export default function TableBuilderSection() {
         <div className="rl-builder-grid">
           {/* LEFT: Circular Wooden/Ceramic Serving Tray */}
           <div className="rl-tray-col">
-            <div className="rl-tray-outer">
-              <div className="rl-tray-inner">
+            <motion.div className="rl-tray-outer" animate={trayControls}>
+              <div ref={trayRef} className="rl-tray-inner">
                 <div className="rl-tray-ring" aria-hidden="true" />
                 <AnimatePresence>
                   {(trayItems.length > 0 ? trayItems : emptyPreview).map((item, idx) => {
@@ -122,7 +218,7 @@ export default function TableBuilderSection() {
                         title={item.name}
                       >
                         <img
-                          src={resolveMenuImage(item)}
+                          src={resolveMenuImage(item, { preferLocal: true })}
                           alt={item.name}
                           onError={(e) => {
                             const fallback = getLocalMenuImage(item);
@@ -156,7 +252,7 @@ export default function TableBuilderSection() {
                   </div>
                 )}
               </div>
-            </div>
+            </motion.div>
             <p className="rl-tray-caption">
               {cartCount > 0
                 ? `${cartCount} ${cartCount === 1 ? 'dish' : 'dishes'} plated on your table`
@@ -166,7 +262,7 @@ export default function TableBuilderSection() {
 
           {/* CENTER: 3D Interactive Menu Book */}
           <div className="rl-menu-col rl-menu-col-book">
-            <ReelMenuFlipbook embedded />
+            <ReelMenuFlipbook embedded onDishAdded={handleDishAdded} />
           </div>
 
           {/* RIGHT: Receipt-Style "YOUR TABLE" Cart Summary */}
@@ -245,6 +341,49 @@ export default function TableBuilderSection() {
           </button>
         </div>
       )}
+
+      {/* Curved fly-to-plate circular image clones portaled to body */}
+      {typeof document !== 'undefined' &&
+        flyingDishes.length > 0 &&
+        createPortal(
+          <div className="rl-fly-layer" aria-hidden="true">
+            {flyingDishes.map((fly) => (
+              <motion.div
+                key={fly.key}
+                className="rl-flying-dish"
+                initial={{
+                  x: fly.xs[0],
+                  y: fly.ys[0],
+                  scale: 0.45,
+                  opacity: 0.9,
+                  rotate: -18,
+                }}
+                animate={{
+                  x: fly.xs,
+                  y: fly.ys,
+                  scale: [0.45, 1.08, 1.0, 0.72, 0.56],
+                  opacity: [0.95, 1, 1, 0.96, 0.85],
+                  rotate: [-18, -6, 6, 12, 0],
+                }}
+                transition={{
+                  duration: 0.72,
+                  ease: [0.22, 0.61, 0.36, 1],
+                }}
+                onAnimationComplete={() => handleFlyComplete(fly.key)}
+              >
+                <img
+                  src={fly.src}
+                  alt=""
+                  onError={(e) => {
+                    e.currentTarget.onerror = null;
+                    e.currentTarget.src = fly.fallback || HERO_FALLBACK_FRAME;
+                  }}
+                />
+              </motion.div>
+            ))}
+          </div>,
+          document.body
+        )}
     </section>
   );
 }

@@ -189,10 +189,11 @@ const BEST_BOOK_PHOTO_RX = {
   beverages: /mango\s*lassi|badam\s*milk/i,
 };
 
-export function ReelMenuFlipbook({ embedded = false } = {}) {
+export function ReelMenuFlipbook({ embedded = false, onDishAdded } = {}) {
   const { menu } = useOrders();
   const { cart, addToCart, removeFromCart } = useCart();
   const sourceMenu = menu && menu.length > 0 ? menu : MOCK_MENU;
+  const photoPageRef = useRef(null);
 
   // One chapter/page per menu category
   const chapters = useMemo(() => {
@@ -252,6 +253,11 @@ export function ReelMenuFlipbook({ embedded = false } = {}) {
 
   const handleAdd = (item) => {
     const id = item._id || item.id;
+    setPreviewDish(item);
+    if (onDishAdded && photoPageRef.current) {
+      const rect = photoPageRef.current.getBoundingClientRect();
+      onDishAdded(item, rect, resolveMenuImage(item, { preferLocal: true }));
+    }
     addToCart({
       id,
       _id: id,
@@ -347,7 +353,7 @@ export function ReelMenuFlipbook({ embedded = false } = {}) {
                     transition={{ duration: 0.4, ease: [0.22, 1, 0.36, 1] }}
                   >
                     {/* LEFT PAGE: Full-bleed Photo Matching the Right Page Category / Hovered Dish */}
-                    <div className="rl-book-page is-left is-photo-page">
+                    <div ref={photoPageRef} className="rl-book-page is-left is-photo-page">
                       <AnimatePresence mode="wait">
                         <motion.img
                           key={`left-pic-${leftDish?._id || leftDish?.id || activeChapter?.category}`}

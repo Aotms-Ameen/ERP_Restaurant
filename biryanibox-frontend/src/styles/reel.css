@@ -3353,6 +3353,39 @@
   border-color: rgba(242, 196, 56, 0.42) !important;
 }
 
+/* ── CURVED FLY-TO-PLATE EXTRACTED CIRCLE CLONE ── */
+.rl-fly-layer {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 9999;
+}
+
+.rl-flying-dish {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 96px;
+  height: 96px;
+  border-radius: 50%;
+  padding: 5px;
+  background: linear-gradient(145deg, #fffaf0, #f2c438);
+  border: 2.5px solid #f2c438;
+  box-shadow:
+    0 0 0 5px rgba(242, 196, 56, 0.32),
+    0 18px 36px rgba(42, 4, 10, 0.45);
+  overflow: hidden;
+  will-change: transform, opacity;
+}
+
+.rl-flying-dish img {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  object-fit: cover;
+  display: block;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .rl-marquee-track,
   .rl-preloader-dot,

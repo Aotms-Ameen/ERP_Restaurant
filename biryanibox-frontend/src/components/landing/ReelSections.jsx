@@ -189,7 +189,7 @@ const BEST_BOOK_PHOTO_RX = {
   beverages: /mango\s*lassi|badam\s*milk/i,
 };
 
-export function ReelMenuFlipbook() {
+export function ReelMenuFlipbook({ embedded = false } = {}) {
   const { menu } = useOrders();
   const { cart, addToCart, removeFromCart } = useCart();
   const sourceMenu = menu && menu.length > 0 ? menu : MOCK_MENU;
@@ -263,15 +263,9 @@ export function ReelMenuFlipbook() {
     });
   };
 
-  return (
-    <section className="rl-book-section" aria-label="Interactive 3D Menu Book">
-      <div className="rl-book-backdrop-text" aria-hidden="true">
-        <span>THE MENU</span>
-        <span>•</span>
-        <span>ROYAL DUM</span>
-      </div>
-
-      <div className="rl-container rl-book-wrap">
+  const bookBody = (
+    <div className={embedded ? 'rl-book-wrap is-embedded' : 'rl-container rl-book-wrap'}>
+      {!embedded && (
         <div className="rl-book-header">
           <span className="rl-eyebrow-crimson">
             <BookOpen size={12} style={{ display: 'inline', marginRight: 6 }} />
@@ -286,8 +280,17 @@ export function ReelMenuFlipbook() {
               : 'Click the book cover below — or pick a category — to open the menu'}
           </p>
         </div>
+      )}
 
-        <div className="rl-book-stage">
+      {embedded && (
+        <p className="rl-book-hint-text rl-book-hint-inline">
+          {isOpen
+            ? 'Hover any dish for its photo · Use + / − to fill your tray'
+            : 'Click the menu book — or pick a category below — to open'}
+        </p>
+      )}
+
+      <div className="rl-book-stage">
           <AnimatePresence mode="wait">
             {!isOpen ? (
               <motion.button
@@ -537,7 +540,19 @@ export function ReelMenuFlipbook() {
             </div>
           )}
         </div>
+    </div>
+  );
+
+  if (embedded) return bookBody;
+
+  return (
+    <section className="rl-book-section" aria-label="Interactive 3D Menu Book">
+      <div className="rl-book-backdrop-text" aria-hidden="true">
+        <span>THE MENU</span>
+        <span>•</span>
+        <span>ROYAL DUM</span>
       </div>
+      {bookBody}
     </section>
   );
 }

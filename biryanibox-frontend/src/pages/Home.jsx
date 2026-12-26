@@ -13,7 +13,6 @@ import {
   ReelFooter,
   ReelIngredientsEditorial,
   ReelMarqueeBand,
-  ReelMenuFlipbook,
 } from '../components/landing/ReelSections';
 import MenuSection from '../components/landing/MenuSection';
 import QrAccessSection from '../components/landing/QrAccessSection';
@@ -573,8 +572,6 @@ export default function Home() {
           orderSummary={menuOrderSummary}
           onChangeOrderMode={() => setChooserOpen(true)}
         />
-
-        <ReelMenuFlipbook />
 
         <ReelFeaturedSpecialCard />
 

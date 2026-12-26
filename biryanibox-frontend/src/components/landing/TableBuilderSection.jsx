@@ -1,8 +1,9 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useMemo } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { ArrowRight, Check, Minus, Plus, Search, ShoppingBag, Trash2 } from 'lucide-react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { ArrowRight, ShoppingBag, Trash2 } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
 import { useCart, useOrders } from '../../context/useContextHooks';
+import { ReelMenuFlipbook } from './ReelSections';
 import {
   HERO_FALLBACK_FRAME,
   getLocalMenuImage,
@@ -36,68 +37,10 @@ function getTrayPositions(count) {
   });
 }
 
-export default function TableBuilderSection({ orderSummary, onChangeOrderMode } = {}) {
+export default function TableBuilderSection() {
   const { menu } = useOrders();
-  const { cart, addToCart, removeFromCart, total } = useCart();
+  const { cart, removeFromCart, total } = useCart();
   const navigate = useNavigate();
-  const [searchParams, setSearchParams] = useSearchParams();
-
-  const [searchQuery, setSearchQuery] = useState('');
-  const [dietFilter, setDietFilter] = useState('all');
-  const [recentlyAdded, setRecentlyAdded] = useState(null);
-
-  const activeCategory = searchParams.get('category') || 'All';
-
-  const setActiveCategory = useCallback(
-    (cat) => {
-      setSearchParams(
-        (prev) => {
-          const next = new URLSearchParams(prev);
-          if (cat === 'All') next.delete('category');
-          else next.set('category', cat);
-          return next;
-        },
-        { replace: true }
-      );
-    },
-    [setSearchParams]
-  );
-
-  useEffect(() => {
-    const handleReset = () => {
-      setActiveCategory('All');
-      setSearchQuery('');
-      setDietFilter('all');
-    };
-    window.addEventListener('bb_menu_reset', handleReset);
-    return () => window.removeEventListener('bb_menu_reset', handleReset);
-  }, [setActiveCategory]);
-
-  const visibleItems = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    return menu.filter((item) => {
-      if (activeCategory !== 'All' && item.category !== activeCategory) return false;
-      const isVeg = Boolean(item.is_veg ?? item.isVeg ?? false);
-      if (dietFilter === 'veg' && !isVeg) return false;
-      if (dietFilter === 'non-veg' && isVeg) return false;
-      if (q) {
-        const nameMatch = (item.name || '').toLowerCase().includes(q);
-        const descMatch = (item.description || item.desc || '').toLowerCase().includes(q);
-        const catMatch = (item.category || '').toLowerCase().includes(q);
-        if (!nameMatch && !descMatch && !catMatch) return false;
-      }
-      return true;
-    });
-  }, [menu, activeCategory, dietFilter, searchQuery]);
-
-  const cartQtyMap = useMemo(() => {
-    const map = {};
-    for (const entry of cart) {
-      const id = entry._id || entry.id;
-      map[id] = (map[id] || 0) + (entry.quantity || 1);
-    }
-    return map;
-  }, [cart]);
 
   const cartCount = useMemo(
     () => cart.reduce((sum, entry) => sum + (entry.quantity || 1), 0),
@@ -106,7 +49,6 @@ export default function TableBuilderSection({ orderSummary, onChangeOrderMode } 
 
   const trayItems = useMemo(() => {
     if (cart.length > 0) return cart.slice(0, 6);
-    // Gentle curated visual preview when cart is empty (non-billable, dimmed)
     return [];
   }, [cart]);
 
@@ -130,23 +72,6 @@ export default function TableBuilderSection({ orderSummary, onChangeOrderMode } 
     [trayItems.length, emptyPreview.length]
   );
 
-  const handleAdd = (item) => {
-    const id = item._id || item.id;
-    addToCart({
-      id,
-      _id: id,
-      name: item.name,
-      category: item.category,
-      price: Number(item.price || 0),
-      image: item.image,
-      image_url: item.image_url,
-    });
-    setRecentlyAdded(id);
-    setTimeout(() => {
-      setRecentlyAdded((prev) => (prev === id ? null : prev));
-    }, 1000);
-  };
-
   return (
     <section id="menu" className="rl-table-section" aria-label="Set Your Own Table Menu Builder">
       <div className="rl-container">
@@ -167,18 +92,6 @@ export default function TableBuilderSection({ orderSummary, onChangeOrderMode } 
           <p className="rl-table-sub">
             Pick your favourite dishes from every course — watch your handi platter fill up live.
           </p>
-
-          {orderSummary && (
-            <div className="rl-order-chip">
-              <strong>{orderSummary.label}</strong>
-              {orderSummary.detail && <span>· {orderSummary.detail}</span>}
-              {onChangeOrderMode && (
-                <button type="button" onClick={onChangeOrderMode}>
-                  Change
-                </button>
-              )}
-            </div>
-          )}
         </motion.div>
 
         {/* 3-Column Platter Builder (Desktop) / Stacked (Mobile) */}
@@ -239,7 +152,7 @@ export default function TableBuilderSection({ orderSummary, onChangeOrderMode } 
 
                 {trayItems.length === 0 && (
                   <div className="rl-tray-empty-pill">
-                    Tap <strong>+ ADD</strong> to fill your tray
+                    Open menu &amp; tap <strong>+ ADD</strong>
                   </div>
                 )}
               </div>
@@ -251,144 +164,9 @@ export default function TableBuilderSection({ orderSummary, onChangeOrderMode } 
             </p>
           </div>
 
-          {/* CENTER: Scrollable Menu List */}
-          <div className="rl-menu-col">
-            <div className="rl-menu-controls">
-              <div className="rl-search-box">
-                <Search size={14} aria-hidden="true" />
-                <input
-                  id="rl-menu-search"
-                  type="text"
-                  placeholder="Search biryani, curries, starters..."
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  aria-label="Search menu items"
-                />
-              </div>
-
-              <div className="rl-diet-pills" role="group" aria-label="Filter by diet">
-                {[
-                  { value: 'all', label: 'All' },
-                  { value: 'veg', label: 'Veg' },
-                  { value: 'non-veg', label: 'Non-Veg' },
-                ].map((opt) => (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    className={dietFilter === opt.value ? 'is-active' : ''}
-                    onClick={() => setDietFilter(opt.value)}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="rl-dish-list">
-              {visibleItems.length > 0 ? (
-                visibleItems.map((item) => {
-                  const id = item._id || item.id;
-                  const qty = cartQtyMap[id] || 0;
-                  const isJustAdded = recentlyAdded === id;
-                  const isVeg = Boolean(item.is_veg ?? item.isVeg ?? false);
-                  const isAvailable =
-                    (item.is_available ?? item.available ?? true) &&
-                    (item.stock == null || item.stock > 0);
-                  const desc =
-                    item.description ||
-                    item.desc ||
-                    'Slow-crafted with heirloom spices and fragrant basmati.';
-
-                  return (
-                    <article
-                      key={id}
-                      className={`rl-dish-row ${qty > 0 ? 'is-in-cart' : ''}`}
-                    >
-                      <div className="rl-dish-thumb-wrap">
-                        <img
-                          src={resolveMenuImage(item)}
-                          alt={item.name}
-                          loading="lazy"
-                          onError={(e) => {
-                            const fallback = getLocalMenuImage(item);
-                            if (!e.currentTarget.dataset.localTried) {
-                              e.currentTarget.dataset.localTried = '1';
-                              e.currentTarget.src = fallback;
-                            } else {
-                              e.currentTarget.onerror = null;
-                              e.currentTarget.src = HERO_FALLBACK_FRAME;
-                            }
-                          }}
-                        />
-                        <span
-                          className={`rl-diet-mark ${isVeg ? 'is-veg' : 'is-non-veg'}`}
-                          title={isVeg ? 'Vegetarian' : 'Non-Vegetarian'}
-                        >
-                          <span />
-                        </span>
-                      </div>
-
-                      <div className="rl-dish-meta">
-                        <div className="rl-dish-meta-top">
-                          <h3>{item.name}</h3>
-                          <span className="rl-dish-price">{formatINR(item.price)}</span>
-                        </div>
-                        <p>{desc}</p>
-                        <div className="rl-dish-meta-foot">
-                          <span className="rl-dish-cat-tag">{item.category}</span>
-
-                          {qty > 0 ? (
-                            <div className="rl-row-stepper">
-                              <button
-                                type="button"
-                                onClick={() => removeFromCart(id)}
-                                aria-label={`Remove one ${item.name}`}
-                              >
-                                <Minus size={12} strokeWidth={2.5} />
-                              </button>
-                              <span>{qty}</span>
-                              <button
-                                type="button"
-                                disabled={!isAvailable}
-                                onClick={() => handleAdd(item)}
-                                aria-label={`Add one more ${item.name}`}
-                              >
-                                <Plus size={12} strokeWidth={2.5} />
-                              </button>
-                            </div>
-                          ) : (
-                            <button
-                              type="button"
-                              disabled={!isAvailable}
-                              className={`rl-row-add ${isJustAdded ? 'is-added' : ''}`}
-                              onClick={() => handleAdd(item)}
-                            >
-                              {!isAvailable ? (
-                                <span>{item.stock <= 0 ? 'Out' : 'N/A'}</span>
-                              ) : isJustAdded ? (
-                                <>
-                                  <Check size={12} strokeWidth={2.5} />
-                                  <span>Added</span>
-                                </>
-                              ) : (
-                                <>
-                                  <Plus size={12} strokeWidth={2.5} />
-                                  <span>Add</span>
-                                </>
-                              )}
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    </article>
-                  );
-                })
-              ) : (
-                <div className="rl-dish-empty">
-                  No dishes match your filter. Try another category or clear search.
-                </div>
-              )}
-            </div>
+          {/* CENTER: 3D Interactive Menu Book */}
+          <div className="rl-menu-col rl-menu-col-book">
+            <ReelMenuFlipbook embedded />
           </div>
 
           {/* RIGHT: Receipt-Style "YOUR TABLE" Cart Summary */}

@@ -200,11 +200,70 @@
   padding: 0 2px;
 }
 
+.rl-table-section .rl-container {
+  max-width: 1400px;
+}
+
 .rl-builder-grid {
   display: grid;
-  grid-template-columns: minmax(280px, 340px) minmax(0, 1fr) minmax(260px, 300px);
-  gap: 28px;
+  grid-template-columns: minmax(220px, 260px) minmax(0, 1fr) minmax(240px, 270px);
+  gap: 24px;
   align-items: start;
+}
+
+.rl-menu-col-book {
+  width: 100%;
+  min-width: 0;
+}
+
+.rl-book-wrap.is-embedded {
+  width: 100%;
+  padding: 0;
+}
+
+.rl-book-wrap.is-embedded .rl-book-hint-inline {
+  text-align: center;
+  margin: 0 0 14px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #5c282e;
+}
+
+.rl-book-wrap.is-embedded .rl-book-stage {
+  min-height: 360px;
+}
+
+.rl-book-wrap.is-embedded .rl-book-cover {
+  width: min(290px, 84vw);
+  height: 360px;
+}
+
+.rl-book-wrap.is-embedded .rl-book-open {
+  width: 100%;
+  max-width: 720px;
+  padding: 10px;
+}
+
+.rl-book-wrap.is-embedded .rl-book-page.is-photo-page,
+.rl-book-wrap.is-embedded .rl-book-page.is-right {
+  min-height: 390px;
+  max-height: 440px;
+}
+
+.rl-book-wrap.is-embedded .rl-book-categories {
+  margin-top: 18px;
+  gap: 7px;
+  max-width: 100%;
+}
+
+.rl-book-wrap.is-embedded .rl-book-cat-pill {
+  height: 30px;
+  padding: 0 12px;
+  font-size: 13px;
+}
+
+.rl-book-wrap.is-embedded .rl-book-controls {
+  margin-top: 14px;
 }
 
 /* Circular wooden/ceramic serving platter */
